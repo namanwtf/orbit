@@ -44,6 +44,7 @@ import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
 import org.orbitmaps.app.map.BorderPrefs
+import org.orbitmaps.app.map.CategoryPinMarkers
 import org.orbitmaps.app.map.BorderView
 import org.orbitmaps.app.map.Borders
 import org.orbitmaps.app.map.MapGate
@@ -83,7 +84,8 @@ import java.util.regex.Pattern
  *    sent, and the map must draw it from the car with none of the old route
  *    left (read back from MapLibre, [RouteOnMap]; `-e reroute false` skips it);
  *  - [mapStylesAndBorders]: street and place names on the day map at street
- *    zoom (placed by MapLibre and drawn on screen), Settings › Map › Map style
+ *    zoom (placed by MapLibre and drawn on screen), a category chip drawing
+ *    its places as pins with no list and a map at rest, Settings › Map › Map style
  *    (the gallery, top and scrolled, a look picked there), the browse map in Ink, Paper, Blueprint
  *    and High Contrast (each checked by its colours, [LookOnScreen]), then
  *    Settings › Map › Borders set to India view and the map at zoom 4 over
@@ -521,6 +523,7 @@ class ScenarioE2ETest {
             placeCamera(linkPoint, LOOK_ZOOM)
         }
         labelsOnDayMap()
+        categoryPinsOnMap()
 
         report.step("map style gallery") {
             openSettings()
@@ -837,6 +840,60 @@ class ScenarioE2ETest {
         s.screenshot("labels-day-z${LABEL_ZOOM.toInt()}", "The day map at zoom ${LABEL_ZOOM.toInt()} around $linkName: street and place names")
         // Back to the looks' zoom for the rest of the scenario.
         placeCamera(linkPoint, LOOK_ZOOM)
+    }
+
+    /**
+     * A category chip on the browse map ([PIN_CHIP]) draws that category's
+     * places as pins (read back from MapLibre: symbols of the pin layer placed
+     * on screen) and opens no list over the map; with the pins on, the map
+     * comes to rest (no frames); the same chip again clears them. The pins are
+     * cleared and the camera put back whatever happens, for the looks after.
+     */
+    private fun categoryPinsOnMap() = report.step("category pins") {
+        val chip = PIN_CHIP
+        try {
+            s.click(By.text(chip.label), "the ${chip.label} chip")
+            // The first tap builds the region's places from its place index, which may still be read (see the drive test's limit).
+            var drawn = 0
+            val shown = Device.waitFor(PINS_LIMIT_MS, 250) { pinsDrawn().also { drawn = it } > 0 }
+            report.metric("category_pins_drawn", drawn)
+            report.metric("category_pins_note", Device.find(By.textContains(" in view"), 0)?.text ?: "none")
+            report.check("ui", "${chip.label} chip: its places drawn as pins on the map", shown, drawn, "> 0 pins placed", "the ${CategoryPinMarkers.LAYER} layer's rendered symbols")
+            val list = Device.find(By.text("${chip.label} nearby"), 0) != null
+            report.check("ui", "${chip.label} chip: no list over the map", !list, if (list) "the nearby list opened" else "map only", "map only")
+            // Compose gives a selected button (not a tab) to accessibility as checked, with the state "Selected".
+            var state = "not found"
+            val selected = Device.waitFor(5_000, 250) {
+                runCatching {
+                    // The chip's own node, or the clickable node around its label.
+                    val label = Device.find(By.text(chip.label), 0)
+                    val node = if (label != null && !label.isCheckable && label.parent?.isCheckable == true) label.parent else label
+                    state = if (node == null) "not found" else "selected ${node.isSelected}, checked ${node.isChecked}"
+                    node != null && (node.isSelected || node.isChecked)
+                }.getOrDefault(false)
+            }
+            report.check("ui", "${chip.label} chip: shown as selected to TalkBack", selected, state, "selected or checked", "the chip's selected state")
+            s.screenshot("category-pins", "The ${chip.label} chip: its places as pins on the map, no list")
+            IdleBudget.measure(report, s.frames, pkg, "category_pins", "Category pins on the map, no input", args.idleSeconds, args.maxIdleFrames)
+            s.click(By.text(chip.label), "the ${chip.label} chip again")
+            val cleared = Device.waitFor(10_000, 250) { pinsDrawn() == 0 }
+            report.check("ui", "${chip.label} chip again: the pins cleared", cleared, if (cleared) "none" else "${pinsDrawn()} left", "0 pins")
+        } finally {
+            vm?.let { m -> Device.instrumentation.runOnMainSync { m.categoryPins.clear() } }
+            placeCamera(linkPoint, LOOK_ZOOM)
+        }
+    }
+
+    /** Category pins MapLibre placed on screen now ([CategoryPinMarkers.LAYER]); 0 without a map. */
+    private fun pinsDrawn(): Int {
+        val f = s.frames ?: return 0
+        var n = 0
+        Device.instrumentation.runOnMainSync {
+            val m = f.map ?: return@runOnMainSync
+            if (m.style?.getLayer(CategoryPinMarkers.LAYER) == null) return@runOnMainSync
+            n = m.queryRenderedFeatures(RectF(0f, 0f, f.view.width.toFloat(), f.view.height.toFloat()), CategoryPinMarkers.LAYER).size
+        }
+        return n
     }
 
     /** Settings from the map's More menu, with Settings › Map open. */
@@ -1225,6 +1282,12 @@ class ScenarioE2ETest {
     private companion object {
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
+
+        /** The chip of the category pins check: the first in the row, and every pack answers it (road features). */
+        val PIN_CHIP = org.orbitmaps.app.search.categories.SearchCategory.FUEL
+
+        /** How long the first chip tap may take to show pins: it may read the region's place index first (about a minute on CI at worst). */
+        const val PINS_LIMIT_MS = 90_000L
 
         /** Street zoom for the labels check: street names, POIs and house numbers around the linked place. */
         const val LABEL_ZOOM = 16.0
