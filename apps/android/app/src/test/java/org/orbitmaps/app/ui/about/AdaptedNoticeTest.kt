@@ -12,13 +12,14 @@ class AdaptedNoticeTest {
 
     @Test
     fun ccByFeedsShowTheNotice() {
-        for (id in listOf("CC-BY-4.0", "CC-BY-3.0", "CC-BY-2.0", "CC-BY-SA-4.0", "CC-BY-SA-2.5", "cc-by-4.0", " CC-BY-4.0 ")) {
+        for (id in listOf("CC-BY-4.0", "CC-BY-3.0", "CC-BY-2.0", "CC-BY-SA-4.0", "CC-BY-SA-2.5", "cc-by-4.0", " CC-BY-4.0 ", "DL-DE-BY-2.0")) {
             assertTrue(id, feed(id).adapted)
         }
         for (url in listOf(
             "https://creativecommons.org/licenses/by/4.0/",
             "http://creativecommons.org/licenses/by-sa/3.0/",
             "https://www.creativecommons.org/licenses/by/2.0",
+            "https://www.govdata.de/dl-de/by-2-0",
         )) {
             assertTrue(url, feed(url).adapted)
         }
@@ -27,7 +28,8 @@ class AdaptedNoticeTest {
     @Test
     fun publicDomainAndOtherFeedsShowNoNotice() {
         for (id in listOf(
-            "CC0-1.0", "PDDL-1.0", "ODbL-1.0", "ODC-By-1.0", "MIT", "OGL-UK-3.0", "etalab-2.0", "NLOD-2.0",
+            "CC0-1.0", "PDDL-1.0", "ODbL-1.0", "ODC-By-1.0", "MIT", "OGL-UK-3.0", "etalab-2.0", "NLOD-2.0", "DL-DE-ZERO-2.0",
+            "https://www.govdata.de/dl-de/zero-2-0",
             "https://creativecommons.org/publicdomain/zero/1.0/", "https://creativecommons.org/licenses/bysomething",
             "", "  ",
         )) {
