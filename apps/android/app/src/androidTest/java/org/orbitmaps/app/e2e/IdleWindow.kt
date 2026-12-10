@@ -13,8 +13,8 @@ object IdleWindow {
     /** How far back before the window the app's map changes are listed. */
     const val BEFORE_MS = 10_000L
 
-    /** Longest detail (logcat cuts a line at about 4 KB; metrics.json keeps it all anyway). */
-    private const val MAX_CHARS = 3_000
+    /** Longest detail (logcat cuts a line at about 4 KB). */
+    private const val MAX_CHARS = 3_800
 
     fun explain(f: MapFrames?, rested: Boolean?, startMs: Long, endMs: Long, during: List<MapTrace.Entry>): String {
         if (!MapTrace.enabled) return "no map change log in this build"
@@ -35,6 +35,10 @@ object IdleWindow {
             append(". In the ${BEFORE_MS / 1000} s before: ").append(MapTrace.describe(before, startMs))
             if (earlier != null) {
                 append(String.format(Locale.ROOT, ". Last change before that: %s at %+.1f s", earlier.what, (earlier.atMs - startMs) / 1000.0))
+            }
+            if (f != null) {
+                append(". MapLibre's own events during: ").append(f.describeEvents(f.eventsBetween(startMs, endMs), startMs))
+                append(". In the ${BEFORE_MS / 1000} s before: ").append(f.describeEvents(f.eventsBetween(startMs - BEFORE_MS, startMs - 1), startMs, max = 25, latest = true))
             }
         }
         return if (text.length <= MAX_CHARS) text else text.take(MAX_CHARS - 1) + "…"

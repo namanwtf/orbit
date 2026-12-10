@@ -711,12 +711,13 @@ class ScenarioE2ETest {
                 "the empty right part of the search bar",
             )
             s.screenshot("world-${look.id}-$frame", "${look.name} at zoom ${zoom.toInt()} (${if (frame == "city") "city overview" else "street"}) around $linkName")
-            // No drawing loop while the map stands in a world: at most one frame a second. Every world
-            // but Quest Map drew a frame now and then on CI with nothing changing (MapLibre on its own,
-            // no change from the app: 1 or 2 in 10 s, a few seconds apart), so the default style's
-            // budget of 2 would be a coin toss here; a loop (30-60 a second) still fails at once.
+            // The map stands still in a world: the default style's budget. A world frame takes seconds
+            // on the CI emulator, so the rest wait (MapFrames.idle) also waits for a frame under way.
             if (frame == "street") {
-                IdleBudget.measure(report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input", args.idleSeconds, args.idleSeconds)
+                IdleBudget.measure(
+                    report, s.frames, pkg, "world_${look.id}", "${look.name} at street zoom, no input",
+                    args.idleSeconds, args.maxIdleFrames, restTimeoutMs = 30_000,
+                )
             }
         }
         report.metric("world_${look.id}_ms", SystemClock.elapsedRealtime() - started)
