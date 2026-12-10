@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Fixed
 - Region pack builds: the search index writer is built and the published pack list is read once per run, instead of in every region job, so large runs no longer fail on download limits ("too many requests") or plan against a missing pack list. (2026-12-10)
+- Region pack builds keep the search index writer's build downloads between runs, so a busy download server no longer stops a run before it starts. (2026-12-10)
 
 ## 1.1.50 — 2026-12-10
 

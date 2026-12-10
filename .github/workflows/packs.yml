@@ -232,12 +232,17 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # Gradle's downloads are kept between runs (as in the Android workflows):
+      # Maven Central answers runners' IP addresses with "429 Too Many Requests"
+      # even for this single build, and a cached run does not ask it at all.
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
       - name: Build the search index writer
         run: |
           set -uo pipefail
           for i in 1 2 3; do
             (cd packages/search-core && ./gradlew -q --no-daemon packIndexJar) && exit 0
-            sleep $((30 * i))
+            sleep $((60 * i))
           done
           echo "::error::could not build search-core's pack-index.jar"
           exit 1
