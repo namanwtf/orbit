@@ -25,6 +25,7 @@ Dates are UTC.
 - Updates: the in-app update offer for an official release now shows the same short release notes as the store listing, so the fixes you will notice come first instead of being cut off. (2026-12-09)
 
 ### Fixed
+- Testing: the automatic emulator test counts a region as installed without the new ready-made search file, which a region offers only once it is rebuilt; it notes whether the phone has it. A region served without that file had made every test wait 5 min and fail. (2026-12-10)
 - A map link opened from another app on a phone used with a hardware keyboard or a D-pad now shows the place card, instead of putting the cursor in the search box and opening the keyboard and the search panel over the card. The search box still opens with a tap or the search key. (2026-12-10)
 - Testing: the automatic emulator test now waits until the region's places are read before it times a search, and checks that read with its own limit, so a slow emulator no longer fails the search now and then. A "not responding" message from another app on the emulator (its home screen, just after start-up) is closed instead of blocking every test after it; Orbit's own still fails the test. (2026-12-10)
 - Testing: the automatic emulator test of a new route after a wrong turn no longer fails now and then because the test car kept driving away from the new route while the slow emulator was still drawing it. (2026-12-10)

@@ -208,13 +208,14 @@ class OrbitE2ETest {
             val started = System.currentTimeMillis()
             click(By.text("Download"), "Download")
             val installed = Device.waitFor(300_000, 500) {
-                app.packs.installed().any { r -> PackKind.DEFAULT.all { r.file(it) != null } }
+                app.packs.installed().any(::hasRequiredFiles)
             }
             report.metric("pack_install_s", (System.currentTimeMillis() - started) / 1000.0)
             if (!installed) throw StepFailed("the region was not installed within 5 min")
             val region = app.packs.installed().first()
             report.metric("region", "${region.pack.name} (${region.pack.id}, version ${region.pack.version}, ${region.bytesOnDisk() / 1_000_000.0} MB)")
             // How each file is kept on the phone (plain, gzip, tiles): the drive below routes and searches over it.
+            report.metric("search_index", if (region.file(PackKind.SEARCH_INDEX) != null) "on the phone" else "not offered (reads the search file)")
             report.metric("stored", PackKind.DEFAULT.joinToString { k -> "${k.name.lowercase()} ${region.pack.files[k]?.stored?.key}" })
             need(By.textContains("on the map"), 30_000, "the region marked as on the map")
             click(By.desc("Back"), "Back")
