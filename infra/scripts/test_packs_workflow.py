@@ -150,6 +150,8 @@ class WorkflowTest(unittest.TestCase):
         # pack-index.jar and packs.json come once from the plan job, not from Gradle and the
         # release in every build job (Maven Central and GitHub rate-limit a hundred jobs).
         self.assertIn("packIndexJar", self.step("plan", "Build the search index writer")["run"])
+        plan_uses = [st.get("uses", "") for st in self.jobs["plan"]["steps"]]
+        self.assertTrue(any(u.startswith("gradle/actions/setup-gradle@") for u in plan_uses))
         self.assertIn("exit 1", self.step("plan", "Published manifest")["run"])
         self.assertNotIn("|| echo", self.step("plan", "Published manifest")["run"])
         kept = self.step("plan", "Keep the shared files for the build jobs")["with"]
