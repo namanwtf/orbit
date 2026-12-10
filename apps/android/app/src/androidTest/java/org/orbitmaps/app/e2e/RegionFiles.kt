@@ -2,15 +2,17 @@ package org.orbitmaps.app.e2e
 
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
+import org.orbitmaps.app.packs.RegionPack
 
 /**
- * The default files a test region must hold to count as installed. The binary search index
- * ([PackKind.SEARCH_INDEX]) is left out: a region offers it only once it was built with the new
- * pipeline, and without it the app reads the search file instead. Whether the phone holds it is
- * recorded as a metric by the tests, not required.
+ * The default files a test region must hold to count as installed. Place search is one file: the binary search
+ * index ([PackKind.SEARCH_INDEX]) when the region's pack offers one, else the search file ([PackKind.SEARCH]), as
+ * [RegionPack.serving] picks it. [offered] is the region as the pack server lists it; without it (not known) the
+ * region's own files decide, so a pack built before the binary index still passes.
  */
-internal val REQUIRED_KINDS: Set<PackKind> = PackKind.DEFAULT - PackKind.SEARCH_INDEX
+internal fun requiredKinds(region: InstalledRegion, offered: RegionPack? = null): Set<PackKind> =
+    (offered ?: region.pack).serving(PackKind.DEFAULT, region.unreadableIndex)
 
-/** [region] is complete and holds every [REQUIRED_KINDS] file. */
-internal fun hasRequiredFiles(region: InstalledRegion): Boolean =
-    region.complete && REQUIRED_KINDS.all { region.file(it) != null }
+/** [region] is complete and holds every [requiredKinds] file. */
+internal fun hasRequiredFiles(region: InstalledRegion, offered: RegionPack? = null): Boolean =
+    region.complete && requiredKinds(region, offered).all { region.file(it) != null }

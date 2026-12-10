@@ -39,6 +39,13 @@ object LoadProbe {
             }
             return
         }
+        if (mode == "side") {
+            // side <search json> <bin>: every row, its details, tags and loc as the JSON has them
+            val text = reader(file).use { it.readText() }
+            BinaryIndexTest.assertSameSide(text, PackIndex.open(File(args[2])))
+            println("[side] ${file.name}: same rows, details, tags and loc")
+            return
+        }
         if (mode == "equiv") {
             equivalence(File(args[1]), File(args[2]), queries(File(args[3]), args.getOrNull(4)))
             return

@@ -65,9 +65,13 @@ data class PackManifest(val version: Int, val generated: String, val regions: Li
  * What a pack file is for: the map, place search, road features, and the Valhalla tile tar for on-device
  * routing. [TERRAIN] (Terrarium elevation tiles for a hillshade) and [CONTOURS] (contour lines) are
  * optional parts the user adds per region; they are not in [DEFAULT] and not counted in a region's
- * download size. [SEARCH_INDEX] is place search again as a binary index built from the same file, which
- * search opens in place instead of reading [SEARCH] into memory; packs built before it have none, and
- * search then reads [SEARCH] as before.
+ * download size.
+ *
+ * [SEARCH_INDEX] is place search as a binary index built from the search file ("search-index-v2",
+ * packages/search-core/FORMAT.md), with everything else the app takes from that file: where a region
+ * has one, it is downloaded instead of [SEARCH] ([RegionPack.serving]) and opened in place. Packs
+ * built before it have none, and the app downloads and reads [SEARCH] as before. The first layout of
+ * the binary index ("search-index", read by 1.1.49 alone) is a kind this app does not know.
  */
 enum class PackKind(val key: String) {
     MAP("map"),
@@ -76,12 +80,15 @@ enum class PackKind(val key: String) {
     ROUTING("routing"),
     TERRAIN("terrain"),
     CONTOURS("contours"),
-    SEARCH_INDEX("search-index");
+    SEARCH_INDEX("search-index-v2");
 
     companion object {
         fun fromKey(key: String): PackKind? = entries.firstOrNull { it.key == key }
 
-        /** Files the app downloads by default: everything it can use offline (routing included). */
+        /**
+         * Files the app downloads by default: everything it can use offline (routing included). Place search is
+         * one file of the two: the binary index where the region has one, else the search file ([RegionPack.serving]).
+         */
         val DEFAULT = setOf(MAP, SEARCH, FEATURES, ROUTING, SEARCH_INDEX)
 
         /** The optional terrain download: elevation tiles and contour lines, always together. */
@@ -205,11 +212,23 @@ data class RegionPack(
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
 
+    /**
+     * The kinds of [kinds] this region's download takes: place search once, as the binary index when the region
+     * has one ([PackKind.SEARCH] is then only for apps that do not read it), or as the search file when it has
+     * none or when the phone could not read this very binary index ([unreadableIndex], its SHA-256: another
+     * format version, word lists or Unicode tables than this app's), which a later build of it replaces.
+     */
+    fun serving(kinds: Set<PackKind>, unreadableIndex: String? = null): Set<PackKind> {
+        if (PackKind.SEARCH_INDEX !in kinds) return kinds
+        val index = files[PackKind.SEARCH_INDEX] ?: return kinds - PackKind.SEARCH_INDEX
+        return if (index.sha256 == unreadableIndex && PackKind.SEARCH in files) kinds - PackKind.SEARCH_INDEX + PackKind.SEARCH else kinds - PackKind.SEARCH
+    }
+
     /** Bytes [kinds] take on the device once installed: compactly where gzip copies are published ([CompactStorage]). */
-    fun bytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) }
+    fun bytesFor(kinds: Set<PackKind>): Long = serving(kinds).let { k -> files.filterKeys { it in k }.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) } }
 
     /** Bytes downloaded to install [kinds]: less than [bytesFor] where gzip copies are published. */
-    fun downloadBytesFor(kinds: Set<PackKind>): Long = files.filterKeys { it in kinds }.values.sumOf { it.downloadBytes }
+    fun downloadBytesFor(kinds: Set<PackKind>): Long = serving(kinds).let { k -> files.filterKeys { it in k }.values.sumOf { it.downloadBytes } }
 
     fun toJson(): JSONObject {
         val f = JSONObject()

@@ -12,7 +12,9 @@ import java.util.BitSet
 internal object BinaryFormat {
     /** "ORBSIDX" and a newline: a file mangled as text (CRLF) fails the check. */
     val MAGIC = byteArrayOf(0x4F, 0x52, 0x42, 0x53, 0x49, 0x44, 0x58, 0x0A)
-    const val VERSION = 1
+
+    /** 2: the compact layout (FORMAT.md). Version 1 (fixed-width rows, a copy of the pack's rows) is not read. */
+    const val VERSION = 2
     const val HEADER = 64
     const val SECTION_ENTRY = 24
 
@@ -24,50 +26,55 @@ internal object BinaryFormat {
     const val FLAG_ADDRESSES = 2 // the pack JSON had address rows
 
     // ---- index sections
-    const val ENTRIES = 1
-    const val ENTRY_KINDS = 2
-    const val ENTRY_META = 23
-    const val TEXT = 3
-    const val TAIL_NAMES = 4
-    const val TAIL_NORMS = 5
-    const val KINDS = 6
-    const val REGIONS = 7
-    const val CORE = 8
-    const val VARIANTS = 9
-    const val KIND_PLACES = 10
-    const val VOCAB = 11
-    const val WORD_COUNTS = 12
-    const val POSTINGS = 14
-    const val TAIL_ENTRIES = 16
-    const val SKELS = 17
-    const val SKEL_WORDS = 19
-    const val VOCAB_TRIE = 20
-    const val SKEL_TRIE = 21
-    const val CHARS = 22
+    const val ENTRY_ATTRS = 1
+    const val ATTRS = 2
+    const val ENTRY_COORDS = 3
+    const val ENTRY_NAMES = 5
+    const val ENTRY_TAILS = 6
+    const val ENTRY_PLACES = 7
+    const val NAMES = 8
+    const val TAIL_NAMES = 9
+    const val TAIL_NORMS = 10
+    const val KINDS = 11
+    const val REGIONS = 12
+    const val CORE = 13
+    const val KIND_PLACES = 14
+    const val VOCAB = 15
+    const val WORD_COUNTS = 16
+    const val POSTINGS = 17
+    const val TAIL_ENTRIES = 18
+    const val SKELS = 19
+    const val SKEL_WORDS = 20
+    const val VOCAB_TRIE = 21
+    const val SKEL_TRIE = 22
+    const val CHARS = 23
 
     // ---- pack sections: what the app's place index keeps besides the search index (PackIndex)
-    const val ROWS = 32
-    const val ROW_TEXT = 33
-    const val ROW_KINDS = 34
-    const val TAGS = 35
-    const val TAG_POSITIONS = 36
-    const val LOC = 37
+    const val ROW_ENTRIES = 32
+    const val ROW_ITEMS = 33
+    const val ROW_DETAILS = 34
+    const val ROW_OTHERS = 35
+    const val TAGS = 36
+    const val TAG_POSITIONS = 37
+    const val LOC = 38
     const val DETAILS = 39
-    const val DETAILS_KEYS = 40
+    const val DETAIL_KEYS = 40
+    const val DETAIL_STRINGS = 41
 
     /** The search file the index was written from: its length and SHA-256. */
-    const val SOURCE = 41
+    const val SOURCE = 42
 
-    const val ENTRY_BYTES = 16
-    const val META_BYTES = 8
-    const val ROW_BYTES = 40
-    const val KEY_BYTES = 16
+    const val ATTR_BYTES = 8
     const val TRIE_NODE = 12
 
-    /** Entry flags. */
-    const val E_CROSS_SCRIPT = 1
-    const val E_CORE = 2
-    const val E_VARIANT = 4
+    /** Attribute flags. */
+    const val A_CROSS_SCRIPT = 1
+    const val A_CORE = 2
+
+    /** How a name's normalized head is kept (NAMES): after the head, the head itself, or the head in ASCII lower case. */
+    const val NORM_STORED = 0
+    const val NORM_SAME = 1
+    const val NORM_LOWER = 2
 
     /**
      * Bumped whenever the index builder's own logic changes what it writes for the same input
@@ -253,21 +260,11 @@ internal object Read {
     fun u8(b: ByteBuffer, at: Int): Int = b.get(at).toInt() and 0xFF
     fun u16(b: ByteBuffer, at: Int): Int = b.getShort(at).toInt() and 0xFFFF
 
-    /** A string list (count, offsets, UTF-8 bytes) at [at]. */
-    fun strings(b: ByteBuffer, at: Int, end: Int): Array<String> {
-        val n = b.getInt(at)
-        if (n < 0 || at.toLong() + 4 + 4L * (n + 1) > end) throw IndexFormatException("bad string list")
-        val base = at + 4 + 4 * (n + 1)
-        return Array(n) { i ->
-            val from = b.getInt(at + 4 + 4 * i)
-            val to = b.getInt(at + 8 + 4 * i)
-            if (from < 0 || to < from || base.toLong() + to > end) throw IndexFormatException("bad string list")
-            utf8(b, base + from, to - from)
-        }
-    }
-
     fun utf8(b: ByteBuffer, at: Int, len: Int): String {
-        if (len == 0) return ""
+        if (len <= 0) {
+            if (len < 0) throw IndexFormatException("bad text")
+            return ""
+        }
         val bytes = ByteArray(len)
         for (i in 0 until len) bytes[i] = b.get(at + i)
         return String(bytes, Charsets.UTF_8)
@@ -275,18 +272,43 @@ internal object Read {
 }
 
 /** The binary index is not one this code can read (truncated, corrupt, another version, written from other word lists). */
-class IndexFormatException(message: String) : java.io.IOException(message)
+open class IndexFormatException(message: String) : java.io.IOException(message)
 
-/** Writes a list of byte strings: count, count + 1 offsets (from the end of the offsets), then the bytes. */
-internal fun Bytes.byteList(items: List<ByteArray>) {
-    int(items.size)
-    var off = 0
-    int(0)
-    for (e in items) {
+/**
+ * An intact binary index this code does not read: another format version, written from other word lists or
+ * index logic, or with other Unicode tables than this runtime's. Downloading the same file again does not help;
+ * the pack's search file (or a pack rebuilt for this code) does.
+ */
+class IndexMismatchException(message: String) : IndexFormatException(message)
+
+/**
+ * The list layout (FORMAT.md): u32 length of the offsets, u32 1 when they are plain u32 (else packed ints),
+ * the offsets of the items in the data (count + 1, first 0), the data, 8 zero bytes (varints are read
+ * 8 bytes at a time). [plain] for the lists a keystroke reads most (the sorted word lists, binary-searched
+ * and walked by the typo tree), where a plain read beats a smaller packed one.
+ */
+internal fun Bytes.list(offsets: IntArray, data: ByteArray, dataLen: Int = data.size, plain: Boolean = false) {
+    val packed = Bytes(64 + 4 * offsets.size)
+    if (plain) for (o in offsets) packed.int(o) else Packed.write(offsets, out = packed)
+    int(packed.size)
+    int(if (plain) 1 else 0)
+    bytes(packed.a, 0, packed.size)
+    bytes(data, 0, dataLen)
+    long(0)
+}
+
+/** A list of byte strings in the list layout. */
+internal fun Bytes.byteList(items: List<ByteArray>, plain: Boolean = false) {
+    val offsets = IntArray(items.size + 1)
+    var off = 0L
+    for ((i, e) in items.withIndex()) {
         off += e.size
-        int(off)
+        check(off < Int.MAX_VALUE) { "list too large" }
+        offsets[i + 1] = off.toInt()
     }
-    for (e in items) bytes(e)
+    val data = Bytes(off.toInt() + 8)
+    for (e in items) data.bytes(e)
+    list(offsets, data.a, data.size, plain)
 }
 
 internal fun Bytes.strings(list: List<String>) = byteList(list.map { it.toByteArray(Charsets.UTF_8) })

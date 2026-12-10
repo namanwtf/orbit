@@ -7,16 +7,26 @@ import java.nio.ByteOrder
  * The search index read in place from its binary form (FORMAT.md), usually a memory-mapped file:
  * nothing is parsed or built when it opens; a query reads the pages it touches. Absolute reads
  * only, so the shared buffer is never repositioned; the typo tree's scratch, the word views and the
- * last entry's record are kept for [SearchIndex], which uses them under its lock.
+ * last entry's name are kept for [SearchIndex], which uses them under its lock.
  */
 internal class BinaryData private constructor(private val b: ByteBuffer, private val file: BinaryFile) : IndexData() {
     override val size: Int = file.entries
     override val places: Int = file.places
 
-    private val entries = file.require(BinaryFormat.ENTRIES)
-    private val entryKinds = file.require(BinaryFormat.ENTRY_KINDS)
-    private val entryMeta = file.require(BinaryFormat.ENTRY_META)
-    private val text = file.require(BinaryFormat.TEXT)
+    // ---- entries: an attribute number each, coordinates, names, tails and places as packed ints
+    private val attrs = file.require(BinaryFormat.ENTRY_ATTRS)
+    private val attrWidth = attrs.int(b, 0)
+    private val attrAt = attrs.at + 8
+    /** Each attribute's 8 bytes (kind, rank, words, descriptive words, flags, first byte), as one long. */
+    private val attrBits: LongArray
+    private val lonScale: Int
+    private val latScale: Int
+    private val coords: PackedPairsReader
+    private val nameIds = PackedInts(b, file.require(BinaryFormat.ENTRY_NAMES))
+    private val names = ByteList(b, file.require(BinaryFormat.NAMES))
+    private val tails = PackedInts(b, file.require(BinaryFormat.ENTRY_TAILS))
+    private val placeDeltas = PackedInts(b, file.require(BinaryFormat.ENTRY_PLACES))
+
     private val tailNames = ByteList(b, file.require(BinaryFormat.TAIL_NAMES))
     private val tailNorms = ByteList(b, file.require(BinaryFormat.TAIL_NORMS))
     private val kindNames: Array<String> = ByteList(b, file.require(BinaryFormat.KINDS)).let { l -> Array(l.count) { l.string(it) } }
@@ -25,10 +35,9 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
     private val coreCount: Int
     private val coreIds: Int
     private val coreNorms: ByteList
-    private val variants = file.require(BinaryFormat.VARIANTS)
     private val kindPlaces = VarList(b, file.require(BinaryFormat.KIND_PLACES))
     private val vocab = ByteList(b, file.require(BinaryFormat.VOCAB))
-    private val wordCounts = file.require(BinaryFormat.WORD_COUNTS)
+    private val wordCounts = PackedInts(b, file.require(BinaryFormat.WORD_COUNTS))
     private val postings = VarList(b, file.require(BinaryFormat.POSTINGS))
     private val tailEntries = VarList(b, file.require(BinaryFormat.TAIL_ENTRIES))
     private val skels = ByteList(b, file.require(BinaryFormat.SKELS))
@@ -38,20 +47,29 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
 
     init {
         fun bad(what: String): Nothing = throw IndexFormatException("bad $what section")
-        if (entries.length != size.toLong() * BinaryFormat.ENTRY_BYTES) bad("entries")
-        if (entryKinds.length != size.toLong() || entryMeta.length != size.toLong() * BinaryFormat.META_BYTES) bad("entries")
+        if (attrWidth != 2 && attrWidth != 4 || attrs.length < 8L + attrWidth.toLong() * size + 8) bad("entries")
+        val table = file.require(BinaryFormat.ATTRS)
+        val na = table.int(b, 0)
+        if (na < 0 || 8L + na.toLong() * BinaryFormat.ATTR_BYTES > table.length || na == 0 && size > 0) bad("attributes")
+        attrBits = LongArray(na) { b.getLong(table.at + 8 + it * BinaryFormat.ATTR_BYTES) }
+        for (v in attrBits) if ((v.toInt() and 0xFF) >= kindNames.size) bad("attributes")
+        val cs = file.require(BinaryFormat.ENTRY_COORDS)
+        lonScale = cs.int(b, 0)
+        latScale = cs.int(b, 4)
+        if (lonScale !in 1..1_000_000 || latScale !in 1..1_000_000) bad("coordinates")
+        coords = PackedPairsReader(b, cs.sub(8))
+        if (coords.size != size || nameIds.size != size || tails.size != size || placeDeltas.size != size) bad("entries")
         if (kindNames.isEmpty() && size > 0 || kindPlaces.count != kindNames.size) bad("kinds")
         if (tailNorms.count != tailNames.count || tailEntries.count != tailNames.count) bad("tails")
-        if (wordCounts.length != 4L * vocab.count || postings.count != vocab.count) bad("vocabulary")
+        if (wordCounts.size != vocab.count || postings.count != vocab.count) bad("vocabulary")
         if (skelWords.count != skels.count) bad("skeletons")
-        if (variants.length % 8 != 0L) bad("variants")
         val r = file.require(BinaryFormat.REGIONS)
         val rn = r.int(b, 0)
         if (rn < 1 || 4L + 8L * rn > r.length) bad("regions")
         regionStart = IntArray(rn) { r.int(b, 4 + 4 * it) }
-        val names = ByteList(b, r.sub(4 + 8 * rn))
-        if (names.count != rn) bad("regions")
-        regionNames = Array(rn) { if (r.int(b, 4 + 4 * rn + 4 * it) != 0) null else names.string(it) }
+        val regionList = ByteList(b, r.sub(4 + 8 * rn))
+        if (regionList.count != rn) bad("regions")
+        regionNames = Array(rn) { if (r.int(b, 4 + 4 * rn + 4 * it) != 0) null else regionList.string(it) }
         val c = file.require(BinaryFormat.CORE)
         coreCount = c.int(b, 0)
         if (coreCount < 0 || 4L + 4L * coreCount > c.length) bad("names without brackets")
@@ -60,51 +78,56 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         if (coreNorms.count != coreCount) bad("names without brackets")
     }
 
-    // ---- entries: 16-byte records, a kind column and 8-byte metadata (FORMAT.md)
-
-    private fun rec(e: Int): Int {
+    /** Entry [e]'s attribute bits, kept for the entry asked last: scoring asks several of them in a row. */
+    private fun attr(e: Int): Long {
+        if (e == attrEntry) return attrValue
         if (e.toUInt() >= size.toUInt()) throw IndexOutOfBoundsException("entry $e")
-        return entries.at + e * BinaryFormat.ENTRY_BYTES
-    }
-
-    private fun textStart(e: Int): Int = if (e == size) text.length.toInt() else b.getInt(rec(e) + 8)
-    private fun tail(e: Int): Int = b.getInt(rec(e) + 12)
-
-    /**
-     * Entry [e]'s 8 bytes of rank, words, descriptive words, flags, first byte of the normalized name and
-     * name length, kept for the entry asked last: scoring asks several of them in a row.
-     */
-    private fun meta(e: Int): Long {
-        if (e == metaEntry) return metaBits
-        if (e.toUInt() >= size.toUInt()) throw IndexOutOfBoundsException("entry $e")
-        val v = b.getLong(entryMeta.at + e * BinaryFormat.META_BYTES)
-        metaEntry = e
-        metaBits = v
+        val a = if (attrWidth == 2) b.getShort(attrAt + 2 * e).toInt() and 0xFFFF else b.getInt(attrAt + 4 * e)
+        if (a.toUInt() >= attrBits.size.toUInt()) throw IndexFormatException("bad attribute $a")
+        val v = attrBits[a]
+        attrEntry = e
+        attrValue = v
         return v
     }
 
-    private var metaEntry = -1
-    private var metaBits = 0L
+    private var attrEntry = -1
+    private var attrValue = 0L
 
-    private fun metaByte(e: Int, i: Int): Int = (meta(e) ushr (8 * i)).toInt() and 0xFF
-    private fun nameLen(e: Int): Int = (meta(e) ushr 48).toInt() and 0xFFFF
-    private fun flags(e: Int): Int = metaByte(e, 3)
+    private fun attrByte(e: Int, i: Int): Int = (attr(e) ushr (8 * i)).toInt() and 0xFF
 
     override val kindCount: Int get() = kindNames.size
     override fun kindName(code: Int): String = kindNames[code]
     override fun codeOf(kind: String): Int = kindNames.indexOf(kind)
-    override fun kindCode(e: Int): Int {
-        if (e.toUInt() >= size.toUInt()) throw IndexOutOfBoundsException("entry $e")
-        return b.get(entryKinds.at + e).toInt() and 0xFF
+    override fun kindCode(e: Int): Int = attrByte(e, 0)
+    override fun lon(e: Int): Double {
+        coordsOf(e)
+        return coordLon.toLong().times(lonScale) / 1e6
     }
-    override fun lon(e: Int): Double = b.getInt(rec(e)) / 1e6
-    override fun lat(e: Int): Double = b.getInt(rec(e) + 4) / 1e6
-    override fun rank(e: Int): Int = metaByte(e, 0)
-    override fun coreWords(e: Int): Int = metaByte(e, 1).toByte().toInt()
-    override fun descriptive(e: Int): Int = metaByte(e, 2).toByte().toInt()
-    override fun isCrossScript(e: Int): Boolean = flags(e) and BinaryFormat.E_CROSS_SCRIPT != 0
-    override fun hasCore(e: Int): Boolean = flags(e) and BinaryFormat.E_CORE != 0
-    override fun normFirstByte(e: Int): Byte = metaByte(e, 4).toByte()
+
+    override fun lat(e: Int): Double {
+        coordsOf(e)
+        return coordLat.toLong().times(latScale) / 1e6
+    }
+
+    /** Both coordinates sit side by side, so the lat asked right after a lon costs nothing. */
+    private fun coordsOf(e: Int) {
+        if (e == coordEntry) return
+        coords.get(e)
+        coordLon = coords.first
+        coordLat = coords.second
+        coordEntry = e
+    }
+
+    private var coordEntry = -1
+    private var coordLon = 0
+    private var coordLat = 0
+
+    override fun rank(e: Int): Int = attrByte(e, 1)
+    override fun coreWords(e: Int): Int = attrByte(e, 2).toByte().toInt()
+    override fun descriptive(e: Int): Int = attrByte(e, 3).toByte().toInt()
+    override fun isCrossScript(e: Int): Boolean = attrByte(e, 4) and BinaryFormat.A_CROSS_SCRIPT != 0
+    override fun hasCore(e: Int): Boolean = attrByte(e, 4) and BinaryFormat.A_CORE != 0
+    override fun normFirstByte(e: Int): Byte = attrByte(e, 5).toByte()
 
     override fun region(e: Int): String? {
         var lo = 0
@@ -117,19 +140,9 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
     }
 
     override fun placeOf(e: Int): Int {
-        if (flags(e) and BinaryFormat.E_VARIANT == 0) return e
-        var lo = 0
-        var hi = (variants.length / 8).toInt() - 1
-        while (lo <= hi) {
-            val mid = (lo + hi) ushr 1
-            val v = b.getInt(variants.at + 8 * mid)
-            when {
-                v < e -> lo = mid + 1
-                v > e -> hi = mid - 1
-                else -> return b.getInt(variants.at + 8 * mid + 4)
-            }
-        }
-        throw IndexFormatException("variant $e without its place")
+        val p = e - placeDeltas[e]
+        if (p < 0 || p > e) throw IndexFormatException("bad place of $e")
+        return p
     }
 
     private val kindCursor = BinaryCursor()
@@ -139,32 +152,83 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         while (c.next()) out.add(c.value)
     }
 
+    // ---- names: an entry's (head, normalized head) pair in NAMES, and its shared tail
+
+    /** The entry whose name [load] read last, and its parts. */
+    private var nameEntry = -1
+
+    /** The tail as [EntryTable] keeps it: -1 none, else its id with [EntryTable.OWN_NORM] when the head holds the whole normalized name. */
+    private var nTail = -1
+    private var nHead = 0
+    private var nHeadLen = 0
+    private var nNorm = 0
+    private var nNormLen = 0
+    private var nLower = false
+
+    private fun load(e: Int) {
+        if (e == nameEntry) return
+        val t = tails[e]
+        val id = nameIds[e]
+        var p = names.start(id)
+        val end = names.end(id)
+        // varint(head length << 2 | rule): a head is at most MAX_NAME chars, so at most 3 bytes
+        var x = 0
+        var shift = 0
+        while (true) {
+            if (p >= end || shift > 14) throw IndexFormatException("bad name")
+            val c = b.get(p++).toInt() and 0xFF
+            x = x or ((c and 0x7F) shl shift)
+            if (c and 0x80 == 0) break
+            shift += 7
+        }
+        val headLen = x ushr 2
+        val rule = x and 3
+        if (p + headLen > end) throw IndexFormatException("bad name")
+        nTail = if (t == 0) -1 else ((t - 1) ushr 1) or (if ((t - 1) and 1 != 0) EntryTable.OWN_NORM else 0)
+        if (t < 0 || (t - 1) ushr 1 >= tailNames.count && t != 0) throw IndexFormatException("bad tail of $e")
+        nHead = p
+        nHeadLen = headLen
+        when (rule) {
+            BinaryFormat.NORM_SAME, BinaryFormat.NORM_LOWER -> {
+                if (p + headLen != end) throw IndexFormatException("bad name")
+                nNorm = p
+                nNormLen = headLen
+            }
+            BinaryFormat.NORM_STORED -> {
+                nNorm = p + headLen
+                nNormLen = end - nNorm
+            }
+            else -> throw IndexFormatException("bad name")
+        }
+        nLower = rule == BinaryFormat.NORM_LOWER
+        nameEntry = e
+    }
+
     override fun name(e: Int): String {
-        val s = textStart(e)
-        val head = Read.utf8(b, text.at + s, nameLen(e))
-        val t = tail(e)
+        load(e)
+        val head = Read.utf8(b, nHead, nHeadLen)
+        val t = nTail
         return if (t < 0) head else head + ", " + tailNames.string(t and EntryTable.OWN_NORM.inv())
     }
 
-    /** The shared tail whose normalized form follows entry [e]'s normalized head, or -1. */
-    private fun normTail(e: Int): Int {
-        val t = tail(e)
+    /** The shared tail whose normalized form follows the loaded entry's normalized head, or -1. */
+    private fun normTail(): Int {
+        val t = nTail
         return if (t < 0 || t and EntryTable.OWN_NORM != 0) -1 else t
     }
 
     override fun normMatches(e: Int, q: ByteArray, mode: Int): Boolean {
-        val from = textStart(e) + nameLen(e)
-        val to = textStart(e + 1)
-        val t = normTail(e)
-        return if (t < 0) matches(text.at + from, text.at + to, 0, 0, q, mode)
-        else matches(text.at + from, text.at + to, tailNorms.start(t), tailNorms.end(t), q, mode)
+        load(e)
+        val t = normTail()
+        return if (t < 0) matches(nNorm, nNorm + nNormLen, nLower, 0, 0, q, mode)
+        else matches(nNorm, nNorm + nNormLen, nLower, tailNorms.start(t), tailNorms.end(t), q, mode)
     }
 
     override fun coreMatches(e: Int, q: ByteArray, mode: Int): Boolean {
         if (!hasCore(e)) return false
         val i = coreIndex(e)
         if (i < 0) return false
-        return matches(coreNorms.start(i), coreNorms.end(i), 0, 0, q, mode)
+        return matches(coreNorms.start(i), coreNorms.end(i), false, 0, 0, q, mode)
     }
 
     private fun coreIndex(e: Int): Int {
@@ -183,25 +247,30 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
     }
 
     override fun sameNorm(a: Int, b: Int): Boolean {
-        val buf = this.b
-        val ta = tail(a)
-        val tb = tail(b)
-        val sa = textStart(a) + nameLen(a)
-        val sb = textStart(b) + nameLen(b)
-        val la = textStart(a + 1) - sa
-        val lb = textStart(b + 1) - sb
-        if (ta == tb && ta >= 0 && ta and EntryTable.OWN_NORM == 0) {
-            if (la != lb) return false
-            for (i in 0 until la) if (buf.get(text.at + sa + i) != buf.get(text.at + sb + i)) return false
+        load(a)
+        val ta = nTail
+        val sa = nNorm
+        val la = nNormLen
+        val lowerA = nLower
+        load(b)
+        if (ta == nTail && ta >= 0 && ta and EntryTable.OWN_NORM == 0) {
+            if (la != nNormLen) return false
+            for (i in 0 until la) if (byteAt(sa + i, lowerA) != byteAt(nNorm + i, nLower)) return false
             return true
         }
         return normString(a) == normString(b)
     }
 
+    private fun byteAt(p: Int, lower: Boolean): Byte = b.get(p).let { if (lower) BinaryIndexWriter.lowerAscii(it) else it }
+
     override fun normString(e: Int): String {
-        val s = textStart(e) + nameLen(e)
-        val head = Read.utf8(b, text.at + s, textStart(e + 1) - s)
-        val t = normTail(e)
+        load(e)
+        val head = if (!nLower) Read.utf8(b, nNorm, nNormLen) else {
+            val bytes = ByteArray(nNormLen)
+            for (i in 0 until nNormLen) bytes[i] = byteAt(nNorm + i, true)
+            String(bytes, Charsets.UTF_8)
+        }
+        val t = normTail()
         if (t < 0) return head
         val tail = tailNorms.string(t)
         return if (head.isEmpty()) tail else "$head $tail"
@@ -213,12 +282,13 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         return if (i < 0) normString(e) else coreNorms.string(i)
     }
 
-    /** [EntryTable]'s comparison over the buffer: [from, to) (+ " " + [tailFrom, tailTo)) against [q]. */
-    private fun matches(from: Int, to: Int, tailFrom: Int, tailTo: Int, q: ByteArray, mode: Int): Boolean {
+    /** [EntryTable]'s comparison over the buffer: [from, to) (in ASCII lower case when [lower]) (+ " " + [tailFrom, tailTo)) against [q]. */
+    private fun matches(from: Int, to: Int, lower: Boolean, tailFrom: Int, tailTo: Int, q: ByteArray, mode: Int): Boolean {
         val compact = mode == EntryTable.COMPACT
         var j = 0
         for (i in from until to) {
-            val c = b.get(i)
+            var c = b.get(i)
+            if (lower && c in UPPER_A..UPPER_Z) c = (c + 32).toByte()
             if (compact && c == SPACE) continue
             if (j == q.size) return mode == EntryTable.PREFIX
             if (q[j] != c) return false
@@ -250,11 +320,11 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
     override fun wordLength(w: Int): Int = vocab.charLength(w)
     private val wordView = CharView()
     override fun word(w: Int): CharSequence = vocab.decode(w, wordView)
-    override fun wordCount(w: Int): Int = wordCounts.int(b, 4 * vocab.checkIndex(w))
+    override fun wordCount(w: Int): Int = wordCounts[vocab.checkIndex(w)]
 
     override fun postings(w: Int, c: Cursor) = (c as BinaryCursor).postings(postings, w)
     override fun tailEntries(t: Int, c: Cursor) {
-        (c as BinaryCursor).ints(tailEntries, t)
+        (c as BinaryCursor).gaps(tailEntries, t)
     }
     override fun newCursor(): Cursor = BinaryCursor()
 
@@ -276,11 +346,11 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
 
     override fun skelTypoCandidates(sk: String, sink: IntSink) = skelTrie.candidates(sk, 1, sink)
 
-    /** Reads the list layout (FORMAT.md): runs of ascending ints, or postings. */
+    /** Reads the list layouts (FORMAT.md): runs of ascending ints, postings, or gaps. */
     private inner class BinaryCursor : Cursor() {
         private var p = 0
         private var end = 0
-        private var postingMode = false
+        private var mode = RUNS
         private var lastEntry = 0
         private var lastTail = 0
 
@@ -291,8 +361,7 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         fun ascending(list: VarList, i: Int): BinaryCursor {
             p = list.start(i)
             end = list.end(i)
-            postingMode = false
-            intMode = false
+            mode = RUNS
             runNext = 0
             runLast = -1
             return this
@@ -301,22 +370,18 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         fun postings(list: VarList, w: Int) {
             p = list.start(w)
             end = list.end(w)
-            postingMode = true
-            intMode = false
+            mode = POSTINGS
             lastEntry = 0
             lastTail = 0
         }
 
-        /** A list of plain ascending ints. */
-        fun ints(list: VarList, i: Int) {
+        /** Ascending ints as varint(gap - 1) from -1. */
+        fun gaps(list: VarList, i: Int) {
             p = list.start(i)
             end = list.end(i)
-            postingMode = false
-            intMode = true
+            mode = GAPS
             value = -1
         }
-
-        private var intMode = false
 
         /** An unsigned varint of at most 35 bits (the data is bounded by [end]; lists are followed by 8 spare bytes). */
         private fun varint(): Long {
@@ -348,49 +413,57 @@ internal class BinaryData private constructor(private val b: ByteBuffer, private
         }
 
         override fun next(): Boolean {
-            if (intMode) {
-                if (p >= end) return false
-                val v = b.getInt(p)
-                p += 4
-                if (v <= value || p > end) throw IndexFormatException("bad list")
-                value = v
-                return true
-            }
-            if (!postingMode) {
-                if (runNext <= runLast) {
-                    value = runNext++
+            when (mode) {
+                GAPS -> {
+                    if (p >= end) return false
+                    val v = value + 1 + varint()
+                    if (v > SearchIndex.ID_MASK) throw IndexFormatException("bad list")
+                    value = v.toInt()
                     return true
                 }
-                if (p >= end) return false
-                val start = runNext + varint()
-                val last = start + varint()
-                if (last > SearchIndex.ID_MASK) throw IndexFormatException("bad list")
-                value = start.toInt()
-                runNext = value + 1
-                runLast = last.toInt()
-                return true
+                RUNS -> {
+                    if (runNext <= runLast) {
+                        value = runNext++
+                        return true
+                    }
+                    if (p >= end) return false
+                    val start = runNext + varint()
+                    val last = start + varint()
+                    if (last > SearchIndex.ID_MASK) throw IndexFormatException("bad list")
+                    value = start.toInt()
+                    runNext = value + 1
+                    runLast = last.toInt()
+                    return true
+                }
+                else -> {
+                    if (p >= end) return false
+                    val x = varint()
+                    val flags = (x and 7).toInt()
+                    val zig = (x ushr 3).toInt()
+                    val delta = (zig ushr 1) xor -(zig and 1)
+                    val id: Int
+                    if (flags and 1 != 0) {
+                        id = lastTail + delta
+                        lastTail = id
+                    } else {
+                        id = lastEntry + delta
+                        lastEntry = id
+                    }
+                    if (id < 0 || id > SearchIndex.ID_MASK) throw IndexFormatException("bad posting")
+                    value = id or (flags shl 29)
+                    return true
+                }
             }
-            if (p >= end) return false
-            val x = varint()
-            val flags = (x and 7).toInt()
-            val zig = (x ushr 3).toInt()
-            val delta = (zig ushr 1) xor -(zig and 1)
-            val id: Int
-            if (flags and 1 != 0) {
-                id = lastTail + delta
-                lastTail = id
-            } else {
-                id = lastEntry + delta
-                lastEntry = id
-            }
-            if (id < 0 || id > SearchIndex.ID_MASK) throw IndexFormatException("bad posting")
-            value = id or (flags shl 29)
-            return true
         }
     }
 
     companion object {
         private const val SPACE = ' '.code.toByte()
+        private const val UPPER_A = 'A'.code.toByte()
+        private const val UPPER_Z = 'Z'.code.toByte()
+        private const val RUNS = 0
+        private const val POSTINGS = 1
+        private const val GAPS = 2
 
         /** Opens the index in [buffer] (checked: header, sections, word lists and Unicode tables). */
         fun open(buffer: ByteBuffer, translit: Transliterator): Pair<BinaryData, BinaryFile> {
@@ -428,36 +501,54 @@ internal class Section(val at: Int, val length: Long) {
 }
 
 /**
- * A list of byte strings (FORMAT.md): count, count + 1 offsets, the bytes. Strings of a sorted list
- * (vocabulary, skeletons) are CESU-8 and compared with Strings char by char.
+ * The list layout (FORMAT.md): packed offsets, then the data. Offsets are checked when read (first 0,
+ * ascending, within the data), so opening reads none of them.
  */
-internal class ByteList(private val b: ByteBuffer, s: Section) {
-    val count: Int = s.int(b, 0)
-    private val offsets: Int
-    private val data: Int
+internal open class ListSection(protected val b: ByteBuffer, s: Section) {
+    /** The offsets as packed ints, or null when they are plain u32 at [plainAt]. */
+    private val packed: PackedInts?
+    private val plainAt: Int
+    protected val data: Int
+    private val dataLen: Long
+    val count: Int
 
     init {
-        if (count < 0 || 4L + 4L * (count + 1) > s.length) throw IndexFormatException("bad string list")
-        offsets = s.at + 4
-        data = offsets + 4 * (count + 1)
-        val dataLen = s.length - 4L * (count + 2)
-        // offsets ascending within the data: checked once, so reads need no checks
-        var last = 0
-        for (i in 0..count) {
-            val o = b.getInt(offsets + 4 * i)
-            if (o < last || o > dataLen || (i == 0 && o != 0)) throw IndexFormatException("bad string list")
-            last = o
-        }
+        val offsetsLen = s.int(b, 0)
+        val plain = s.int(b, 4)
+        if (offsetsLen < 4 || plain !in 0..1 || 8L + offsetsLen + 8 > s.length) throw IndexFormatException("bad list section")
+        plainAt = s.at + 8
+        packed = if (plain == 1) null else PackedInts(b, Section(plainAt, offsetsLen.toLong()))
+        count = (if (packed != null) packed.size else offsetsLen / 4) - 1
+        data = s.at + 8 + offsetsLen
+        dataLen = s.length - 8 - offsetsLen - 8 // the data is followed by 8 spare bytes
+        if (count < 0 || offset(0) != 0) throw IndexFormatException("bad list section")
     }
+
+    private fun offset(i: Int): Int = packed?.get(i) ?: b.getInt(plainAt + 4 * i)
 
     fun checkIndex(i: Int): Int {
         if (i < 0 || i >= count) throw IndexOutOfBoundsException("item $i of $count")
         return i
     }
 
-    fun start(i: Int): Int = data + b.getInt(offsets + 4 * checkIndex(i))
-    fun end(i: Int): Int = data + b.getInt(offsets + 4 * i + 4)
+    fun start(i: Int): Int {
+        val o = offset(checkIndex(i))
+        if (o < 0 || o > dataLen) throw IndexFormatException("bad list offset")
+        return data + o
+    }
 
+    fun end(i: Int): Int {
+        val o = offset(checkIndex(i) + 1)
+        if (o < 0 || o > dataLen) throw IndexFormatException("bad list offset")
+        return data + o
+    }
+}
+
+/**
+ * A list of byte strings (FORMAT.md). Strings of a sorted list (vocabulary, skeletons) are CESU-8 and
+ * compared with Strings char by char.
+ */
+internal class ByteList(b: ByteBuffer, s: Section) : ListSection(b, s) {
     /** UTF-8 (or CESU-8 of BMP text) as a String. */
     fun string(i: Int): String {
         val s = start(i)
@@ -552,33 +643,8 @@ internal class ByteList(private val b: ByteBuffer, s: Section) {
     }
 }
 
-/** Lists of varints (FORMAT.md): count, count + 1 byte offsets, the data. */
-internal class VarList(private val b: ByteBuffer, s: Section) {
-    val count: Int = s.int(b, 0)
-    private val offsets: Int
-    private val data: Int
-
-    init {
-        if (count < 0 || 4L + 4L * (count + 1) > s.length) throw IndexFormatException("bad list section")
-        offsets = s.at + 4
-        data = offsets + 4 * (count + 1)
-        val dataLen = s.length - 4L * (count + 2) - 8 // the data is followed by 8 spare bytes
-        var last = 0
-        for (i in 0..count) {
-            val o = b.getInt(offsets + 4 * i)
-            if (o < last || o > dataLen || (i == 0 && o != 0)) throw IndexFormatException("bad list section")
-            last = o
-        }
-    }
-
-    fun start(i: Int): Int {
-        if (i < 0 || i >= count) throw IndexOutOfBoundsException("list $i of $count")
-        return data + b.getInt(offsets + 4 * i)
-    }
-
-    fun end(i: Int): Int = data + b.getInt(offsets + 4 * i + 4)
-}
-
+/** Lists of varints (FORMAT.md). */
+internal class VarList(b: ByteBuffer, s: Section) : ListSection(b, s)
 /**
  * The typo tree (FORMAT.md): a radix tree over a sorted word list, walked with the columns of the
  * edit-distance table so a keystroke visits only the words that can be within k edits of the token,
@@ -719,9 +785,7 @@ internal class BinaryFile private constructor(
             val size = b.limit()
             if (size < BinaryFormat.HEADER) throw IndexFormatException("too short for a binary index")
             for (i in BinaryFormat.MAGIC.indices) if (b.get(i) != BinaryFormat.MAGIC[i]) throw IndexFormatException("not a binary search index")
-            val version = b.getInt(8)
-            if (version != BinaryFormat.VERSION) throw IndexFormatException("binary index version $version, this app reads ${BinaryFormat.VERSION}")
-            val flags = b.getInt(12)
+            // the file whole and its header intact first (both versions share the header), then whether this code reads it
             if (b.getLong(16) != size.toLong()) throw IndexFormatException("truncated: ${b.getLong(16)} bytes expected, $size found")
             val count = b.getInt(40)
             if (count < 1 || count > 256) throw IndexFormatException("bad section count")
@@ -730,7 +794,10 @@ internal class BinaryFile private constructor(
             val head = ByteArray(tableEnd)
             for (i in 0 until tableEnd) head[i] = b.get(i)
             if (BinaryIndexWriter.headerCrc(head, tableEnd) != b.getInt(BinaryFormat.CRC_AT)) throw IndexFormatException("header checksum")
-            if (b.getLong(24) != fingerprint(translit)) throw IndexFormatException("written from other word lists or index logic")
+            val version = b.getInt(8)
+            if (version != BinaryFormat.VERSION) throw IndexMismatchException("binary index version $version, this app reads ${BinaryFormat.VERSION}")
+            val flags = b.getInt(12)
+            if (b.getLong(24) != fingerprint(translit)) throw IndexMismatchException("written from other word lists or index logic")
             val sections = HashMap<Int, Section>()
             for (i in 0 until count) {
                 val at = BinaryFormat.HEADER + i * BinaryFormat.SECTION_ENTRY
@@ -750,7 +817,7 @@ internal class BinaryFile private constructor(
             val n = chars.int(b, 0)
             if (n < 0 || 4L + 4L * n > chars.length) throw IndexFormatException("bad characters section")
             val points = IntArray(n) { chars.int(b, 4 + 4 * it) }
-            if (BinaryFormat.charProperties(points) != b.getLong(32)) throw IndexFormatException("written with other Unicode tables")
+            if (BinaryFormat.charProperties(points) != b.getLong(32)) throw IndexMismatchException("written with other Unicode tables")
             return file
         }
 

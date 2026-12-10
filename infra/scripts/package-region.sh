@@ -8,8 +8,9 @@
 # Output in $PACKS_DIR (default infra/data/packs/):
 #   <id>.pmtiles           vector tiles (PMTiles v3, OpenMapTiles schema)
 #   <id>-search.json       place-search index
-#   <id>-search.bin        the same index in binary form, opened in place by the
-#                          app (packages/search-core/FORMAT.md; SEARCH_BINARY=0: none)
+#   <id>-search-v2.bin     the same index in binary form, which the app downloads
+#                          instead of the JSON and opens in place
+#                          (packages/search-core/FORMAT.md; SEARCH_BINARY=0: none)
 #   <id>-features.json     road features (cameras, tolls, services, exits, parking…)
 #   <id>-valhalla.tar      Valhalla tile extract for THIS region only
 #   <id>-terrain.pmtiles   optional (TERRAIN=1): elevation tiles for the hillshade, and
@@ -313,9 +314,12 @@ put "$FEATURES_OUT" "$PACKS_DIR/$REGION-features.json"
 
 # --- binary search index ------------------------------------------------------
 # Written from the search file just copied, by the app's search code
-# (build-search-binary.sh): the app maps it instead of parsing the JSON and
-# building the index on the phone. Older apps ignore it.
-SEARCH_BIN="$PACKS_DIR/$REGION-search.bin"
+# (build-search-binary.sh): the app downloads it instead of the JSON and maps it
+# instead of parsing the JSON and building the index on the phone. Older apps
+# ignore it and keep downloading the JSON. The first layout (<id>-search.bin,
+# "search-index") is no longer written.
+SEARCH_BIN="$PACKS_DIR/$REGION-search-v2.bin"
+rm -f "$PACKS_DIR/$REGION-search.bin" "$PACKS_DIR/$REGION-search.bin.gz"
 has_search_bin=0
 case "$SEARCH_BINARY" in
   1)
@@ -338,17 +342,17 @@ pack_file() {
     features) echo "$REGION-features.json" ;;
     routing) echo "$REGION-valhalla.tar" ;;
     transit) echo "$REGION-transit.bin" ;;
-    search-index) echo "$REGION-search.bin" ;;
+    search-index-v2) echo "$REGION-search-v2.bin" ;;
     *) return 1 ;;
   esac
 }
 for kind in $PACK_GZIP; do
-  pack_file "$kind" >/dev/null || die "PACK_GZIP: unknown file kind '$kind' (map search features routing transit search-index)"
+  pack_file "$kind" >/dev/null || die "PACK_GZIP: unknown file kind '$kind' (map search features routing transit search-index-v2)"
 done
 [[ "$PACK_GZIP_LEVEL" =~ ^[1-9]$ ]] || die "PACK_GZIP_LEVEL must be 1-9 (got $PACK_GZIP_LEVEL)"
 [[ "$PACK_GZIP_MIN_SAVING" =~ ^[0-9]+$ ]] || die "PACK_GZIP_MIN_SAVING must be a whole percentage (got $PACK_GZIP_MIN_SAVING)"
 gzip_kinds=()
-for kind in map search features routing transit search-index; do
+for kind in map search features routing transit search-index-v2; do
   f="$PACKS_DIR/$(pack_file "$kind")"
   if [[ " $PACK_GZIP " != *" $kind "* || ! -s "$f" ]]; then
     rm -f "$f.gz"

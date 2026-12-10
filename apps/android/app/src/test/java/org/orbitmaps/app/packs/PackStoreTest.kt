@@ -52,7 +52,8 @@ class PackStoreTest {
         publish()
     }
 
-    private fun publish(version: String = "20261101", tamperSearch: Boolean = false) {
+    /** [index]: the region also has a binary search index ("search-index-v2"), which a new download takes instead of the search file. */
+    private fun publish(version: String = "20261101", tamperSearch: Boolean = false, index: Boolean = false) {
         val map = files.getValue("amsterdam.pmtiles")
         val search = files.getValue("amsterdam-search.json")
         val feats = files.getValue("amsterdam-features.json")
@@ -67,7 +68,7 @@ class PackStoreTest {
                     .put("search", entry("amsterdam-search.json", search, if (tamperSearch) "0".repeat(64) else sha(search)))
                     .put("features", entry("amsterdam-features.json", feats))
                     .put("routing", entry("amsterdam-valhalla.tar", files.getValue("amsterdam-valhalla.tar")))
-                    .put("search-index", entry("amsterdam-search.bin", files.getValue("amsterdam-search.bin"))),
+                    .also { if (index) it.put("search-index-v2", entry("amsterdam-search-v2.bin", files.getValue("amsterdam-search-v2.bin"))) },
             )
         files["packs.json"] = JSONObject().put("v", 2).put("generated", "2026-11-01T00:00:00Z")
             .put("regions", JSONArray().put(region)).toString().toByteArray()
@@ -79,15 +80,16 @@ class PackStoreTest {
         files["amsterdam.pmtiles"] = "PMTiles".toByteArray() + Random(1).nextBytes(300_000)
         files["amsterdam-search.json"] = """{"v":1,"region":"amsterdam","items":[["Amsterdam","city",4.89,52.37,100]]}""".toByteArray()
         files["amsterdam-features.json"] = """{"v":1,"items":[["camera",4.9,52.36,"","maxspeed=50"]]}""".toByteArray()
-        // The binary search index built from that file (packages/search-core/FORMAT.md).
-        files["amsterdam-search.bin"] = files.getValue("amsterdam-search.json").let { json ->
-            ByteArrayOutputStream().also { PackIndex.write(String(json).reader(), it, sourceBytes = { json.size.toLong() }) }.toByteArray()
-        }
+        // The binary search index built from that file (packages/search-core/FORMAT.md), published with [publish] (index = true).
+        files["amsterdam-search-v2.bin"] = binaryIndexOf(files.getValue("amsterdam-search.json"))
         // Not a real tile tar: the store only moves and verifies bytes.
         files["amsterdam-valhalla.tar"] = Random(2).nextBytes(2_048)
         publish()
         server = TinyHttpServer(files)
     }
+
+    private fun binaryIndexOf(json: ByteArray): ByteArray =
+        ByteArrayOutputStream().also { PackIndex.write(String(json).reader(), it, sourceBytes = { json.size.toLong() }) }.toByteArray()
 
     @After
     fun tearDown() {
@@ -100,7 +102,7 @@ class PackStoreTest {
         val store = PackStore(root, http)
         val manifest = store.fetchManifest(server.baseUrl)
         val region = manifest.regions.single()
-        assertEquals(PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes }, region.bytesFor(PackKind.DEFAULT))
+        assertEquals(region.files.values.sumOf { it.bytes }, region.bytesFor(PackKind.DEFAULT))
         var lastDone = 0L
         val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { done, _ -> lastDone = done }
         assertEquals(region.bytesFor(PackKind.DEFAULT), lastDone)
@@ -112,7 +114,7 @@ class PackStoreTest {
         assertEquals(tar.absolutePath, ValhallaConfigWriter.tileExtract(config))
         val listed = store.installed().single()
         assertEquals("amsterdam", listed.pack.id)
-        assertEquals(PackKind.DEFAULT, listed.pack.files.keys)
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, listed.pack.files.keys)
         assertTrue(store.delete("amsterdam"))
         assertTrue(store.installed().isEmpty())
     }
@@ -165,7 +167,7 @@ class PackStoreTest {
         assertTrue(store.installed().isEmpty())
         val partial = store.incomplete().single()
         assertFalse(partial.complete)
-        assertEquals(setOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX), partial.pending)
+        assertEquals(setOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING), partial.pending)
         assertEquals(setOf(PackKind.MAP), partial.pack.files.keys)
         assertTrue(JSONObject(File(root, "amsterdam/region.json").readText()).has("pending"))
 
@@ -175,7 +177,7 @@ class PackStoreTest {
         val installed = store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
         assertTrue(installed.complete)
         assertFalse(server.requests.any { it.startsWith("amsterdam.pmtiles") })
-        assertEquals(PackKind.DEFAULT, store.installed("amsterdam")!!.pack.files.keys)
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, store.installed("amsterdam")!!.pack.files.keys)
         assertTrue(store.incomplete().isEmpty())
         assertFalse(JSONObject(File(root, "amsterdam/region.json").readText()).has("pending"))
     }
@@ -187,7 +189,7 @@ class PackStoreTest {
         server.truncate = "amsterdam.pmtiles" to 50_000
         runCatching { store.install(server.baseUrl, region, PackKind.DEFAULT) }
         assertNull(store.installed("amsterdam"))
-        assertEquals(PackKind.DEFAULT, store.stored("amsterdam")!!.pending)
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, store.stored("amsterdam")!!.pending)
         assertTrue(store.partialBytes("amsterdam") > 0)
         // Cancel of a new region removes every byte of it.
         assertTrue(store.discardPartial("amsterdam", wasInstalled = false) > 0)
@@ -213,7 +215,7 @@ class PackStoreTest {
         assertEquals(v2.files.getValue(PackKind.MAP).copy(name = storedMap()), mid.pack.files[PackKind.MAP])
         assertTrue(mid.file(PackKind.MAP)!!.readBytes().contentEquals(files["amsterdam.pmtiles"]))
         assertNotNull(mid.file(PackKind.FEATURES))
-        assertEquals(PackKind.DEFAULT, mid.pack.files.keys)
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, mid.pack.files.keys)
         // The update continues with what is left.
         server.truncate = null
         server.requests.clear()
@@ -278,6 +280,134 @@ class PackStoreTest {
     private fun dirFiles() = File(root, "amsterdam").list()!!.sorted()
 
     @Test
+    fun aRegionWithABinaryIndexKeepsItAloneForSearch() = runBlocking {
+        publishCopy("amsterdam-search.json")
+        publishCopy("amsterdam-search-v2.bin")
+        publish(index = true)
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        val index = region.files.getValue(PackKind.SEARCH_INDEX)
+        val search = region.files.getValue(PackKind.SEARCH)
+        // Sizes count the binary index, not the search file it replaces.
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH, region.serving(PackKind.DEFAULT))
+        assertEquals(region.files.filterKeys { it != PackKind.SEARCH }.values.sumOf { it.downloadBytes }, region.downloadBytesFor(PackKind.DEFAULT))
+        assertEquals(region.files.filterKeys { it != PackKind.SEARCH }.entries.sumOf { (k, f) -> CompactStorage.installedBytes(k, f) }, region.bytesFor(PackKind.DEFAULT))
+        // The binary index is mapped in place: stored plain, its size on the phone the file's.
+        assertEquals(PackStorage.PLAIN, CompactStorage.choose(PackKind.SEARCH_INDEX, index))
+        assertEquals(index.bytes, CompactStorage.installedBytes(PackKind.SEARCH_INDEX, index))
+        assertEquals(setOf(PackKind.MAP, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX), StorageCheck.need(region, PackKind.DEFAULT, null).files.keys)
+        var total = 0L
+        val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { _, t -> total = t }
+        assertEquals(region.downloadBytesFor(PackKind.DEFAULT), total)
+        // The search file is never asked for; the binary index comes as its gzip copy and is kept plain.
+        assertFalse(server.requests.any { it.startsWith("amsterdam-search.json") })
+        assertTrue(server.requests.contains("amsterdam-search-v2.bin.gz"))
+        assertEquals(setOf(PackKind.MAP, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX), installed.pack.files.keys)
+        assertNull(installed.file(PackKind.SEARCH))
+        val file = installed.searchFile()!!
+        assertEquals("amsterdam-search-v2.bin", file.name)
+        assertEquals(index.bytes, file.length())
+        assertEquals(index.sha256, installed.searchPack?.sha256)
+        assertFalse(dirFiles().any { it.startsWith("amsterdam-search.json") })
+        // Search opens it on its own: no search file needed.
+        val idx = org.orbitmaps.app.search.PlaceIndex.read(file)
+        assertTrue(idx.binary)
+        assertEquals("Amsterdam", idx.search("amsterdam", null, 3).first().name)
+        // Nothing left to fetch: the search file it replaces is not missing.
+        val listed = store.installed("amsterdam")!!
+        assertTrue(StorageCheck.need(region, PackKind.DEFAULT, listed).isEmpty)
+        assertTrue(MapUpdateCheck.updates(listOf(listed), store.fetchManifest(server.baseUrl)).isEmpty())
+        assertEquals(search.name, region.files.getValue(PackKind.SEARCH).name) // still listed for older apps
+    }
+
+    @Test
+    fun anOlderInstallMovesToTheBinaryIndexWithItsUpdate() = runBlocking {
+        // Installed before the region had a binary index: the search file, plus the first layout an app of
+        // 1.1.49 kept next to it (region.json lists it as "search-index", a kind this app does not know).
+        val store = PackStore(root, http)
+        store.install(server.baseUrl, store.fetchManifest(server.baseUrl).regions.single(), PackKind.DEFAULT)
+        val dir = File(root, "amsterdam")
+        File(dir, "amsterdam-search.bin").writeBytes(ByteArray(100))
+        val meta = JSONObject(File(dir, "region.json").readText())
+        meta.getJSONObject("files").put("search-index", JSONObject().put("name", "amsterdam-search.bin").put("bytes", 100).put("sha256", "a".repeat(64)))
+        File(dir, "region.json").writeText(meta.toString())
+        val before = store.installed("amsterdam")!!
+        // It keeps working on the search file until it is updated.
+        assertEquals("amsterdam-search.json", before.searchFile()!!.name)
+        assertFalse(org.orbitmaps.app.search.PlaceIndex.read(before.searchFile()!!).binary)
+        // The region is rebuilt with a binary index: the update brings it, and only it.
+        publish(version = "20261108", index = true)
+        val manifest = store.fetchManifest(server.baseUrl)
+        val update = MapUpdateCheck.updates(listOf(before), manifest).single()
+        assertEquals(setOf(PackKind.SEARCH_INDEX), update.files.keys)
+        assertEquals(manifest.regions.single().files.getValue(PackKind.SEARCH_INDEX).downloadBytes, update.downloadBytes)
+        server.requests.clear()
+        val after = store.install(server.baseUrl, manifest.regions.single(), MapUpdateCheck.kinds(before))
+        assertEquals(listOf("amsterdam-search-v2.bin"), server.requests.filter { it.startsWith("amsterdam-search") })
+        // Ends with the binary index alone: the search file and the first layout are gone.
+        assertEquals(setOf(PackKind.MAP, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX), after.pack.files.keys)
+        assertFalse(File(dir, "amsterdam-search.json").exists())
+        assertFalse(File(dir, "amsterdam-search.bin").exists())
+        assertFalse(JSONObject(File(dir, "region.json").readText()).getJSONObject("files").has("search-index"))
+        assertTrue(org.orbitmaps.app.search.PlaceIndex.read(store.installed("amsterdam")!!.searchFile()!!).binary)
+    }
+
+    @Test
+    fun aDamagedBinaryIndexIsOfferedAgainAsAnUpdate() = runBlocking {
+        publish(index = true)
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        val installed = store.install(server.baseUrl, region, PackKind.DEFAULT)
+        val file = installed.searchFile()!!
+        // Another file than the one listed is not taken off.
+        assertFalse(store.searchIndexUnusable("amsterdam", File(file.parentFile, "other.bin"), damaged = true))
+        assertTrue(store.searchIndexUnusable("amsterdam", file, damaged = true))
+        val marked = store.installed("amsterdam")!!
+        // Search has nothing to read there; the region stays installed (map, routing) and shows an update.
+        assertNull(marked.searchFile())
+        assertFalse(file.exists())
+        assertNull(marked.unreadableIndex)
+        val update = MapUpdateCheck.updates(listOf(marked), store.fetchManifest(server.baseUrl)).single()
+        assertEquals(setOf(PackKind.SEARCH_INDEX), update.files.keys)
+        assertTrue(UpdateNote.line(marked.pack, region, update.files.keys).startsWith("Updated place search"))
+        // Nothing was downloaded for it on its own; the update the user starts brings the same file again.
+        server.requests.clear()
+        val repaired = store.install(server.baseUrl, region, MapUpdateCheck.kinds(marked))
+        assertEquals(listOf("amsterdam-search-v2.bin"), server.requests.toList())
+        assertTrue(org.orbitmaps.app.search.PlaceIndex.read(repaired.searchFile()!!).binary)
+    }
+
+    @Test
+    fun aBinaryIndexThisAppCannotReadIsReplacedByTheSearchFile() = runBlocking {
+        publish(index = true)
+        val store = PackStore(root, http)
+        val region = store.fetchManifest(server.baseUrl).regions.single()
+        val file = store.install(server.baseUrl, region, PackKind.DEFAULT).searchFile()!!
+        assertTrue(store.searchIndexUnusable("amsterdam", file, damaged = false))
+        val marked = store.installed("amsterdam")!!
+        assertEquals(region.files.getValue(PackKind.SEARCH_INDEX).sha256, marked.unreadableIndex)
+        // The update takes the search file, which this app always reads, not the same binary index again.
+        val update = MapUpdateCheck.updates(listOf(marked), store.fetchManifest(server.baseUrl)).single()
+        assertEquals(setOf(PackKind.SEARCH), update.files.keys)
+        val withFile = store.install(server.baseUrl, region, MapUpdateCheck.kinds(marked))
+        assertEquals("amsterdam-search.json", withFile.searchFile()!!.name)
+        assertEquals(marked.unreadableIndex, store.installed("amsterdam")!!.unreadableIndex)
+        assertTrue(MapUpdateCheck.updates(listOf(store.installed("amsterdam")!!), store.fetchManifest(server.baseUrl)).isEmpty())
+        // A rebuilt binary index is taken again, and the search file goes.
+        files["amsterdam-search.json"] = """{"v":1,"items":[["Amsterdam Centraal","station",4.9,52.378,90]]}""".toByteArray()
+        files["amsterdam-search-v2.bin"] = binaryIndexOf(files.getValue("amsterdam-search.json"))
+        publish(version = "20261108", index = true)
+        val rebuilt = store.fetchManifest(server.baseUrl).regions.single()
+        val again = MapUpdateCheck.updates(listOf(store.installed("amsterdam")!!), store.fetchManifest(server.baseUrl)).single()
+        assertEquals(setOf(PackKind.MAP, PackKind.FEATURES, PackKind.ROUTING, PackKind.SEARCH_INDEX).intersect(again.files.keys), again.files.keys - PackKind.SEARCH)
+        assertFalse(PackKind.SEARCH in again.files.keys)
+        val updated = store.install(server.baseUrl, rebuilt, MapUpdateCheck.kinds(store.installed("amsterdam")))
+        assertEquals("amsterdam-search-v2.bin", updated.searchFile()!!.name)
+        assertNull(updated.file(PackKind.SEARCH))
+        assertNull(store.installed("amsterdam")!!.unreadableIndex)
+    }
+
+    @Test
     fun downloadsTheGzipCopiesAndKeepsThemCompact() = runBlocking {
         val entries = TileTars.valhallaLike()
         files["amsterdam-valhalla.tar"] = TileTars.tar(entries)
@@ -289,7 +419,7 @@ class PackStoreTest {
         val tar = region.files.getValue(PackKind.ROUTING)
         assertEquals("amsterdam-valhalla.tar.gz", tar.gzip!!.name)
         assertTrue(tar.gzip!!.bytes * 3 < tar.bytes)
-        assertTrue(region.downloadBytesFor(PackKind.DEFAULT) < PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes })
+        assertTrue(region.downloadBytesFor(PackKind.DEFAULT) < region.files.values.sumOf { it.bytes })
         var lastDone = 0L
         var lastTotal = 0L
         val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { done, total ->
@@ -322,18 +452,18 @@ class PackStoreTest {
         assertEquals(tiles.absolutePath, ValhallaConfigWriter.tileDir(config))
         assertTrue(config.getJSONObject("mjolnir").getBoolean("use_lru_mem_cache"))
         assertEquals(
-            listOf("amsterdam-features.json.gz", "amsterdam-search.json.gz", "amsterdam-search.bin", tilesName, storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
+            listOf("amsterdam-features.json.gz", "amsterdam-search.json.gz", tilesName, storedMap(), "region.json", ValhallaConfigWriter.FILE_NAME).sorted(),
             dirFiles(),
         )
         // region.json says how each file is kept; the sizes on disk are the compact ones.
         val listed = store.installed("amsterdam")!!
-        // Search opens the binary index kept next to the compact search file.
-        assertTrue(org.orbitmaps.app.search.PlaceIndex.read(listed.file(PackKind.SEARCH)!!).binary)
+        // Search reads the compact search file (this pack has no binary index).
+        assertEquals(1, org.orbitmaps.app.search.PlaceIndex.read(listed.searchFile()!!).places)
         assertEquals(tar.copy(name = tilesName, stored = PackStorage.TILES), listed.pack.files[PackKind.ROUTING])
         assertEquals(PackStorage.GZIP, listed.pack.files.getValue(PackKind.SEARCH).stored)
         assertEquals(PackStorage.PLAIN, listed.pack.files.getValue(PackKind.MAP).stored)
-        assertTrue(listed.bytesOnDisk() < PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes })
-        assertTrue(PackKind.DEFAULT.all { listed.holds(it, region.files.getValue(it)) })
+        assertTrue(listed.bytesOnDisk() < region.files.values.sumOf { it.bytes })
+        assertTrue(region.files.all { (kind, f) -> listed.holds(kind, f) })
         assertTrue(StorageCheck.need(region, PackKind.DEFAULT, listed).isEmpty)
         // An update with the same files fetches nothing.
         server.requests.clear()

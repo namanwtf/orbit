@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Offline place search now keeps one compact file per region, once its region is rebuilt: Amsterdam's takes 20 MB on the phone instead of 54 MB, with a smaller download and the same results. (2026-12-10)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

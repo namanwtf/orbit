@@ -621,7 +621,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var autoStartFor: Place? = null
 
     // Several regions' indexes stay in memory within a budget, so search covers every downloaded region (search/AllPacksSearch).
-    private val places = PlaceSearch(viewModelScope, maxSlots = AllPacksSearch.SLOTS, maxBytes = AllPacksSearch.BUDGET_BYTES)
+    private val places = PlaceSearch(viewModelScope, reader = { PlaceIndex.read(it, ::searchIndexUnusable) }, maxSlots = AllPacksSearch.SLOTS, maxBytes = AllPacksSearch.BUDGET_BYTES)
+
+    /**
+     * A region's binary search index cannot be used (search/PlaceIndex): it is taken off the region, which Offline
+     * regions then offers to update. Not while that region is downloading; nothing is downloaded here.
+     */
+    private fun searchIndexUnusable(file: java.io.File, damaged: Boolean) {
+        val id = file.parentFile?.name ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (downloads.engine.jobs.value[id]?.let { it.status != org.orbitmaps.app.packs.DownloadStatus.FAILED } == true) return@launch
+            if (packStore.searchIndexUnusable(id, file, damaged)) {
+                places.forget(id)
+                readRegions()
+            }
+        }
+    }
     private val allPacks = AllPacksSearch(places)
 
     /** The region whose place index the search waits for, by name ("Reading places in …"), or null (search/SearchReading). */
@@ -808,7 +823,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // was downloading, is asked again when they change, instead of keeping "No matches offline".
         viewModelScope.launch {
             // The search file's hash too: a region republished under the same version (new places) counts as changed.
-            _packs.map { p -> p.installed.map { Triple(it.pack.id, it.pack.version, it.pack.files[PackKind.SEARCH]?.sha256) } }.distinctUntilChanged().collect {
+            _packs.map { p -> p.installed.map { Triple(it.pack.id, it.pack.version, it.searchPack?.sha256) } }.distinctUntilChanged().collect {
                 val q = _query.value
                 if (org.orbitmaps.app.search.SearchWhenReady.rerun(q, answered = _results.value.isNotEmpty())) setQuery(q)
             }
@@ -1447,7 +1462,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun index(): PlaceIndex? {
         val region = activeRegion.value ?: return null
-        return places.index(region.pack.id) { region.file(PackKind.SEARCH) }
+        return places.index(region.pack.id) { region.searchFile() }
     }
 
     private suspend fun roadFeatures(): RoadFeatures {
@@ -1572,7 +1587,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (world.isEmpty()) return offline
         // The downloaded regions' indexes were asked, so their boxes stand for "already answered".
-        val searched = _packs.value.installed.filter { it.file(PackKind.SEARCH) != null }
+        val searched = _packs.value.installed.filter { it.searchFile() != null }
         return WorldSearch.merge(offline, world, WorldSearch.coveredBy(searched))
     }
 
@@ -2056,10 +2071,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What the region indexes around [p] say about it, or null. */
     private suspend fun describePoint(p: LngLat): String? {
-        val here = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.SEARCH) != null }
+        val here = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.searchFile() != null }
         for (r in here) {
             val idx = try {
-                places.index(r.pack.id) { r.file(PackKind.SEARCH) }
+                places.index(r.pack.id) { r.searchFile() }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2169,7 +2184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 target.near?.let(::maybeSwitchRegion)
                 savedPlaces.close()
                 clearDestination()
-                if (_packs.value.installed.none { it.file(PackKind.SEARCH) != null } && online.value.search == null) {
+                if (_packs.value.installed.none { it.searchFile() != null } && online.value.search == null) {
                     _message.value = "Download a region to search for “${target.query}” offline."
                     searchGate.linkShowedNothing()
                     return
@@ -2549,7 +2564,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         streetLandmarks: List<org.orbitmaps.app.features.RoadFeature> = emptyList(),
     ): RouteGuidance? {
         val region = activeRegion.value
-        val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.file(PackKind.SEARCH) } }.getOrNull()?.density }
+        val density = region?.let { r -> runCatching { places.index(r.pack.id) { r.searchFile() } }.getOrNull()?.density }
         val units = RouteGuidance.unitsFor(this.units.value.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
         val regions = _packs.value.installed.map { it.pack }
         return withContext(Dispatchers.Default) {

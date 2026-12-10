@@ -3,7 +3,7 @@
 # search file, with the app's own search code (search-core), so the phone opens
 # the index in place instead of parsing the file and building it:
 #
-#   build-search-binary.sh <region>-search.json[.gz] <region>-search.bin
+#   build-search-binary.sh <region>-search.json[.gz] <region>-search-v2.bin
 #
 # The writer (search-core's PackIndex, one jar with the Kotlin standard library)
 # is built with search-core's Gradle wrapper when missing or older than its
@@ -11,7 +11,7 @@
 # the JVM heap (default 4g; Amsterdam's 57 MB file needs about 300 MB).
 set -euo pipefail
 
-[[ $# == 2 ]] || { echo "usage: $0 <search.json[.gz]> <out-search.bin>" >&2; exit 2; }
+[[ $# == 2 ]] || { echo "usage: $0 <search.json[.gz]> <out-search-v2.bin>" >&2; exit 2; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 core="$(cd "$here/../../packages/search-core" && pwd)"
 jar="$core/build/libs/pack-index.jar"

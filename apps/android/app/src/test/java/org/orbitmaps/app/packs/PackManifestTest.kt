@@ -29,19 +29,49 @@ class PackManifestTest {
         assertEquals(setOf(PackKind.MAP, PackKind.SEARCH), r.files.keys)
     }
 
+    private fun withIndex(key: String = "search-index-v2", name: String = "delhi-ncr-search-v2.bin") = manifest().replace(
+        "\"transit\":", "\"$key\":{\"name\":\"$name\",\"bytes\":2500000,\"sha256\":\"$sha\",\"gzip\":{\"name\":\"$name.gz\",\"bytes\":900000,\"sha256\":\"$sha\"}},\"transit\":",
+    )
+
     @Test
-    fun theBinarySearchIndexIsDownloadedWithTheRest() {
-        val m = PackManifest.parse(manifest().replace(
-            "\"transit\":", "\"search-index\":{\"name\":\"delhi-ncr-search.bin\",\"bytes\":2500000,\"sha256\":\"$sha\"},\"transit\":",
-        ))
-        val r = m.regions.single()
-        assertEquals("delhi-ncr-search.bin", r.files[PackKind.SEARCH_INDEX]?.name)
+    fun theBinarySearchIndexIsDownloadedInsteadOfTheSearchFile() {
+        val r = PackManifest.parse(withIndex()).regions.single()
+        assertEquals("delhi-ncr-search-v2.bin", r.files[PackKind.SEARCH_INDEX]?.name)
         assertTrue(PackKind.SEARCH_INDEX in PackKind.DEFAULT)
-        assertEquals(28281483L + 1500100L + 2500000L, r.bytesFor(PackKind.DEFAULT))
+        // The search file stays listed (older apps read it) but is not fetched or counted next to the index.
+        assertEquals(setOf(PackKind.MAP, PackKind.SEARCH, PackKind.SEARCH_INDEX), r.files.keys)
+        assertEquals(setOf(PackKind.MAP, PackKind.SEARCH_INDEX), r.serving(setOf(PackKind.MAP, PackKind.SEARCH, PackKind.SEARCH_INDEX)))
+        assertEquals(28281483L + 2500000L, r.bytesFor(PackKind.DEFAULT))
+        assertEquals(28281483L + 900000L, r.downloadBytesFor(PackKind.DEFAULT))
+        // Asked for on its own (an update of place search), the index stands for the search file.
+        assertEquals(setOf(PackKind.SEARCH_INDEX), r.serving(setOf(PackKind.SEARCH, PackKind.SEARCH_INDEX)))
         // Kept as published, also when fetched through a gzip copy: the app opens it in place.
-        val gz = PackFile("delhi-ncr-search.bin", 2500000, sha, gzip = PackFile("delhi-ncr-search.bin.gz", 900000, sha))
-        assertEquals(PackStorage.PLAIN, CompactStorage.choose(PackKind.SEARCH_INDEX, gz))
+        assertEquals(PackStorage.PLAIN, CompactStorage.choose(PackKind.SEARCH_INDEX, r.files.getValue(PackKind.SEARCH_INDEX)))
+        assertEquals(2500000L, CompactStorage.installedBytes(PackKind.SEARCH_INDEX, r.files.getValue(PackKind.SEARCH_INDEX)))
         assertEquals(r, RegionPack.fromJson(r.toJson()))
+    }
+
+    @Test
+    fun aRegionWithoutTheIndexKeepsTheSearchFile() {
+        val r = PackManifest.parse(manifest()).regions.single()
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, r.serving(PackKind.DEFAULT))
+        assertEquals(28281483L + 1500100L, r.downloadBytesFor(PackKind.DEFAULT))
+    }
+
+    @Test
+    fun theFirstLayoutOfTheIndexIsNotTaken() {
+        // "search-index" is the first layout, published for 1.1.49; this app reads only search-index-v2.
+        val r = PackManifest.parse(withIndex(key = "search-index", name = "delhi-ncr-search.bin")).regions.single()
+        assertEquals(setOf(PackKind.MAP, PackKind.SEARCH), r.files.keys)
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, r.serving(PackKind.DEFAULT))
+    }
+
+    @Test
+    fun anIndexThisAppCannotReadIsReplacedByTheSearchFile() {
+        val r = PackManifest.parse(withIndex()).regions.single()
+        // Marked unreadable (its sha): the search file is fetched instead, until a rebuilt index comes.
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH_INDEX, r.serving(PackKind.DEFAULT, unreadableIndex = sha))
+        assertEquals(PackKind.DEFAULT - PackKind.SEARCH, r.serving(PackKind.DEFAULT, unreadableIndex = "c".repeat(64)))
     }
 
     @Test

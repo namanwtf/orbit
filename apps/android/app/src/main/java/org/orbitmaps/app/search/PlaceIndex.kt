@@ -4,6 +4,8 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.places.PlaceDetails
 import org.orbitmaps.app.search.categories.CategoryCandidates
 import org.orbitmaps.app.search.categories.SearchCategory
+import org.orbitmaps.search.IndexFormatException
+import org.orbitmaps.search.IndexMismatchException
 import org.orbitmaps.search.PackIndex
 import org.orbitmaps.search.PackJson
 import org.orbitmaps.search.PlaceKey
@@ -12,6 +14,7 @@ import org.orbitmaps.search.SearchIndex
 import org.orbitmaps.search.TextBuffer
 import org.orbitmaps.search.TextNormalizer
 import java.io.File
+import java.io.IOException
 import java.io.Reader
 import java.io.StringReader
 import org.orbitmaps.search.LngLat as SearchLngLat
@@ -62,19 +65,34 @@ data class IndexedPlace(val place: LocatedPlace, val extra: PlaceExtra?)
  * named places lie around a point, which guidance uses to tell built-up areas
  * from open country without reading the file twice.
  *
- * A pack built with a binary index next to its search file ("<region>-search.bin",
- * packages/search-core/FORMAT.md) is opened from that instead ([read]): a read-only
- * memory map, nothing parsed or built, so a region opens in a fraction of the time
- * and memory. It answers exactly as the file; the density grid, category entries
- * and locator are made from the rows it keeps when first asked for. A binary index
- * that cannot be read (another format version, written by other search code, cut
- * short) is passed over for the file, and so is one that fails while in use.
+ * A region whose pack has a binary index ("<region>-search-v2.bin",
+ * packages/search-core/FORMAT.md) keeps that instead of the search file, and it is
+ * opened in place ([read]): a read-only memory map, nothing parsed or built, so a
+ * region opens in a fraction of the time and memory. It answers exactly as the file;
+ * the density grid, category entries and locator are made from the rows it keeps
+ * when first asked for. The file checks itself when opened (its header, checksum,
+ * format version, word lists and Unicode tables). One that fails there, or while in
+ * use, is passed over for the search file while the phone still has it (an update
+ * that is not finished); otherwise it is reported ([Unusable]): the region is then
+ * offered an update that brings a file it can read, and search has nothing to read
+ * there until then. Nothing is downloaded on its own.
  */
 class PlaceIndex private constructor(
     @Volatile private var source: Source,
     /** Reads the pack's search file instead, when [source] is a binary index that failed. */
     private val fallback: (() -> Source)? = null,
+    /** Called once when [source] is a binary index that fails in use and there is no [fallback]. */
+    private val failed: (() -> Unit)? = null,
 ) {
+    /**
+     * Told about a binary index that cannot be used: [damaged] true when it is corrupt or cut short (the same file
+     * again is the cure), false when it is intact but not one this app reads (another format version, word lists
+     * or Unicode tables: the search file is).
+     */
+    fun interface Unusable {
+        fun report(file: File, damaged: Boolean)
+    }
+
     /** What the index answers from: the search file read into memory, or a binary index. */
     private abstract class Source {
         abstract val index: SearchIndex
@@ -143,20 +161,28 @@ class PlaceIndex private constructor(
     }
 
     /**
-     * [block] on the current source; when a binary index fails in it (a read outside its data), the pack's
-     * search file is read instead and [block] tried again on that.
+     * [block] on the current source; when a binary index fails in it (a read outside its data, or data its
+     * checks refuse), the pack's search file is read instead and [block] tried again on that. With no search
+     * file the failure is reported once and thrown as an unchecked exception, as any other failure in a call.
      */
     private fun <T> use(block: (Source) -> T): T {
         val s = source
         return try {
             block(s)
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
+            if (s !is BinarySource || (e !is RuntimeException && e !is IndexFormatException)) throw e
             val read = fallback
-            if (s !is BinarySource || read == null) throw e
+            if (read == null) {
+                val tell = synchronized(this) { if (reported) null else failed.also { reported = true } }
+                tell?.invoke()
+                throw e as? RuntimeException ?: IllegalStateException(e.message, e)
+            }
             val json = synchronized(this) { source.takeIf { it !is BinarySource } ?: read().also { source = it } }
             block(json)
         }
     }
+
+    private var reported = false
 
     /** Whether the index is read from the pack's binary index (not the search file). */
     val binary: Boolean get() = source is BinarySource
@@ -236,10 +262,13 @@ class PlaceIndex private constructor(
         fun normalize(s: String): String = TextNormalizer.normalize(s)
 
         /**
-         * Reads a pack's search file, plain or kept as its gzip copy ([org.orbitmaps.app.packs.PackFiles.open]),
-         * or, when the pack has its binary index next to it ([binaryFor]), opens that.
+         * The region's place index from [file]: a binary index ("<region>-search-v2.bin") opened in place, or a
+         * search file read whole, plain or kept as its gzip copy ([org.orbitmaps.app.packs.PackFiles.open]). A
+         * binary index that cannot be used is reported to [unusable] (see [PlaceIndex]) and throws, unless the
+         * search file is still next to it.
          */
-        fun read(file: File): PlaceIndex = binaryFor(file)?.let { open(it, file) } ?: readJson(file)
+        fun read(file: File, unusable: Unusable? = null): PlaceIndex =
+            if (file.name.endsWith(PackIndex.SUFFIX)) open(file, unusable) else readJson(file)
 
         private fun readJson(file: File): PlaceIndex = PlaceIndex(readSource(file))
 
@@ -247,26 +276,34 @@ class PlaceIndex private constructor(
             org.orbitmaps.app.packs.PackFiles.open(file).bufferedReader(Charsets.UTF_8).use { readSource(it) }
 
         /**
-         * The binary index of the search file [json] ("amsterdam-search.json(.gz)" → "amsterdam-search.bin" in the same
-         * folder), or null when the pack has none.
+         * The search file next to the binary index [binary] ("amsterdam-search-v2.bin" → "amsterdam-search.json.gz"
+         * or "amsterdam-search.json"), or null. A region keeps both only until an update to the binary index is in.
          */
-        fun binaryFor(json: File): File? {
-            val base = json.name.removeSuffix(".gz").removeSuffix(".json")
-            if (!base.endsWith("-search")) return null
-            return File(json.parentFile, base.removeSuffix("-search") + PackIndex.SUFFIX).takeIf { it.isFile }
+        fun searchFileFor(binary: File): File? {
+            val base = binary.name.removeSuffix(PackIndex.SUFFIX).takeIf { it != binary.name } ?: return null
+            return listOf("$base-search.json.gz", "$base-search.json").map { File(binary.parentFile, it) }.firstOrNull { it.isFile }
         }
 
         /**
-         * Opens the binary index [binary] of the search file [json]; reads [json] when the binary index cannot be
-         * read here or was not written from this [json] (a pack updated one file but not yet the other).
+         * Opens the binary index [binary]. It checks itself (header, checksum, version, word lists, Unicode tables);
+         * one that fails is passed over for the search file when the phone still has it, else reported to [unusable].
+         * A read error of the storage itself (not of the file's content) is only thrown: the file may be fine.
          */
-        fun open(binary: File, json: File): PlaceIndex {
+        private fun open(binary: File, unusable: Unusable?): PlaceIndex {
+            val json = searchFileFor(binary)
             val pack = try {
-                PackIndex.open(binary).takeIf { it.sourceBytes == org.orbitmaps.app.packs.PackFiles.contentLength(json) }
+                PackIndex.open(binary)
             } catch (e: Exception) {
-                null
-            } ?: return readJson(json)
-            return PlaceIndex(BinarySource(pack)) { readSource(json) }
+                if (json != null) return readJson(json)
+                val content = e is org.orbitmaps.search.IndexFormatException || e is RuntimeException
+                if (content) unusable?.report(binary, damaged = e !is IndexMismatchException)
+                throw if (e is IOException) e else IOException("binary search index ${binary.name}: ${e.message}", e)
+            }
+            return if (json != null) {
+                PlaceIndex(BinarySource(pack), fallback = { readSource(json) })
+            } else {
+                PlaceIndex(BinarySource(pack), failed = unusable?.let { u -> { u.report(binary, damaged = true) } })
+            }
         }
 
         fun parse(json: String): PlaceIndex = read(StringReader(json))

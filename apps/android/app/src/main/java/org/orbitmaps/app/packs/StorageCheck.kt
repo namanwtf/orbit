@@ -38,10 +38,13 @@ object StorageCheck {
     /**
      * Files of [kinds] in [region] that still have to be downloaded: all of
      * them for a new region, only the changed or missing ones for an update
-     * of [installed] (the same rule PackStore.install follows).
+     * of [installed] (the same rule PackStore.install follows). Place search is
+     * one file, the binary index or the search file ([RegionPack.serving]).
      */
-    fun filesToFetch(region: RegionPack, kinds: Set<PackKind>, installed: InstalledRegion?): Map<PackKind, PackFile> =
-        region.files.filter { (kind, file) -> kind in kinds && installed?.holds(kind, file) != true }
+    fun filesToFetch(region: RegionPack, kinds: Set<PackKind>, installed: InstalledRegion?): Map<PackKind, PackFile> {
+        val serving = region.serving(kinds, installed?.unreadableIndex)
+        return region.files.filter { (kind, file) -> kind in serving && installed?.holds(kind, file) != true }
+    }
 
     /**
      * The cost of installing [kinds] of [region] over [installed] (null for a
