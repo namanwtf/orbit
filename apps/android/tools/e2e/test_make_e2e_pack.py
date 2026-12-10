@@ -28,12 +28,15 @@ class MakeE2EPackTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def manifest(self, content_names):
+    def manifest(self, content_names, search_index=False):
         files = {}
         rel = os.path.join(self.d, "release")
         os.makedirs(rel, exist_ok=True)
-        for kind, name in (("map", "amsterdam.pmtiles"), ("search", "amsterdam-search.json"),
-                           ("features", "amsterdam-features.json"), ("routing", "amsterdam-valhalla.tar")):
+        kinds = [("map", "amsterdam.pmtiles"), ("search", "amsterdam-search.json"),
+                 ("features", "amsterdam-features.json"), ("routing", "amsterdam-valhalla.tar")]
+        if search_index:
+            kinds.append(("search-index", "amsterdam-search.bin"))
+        for kind, name in kinds:
             data = b"PMTiles\x03" + bytes(10) if kind == "map" else kind.encode()
             digest = hashlib.sha256(data).hexdigest()
             stem, dot, ext = name.partition(".")
@@ -82,6 +85,31 @@ class MakeE2EPackTest(unittest.TestCase):
                     self.assertEqual(gzip.decompress(data), kind.encode())
                     self.assertEqual(data[4:8], bytes(4), "no time in the header")
                 self.assertNotIn("gzip", region["files"]["map"])
+
+    def test_binary_search_index_when_published(self):
+        path, files = self.manifest(True, search_index=True)
+        rc, out = self.run_main("names", "--manifest", path, "--region", "amsterdam")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(out.split()), 5)
+        self.assertIn(files["search-index"]["url"].rsplit("/", 1)[1], out.split())
+        pack = os.path.join(self.d, "pack")
+        rc, _ = self.run_main("from-manifest", "--manifest", path, "--region", "amsterdam",
+                              "--files-dir", os.path.join(self.d, "release"), "--out", pack)
+        self.assertEqual(rc, 0)
+        with open(os.path.join(pack, "packs.json"), encoding="utf-8") as f:
+            region = json.load(f)["regions"][0]
+        f = region["files"]["search-index"]
+        self.assertEqual(f["name"], "amsterdam-search.bin")
+        self.assertEqual(f["gzip"]["name"], "amsterdam-search.bin.gz")
+        with open(os.path.join(pack, f["gzip"]["name"]), "rb") as gz:
+            self.assertEqual(gzip.decompress(gz.read()), b"search-index")
+        # a pack published before the binary index: the test pack has none
+        self.tmp.cleanup()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        path, _ = self.manifest(True)
+        rc, out = self.run_main("names", "--manifest", path, "--region", "amsterdam")
+        self.assertEqual(len(out.split()), 4)
 
     def test_asset_name(self):
         self.assertEqual(make_e2e_pack.asset_name({"name": "a.pmtiles"}), "a.pmtiles")

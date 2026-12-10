@@ -264,6 +264,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # The binary search index (infra/scripts/build-search-binary.sh) is written by
+      # search-core, built here with its Gradle wrapper.
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
       # Without it the checks against the published files cannot run, so a
       # release that has a packs.json must give it; only a first publish has none.
       - name: Published manifest
@@ -384,7 +391,7 @@ jobs:
             start=$SECONDS
             ok=0
             ./infra/scripts/package-region.sh "$r" && ok=1
-            names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin")
+            names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin" "$r-search.bin")
             if [[ "$ok" == 1 ]]; then
               for f in "${names[@]}"; do
                 for g in "$f" "$f.gz"; do
@@ -552,7 +559,9 @@ jobs:
           Per region: `<id>.pmtiles` (vector tiles, OpenMapTiles schema), `<id>-search.json`
           (place search), `<id>-features.json` (road features), `<id>-valhalla.tar`
           (Valhalla routing tile extract) and, where open GTFS feeds cover the region,
-          `<id>-transit.bin` (public transport timetables for the next four weeks).
+          `<id>-transit.bin` (public transport timetables for the next four weeks) and
+          `<id>-search.bin` (the same place search as a ready-made binary index the apps open
+          in place; layout in `packages/search-core/FORMAT.md`).
           `<file>.gz` files are gzip copies of the same files, for a smaller download
           (`packs.json` lists them under `gzip`; the apps decompress them).
           Each file is uploaded with the first 12 hex digits of its SHA-256 in its name

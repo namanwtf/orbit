@@ -65,7 +65,7 @@ class CompactStorageTest {
             mapOf(PackKind.MAP to map, PackKind.SEARCH to search, PackKind.FEATURES to features, PackKind.ROUTING to routing),
         )
         // As published, uncompressed: 117 MB. Kept compact: the copies' sizes, the tiles about 5 % over theirs.
-        assertEquals(117_180_678L, PackKind.DEFAULT.sumOf { region.files.getValue(it).bytes })
+        assertEquals(117_180_678L, PackKind.DEFAULT.sumOf { region.files[it]?.bytes ?: 0L })
         val tiles = CompactStorage.installedBytes(PackKind.ROUTING, routing)
         assertTrue(tiles in 15_334_187L..17_000_000L)
         assertEquals(18_428_045L + 5_853_996 + 210_071 + tiles, region.bytesFor(PackKind.DEFAULT))

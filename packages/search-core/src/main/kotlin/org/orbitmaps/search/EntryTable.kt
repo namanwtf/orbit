@@ -23,24 +23,24 @@ package org.orbitmaps.search
  */
 internal class EntryTable private constructor(
     val size: Int,
-    private val text: ByteArray,
+    internal val text: ByteArray,
     /** Start of entry e's name head in [text]; its normalized head follows it, up to the next entry's start. */
-    private val textStart: IntArray,
-    private val nameLen: ShortArray,
+    internal val textStart: IntArray,
+    internal val nameLen: ShortArray,
     /** The tail of the name, or -1; [OWN_NORM] set when the normalized head holds the whole normalized name. */
-    private val tails: IntArray,
-    private val tailNames: Array<String>,
-    private val tailNorms: Array<ByteArray>,
-    private val kindCodes: ByteArray,
-    private val kindNames: Array<String>,
-    private val lonE6: IntArray,
-    private val latE6: IntArray,
-    private val ranks: ByteArray,
-    private val regionStart: IntArray,
-    private val regionNames: Array<String?>,
+    internal val tails: IntArray,
+    internal val tailNames: Array<String>,
+    internal val tailNorms: Array<ByteArray>,
+    internal val kindCodes: ByteArray,
+    internal val kindNames: Array<String>,
+    internal val lonE6: IntArray,
+    internal val latE6: IntArray,
+    internal val ranks: ByteArray,
+    internal val regionStart: IntArray,
+    internal val regionNames: Array<String?>,
     /** Entries (ascending) whose name without bracketed parts normalizes differently, and that normalized form. */
-    private val coreIds: IntArray,
-    private val coreNorms: Array<ByteArray>,
+    internal val coreIds: IntArray,
+    internal val coreNorms: Array<ByteArray>,
 ) {
     val tailCount: Int get() = tailNames.size
 
@@ -427,7 +427,7 @@ internal class EntryTable private constructor(
 
         /** Longest name kept, in chars (longer ones are cut): heads must fit a short. */
         const val MAX_NAME = 8000
-        private const val OWN_NORM = 1 shl 30
+        internal const val OWN_NORM = 1 shl 30
         private const val SPACE = ' '.code.toByte()
 
         private fun regionEquals(a: ByteArray, from: Int, b: ByteArray, bFrom: Int, len: Int): Boolean {
@@ -479,6 +479,10 @@ internal class IntList(capacity: Int = 16) {
     }
 
     operator fun get(i: Int): Int = a[i]
+
+    operator fun set(i: Int, v: Int) {
+        a[i] = v
+    }
 
     fun toArray(): IntArray = a.copyOf(size)
 

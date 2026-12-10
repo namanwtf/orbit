@@ -48,6 +48,18 @@ val buildSampleIndex by tasks.registering(Exec::class) {
     )
 }
 
+// The pack pipeline's binary index writer (infra/scripts/build-search-binary.sh):
+// PackIndex in one jar with the Kotlin standard library.
+val packIndexJar by tasks.registering(Jar::class) {
+    archiveFileName.set("pack-index.jar")
+    manifest { attributes("Main-Class" to "org.orbitmaps.search.PackIndex") }
+    from(sourceSets.main.get().output)
+    dependsOn(configurations.runtimeClasspath)
+    from({ configurations.runtimeClasspath.get().filter { it.name.endsWith(".jar") }.map { zipTree(it) } })
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/versions/**", "META-INF/*.kotlin_module")
+}
+
 tasks.test {
     useJUnit()
     dependsOn(buildSampleIndex)

@@ -65,7 +65,9 @@ data class PackManifest(val version: Int, val generated: String, val regions: Li
  * What a pack file is for: the map, place search, road features, and the Valhalla tile tar for on-device
  * routing. [TERRAIN] (Terrarium elevation tiles for a hillshade) and [CONTOURS] (contour lines) are
  * optional parts the user adds per region; they are not in [DEFAULT] and not counted in a region's
- * download size.
+ * download size. [SEARCH_INDEX] is place search again as a binary index built from the same file, which
+ * search opens in place instead of reading [SEARCH] into memory; packs built before it have none, and
+ * search then reads [SEARCH] as before.
  */
 enum class PackKind(val key: String) {
     MAP("map"),
@@ -73,13 +75,14 @@ enum class PackKind(val key: String) {
     FEATURES("features"),
     ROUTING("routing"),
     TERRAIN("terrain"),
-    CONTOURS("contours");
+    CONTOURS("contours"),
+    SEARCH_INDEX("search-index");
 
     companion object {
         fun fromKey(key: String): PackKind? = entries.firstOrNull { it.key == key }
 
         /** Files the app downloads by default: everything it can use offline (routing included). */
-        val DEFAULT = setOf(MAP, SEARCH, FEATURES, ROUTING)
+        val DEFAULT = setOf(MAP, SEARCH, FEATURES, ROUTING, SEARCH_INDEX)
 
         /** The optional terrain download: elevation tiles and contour lines, always together. */
         val TERRAIN_SET = setOf(TERRAIN, CONTOURS)

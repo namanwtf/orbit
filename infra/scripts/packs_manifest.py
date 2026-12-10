@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
-    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain]
+    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--search-index]
              [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
              [--built-at ISO] --packs-dir DIR --out FILE
@@ -11,6 +11,9 @@
              --source-url (with --source-clip, --source-fallback) records the OSM
              extract(s) the pack was built from as "source".
              --transit adds the optional timetable file <id>-transit.bin.
+             --search-index adds <id>-search.bin, the search index in binary form
+             (packages/search-core/FORMAT.md), which apps that know it open instead
+             of building the index from <id>-search.json.
              --terrain adds the optional terrain files <id>-terrain.pmtiles (elevation tiles for
              a hillshade) and <id>-contours.pmtiles (contour lines); see terrain.py.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
@@ -83,8 +86,10 @@ region that spans borders, and manifests written before it existed have none.
 open timetables have no such entry. "terrain" (Terrarium PNG elevation tiles) and
 "contours" (vector contour lines) are optional PMTiles archives built from the
 Copernicus DEM (terrain.py); apps offer them as an extra download per region and
-they are not counted in the default download size. Apps ignore file kinds they
-do not know.
+they are not counted in the default download size. "search-index" (optional,
+packages/search-core/FORMAT.md) is <id>-search.json's index in binary form: apps
+that know it download it by default with the required files and open it in
+place; packs built before it have none. Apps ignore file kinds they do not know.
 File names are relative to the manifest's own URL (the release download base),
 unless the file has a "url".
 
@@ -168,8 +173,15 @@ OPTIONAL_FILES = {
     # and contour lines with heights. Never part of the default download.
     "terrain": "{id}-terrain.pmtiles",
     "contours": "{id}-contours.pmtiles",
+    # The search index in binary form (build-search-binary.sh): downloaded by default when present.
+    "search-index": "{id}-search.bin",
 }
 ALL_FILES = {**FILES, **OPTIONAL_FILES}
+# Optional kinds the apps download by default when a region has them (counted in its download size).
+DEFAULT_OPTIONAL = {"search-index"}
+# First bytes and format version of a binary search index (packages/search-core/FORMAT.md).
+SEARCH_INDEX_MAGIC = b"ORBSIDX\n"
+SEARCH_INDEX_VERSION = 1
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
 GZIP_SUFFIX = ".gz"
 # Must list every kind build_features_index.py writes (test_packs_manifest checks it).
@@ -249,6 +261,8 @@ def cmd_entry(a):
     kinds = dict(FILES)
     if a.transit:
         kinds["transit"] = OPTIONAL_FILES["transit"]
+    if a.search_index:
+        kinds["search-index"] = OPTIONAL_FILES["search-index"]
     if a.terrain:
         kinds["terrain"] = OPTIONAL_FILES["terrain"]
         kinds["contours"] = OPTIONAL_FILES["contours"]
@@ -310,9 +324,11 @@ def download_bytes(region):
 
 def download_bytes_default(region):
     """Bytes to download the files an app installs by default (the required
-    kinds: map, search, features, routing), the figure the apps show as a
-    region's download size. The optional transit pack is not counted."""
-    return sum(f.get("gzip", f)["bytes"] for kind, f in region["files"].items() if kind in FILES)
+    kinds: map, search, features, routing, and the binary search index when the
+    region has one), the figure the apps show as a region's download size. The
+    optional transit pack and terrain are not counted."""
+    return sum(f.get("gzip", f)["bytes"] for kind, f in region["files"].items()
+               if kind in FILES or kind in DEFAULT_OPTIONAL)
 
 
 def split_groups(catalog):
@@ -865,6 +881,23 @@ def check_gzip(f, path):
     return errors
 
 
+def check_search_index(path):
+    """The header of a binary search index (packages/search-core/FORMAT.md): magic, format version,
+    and the length it records (a cut-short file fails here)."""
+    with open(path, "rb") as fh:
+        head = fh.read(64)
+    if len(head) < 64 or head[:8] != SEARCH_INDEX_MAGIC:
+        return ["not a binary search index"]
+    version = int.from_bytes(head[8:12], "little")
+    if version != SEARCH_INDEX_VERSION:
+        return [f"binary search index version {version} (apps read {SEARCH_INDEX_VERSION})"]
+    length = int.from_bytes(head[16:24], "little")
+    size = os.path.getsize(path)
+    if length != size:
+        return [f"binary search index records {length} bytes but has {size}"]
+    return []
+
+
 def search_row_ok(row, v):
     """[name, kind, lon, lat, rank], then (v2+) a Latin form string, then (v3) a details object."""
     if not (isinstance(row, list) and len(row) >= 5 and isinstance(row[0], str) and isinstance(row[1], str)
@@ -886,6 +919,8 @@ def check_content(kind, path, rid):
             head = fh.read(8)
         if head[:7] != b"PMTiles" or head[7:8] != b"\x03":
             errors.append("not a PMTiles v3 archive")
+    elif kind == "search-index":
+        errors += check_search_index(path)
     elif kind == "search":
         # v1 rows: [name, kind, lon, lat, rank]; v2 adds an optional Latin form (a string);
         # v3 (build_search_index.py) adds an optional details object as the last element,
@@ -1094,6 +1129,7 @@ def main():
     e.add_argument("--version", required=True, help="YYYYMMDD")
     e.add_argument("--country", default="", help="ISO 3166-1 alpha-2 code, e.g. NL (empty: none)")
     e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
+    e.add_argument("--search-index", action="store_true", help="include <id>-search.bin (binary search index)")
     e.add_argument("--terrain", action="store_true", help="include <id>-terrain.pmtiles and <id>-contours.pmtiles")
     e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
                    help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")

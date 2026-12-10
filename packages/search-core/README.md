@@ -354,6 +354,27 @@ java -Xmx96m -cp build/classes/kotlin/main:build/classes/kotlin/test:build/resou
     org.orbitmaps.search.MemoryProbe amsterdam-search.json.gz "vondelpark|dam sq" 4.8952,52.3702
 ```
 
+## Binary index
+
+The pack pipeline also writes each region's index in a binary form
+(`<region>-search.bin`, layout and trade-offs in [FORMAT.md](FORMAT.md)):
+`PackIndex.write` builds the index from the search file with the code above
+and serializes it; `PackIndex.open` (or `SearchIndex.open` for the search
+index alone) maps it read-only and searches it in place, with the same
+search code over a different storage (`IndexData`: `HeapData` from JSON,
+`BinaryData` over a `ByteBuffer`), so it answers exactly as the index built
+from the file. It also keeps what the app's place index builds from the file
+besides the search index: the rows its density grid, category chips and
+locator are made from, the `"tags"` and `"loc"` sections and each place's
+details. Opening Amsterdam takes ~0.1 s and ~4 MB of transient heap instead
+of ~1.6 s and ~150 MB, and keeps ~23 MB of heap instead of ~76 MB.
+`LoadProbe` (test sources) compares the two on a real pack:
+
+```sh
+java -cp <classpath as above> org.orbitmaps.search.LoadProbe write amsterdam-search.json.gz amsterdam-search.bin
+java -cp <classpath as above> org.orbitmaps.search.LoadProbe equiv amsterdam-search.json.gz amsterdam-search.bin benchmark/queries.json amsterdam
+```
+
 ## Layout
 
 ```
@@ -364,6 +385,11 @@ src/main/kotlin/org/orbitmaps/search/
   Lexicon.kt          abbreviations, synonyms, generic and kind words, compound suffixes
   Fuzzy.kt            bounded Damerau-Levenshtein (whole word and prefix)
   JsonReader.kt       small streaming JSON reader (no dependency)
+  PackJson.kt         one pass over a pack's search file (rows, tags, loc, details)
+  IndexData.kt        the index's storage: HeapData (built from JSON)
+  BinaryData.kt       … or BinaryData (a mapped binary index, FORMAT.md)
+  BinaryFormat.kt     binary layout constants and helpers
+  BinaryIndexWriter.kt, PackIndex.kt   writing and opening a pack's binary index
 src/main/resources/org/orbitmaps/search/translit.tsv
 benchmark/queries.json   public query set
 src/test/resources/      fixture index, transliteration cases, GeoJSONSeq sample for the builder
