@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.compose.ui.graphics.toArgb
+import org.maplibre.android.maps.ImageContent
+import org.maplibre.android.maps.ImageStretches
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.Layer
@@ -38,8 +40,16 @@ import java.util.Locale
  *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dashed
  *    in the tunnels, each with the slots of map/TrailLayers that draw
  *    the car's cell and the cells beside it, and the see-through line's over its own);
+ *  - while navigating, the expected-speed colours as a thin band down the
+ *    middle of the route's one colour ([SPEED_BAND], [SPEED_BAND_PIECES] on the
+ *    ground, [SPEED_BAND_RAISED], [SPEED_BAND_BRIDGE] over the bridges,
+ *    [SPEED_BAND_TUNNEL] dashed like the tunnel line; hidden
+ *    on the route preview, where the whole line is in those colours; switched
+ *    by MapController with the navigation map mode, never per frame); the
+ *    driven part greys it with the route;
  *  - the thin straight line from the car to the destination ([CROW_FLY],
- *    updated once per fix): a guide over the map, never hidden by it, so
+ *    updated once per fix; dashed and faint, a guide that never reads as a
+ *    second route): a guide over the map, never hidden by it, so
  *    it is drawn over the 3D buildings and the flyover decks, just over
  *    the see-through route ([CROW_FLY_OVER]) and under the rest of the
  *    route's raised level, the labels, the destination pin and the puck;
@@ -47,7 +57,9 @@ import java.util.Locale
  *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
  *    park, say), in the route's blue under the route, updated once per fix
  *    while it shows and faded out ([RouteLinkDrawer]) once the car is on it;
- *  - a destination pin while navigating ([PIN], over the destination dot).
+ *  - a destination pin while navigating ([PIN], over the destination dot);
+ *  - in the route preview, a time badge on each other route option
+ *    ([RouteBadges]: "+3 min" against the selected one), set with the routes.
  *
  * Each has its own GeoJSON source, set through [MapController.setRuntimeSource]
  * like the controller's own: recorded, sent through the map gate, and applied
@@ -65,6 +77,22 @@ object RouteExtras {
     const val CROW_FLY = "orbit-crow-fly"
     const val PIN = "orbit-destination-pin"
     const val ROUTE_LINK = "orbit-route-link"
+    const val SPEED_BAND = "orbit-route-speed"
+    const val SPEED_BAND_PIECES = "orbit-route-pieces-speed"
+    const val SPEED_BAND_RAISED = "orbit-route-raised-speed"
+    const val SPEED_BAND_BRIDGE = "orbit-route-bridge-speed"
+    const val SPEED_BAND_TUNNEL = "orbit-route-tunnel-speed"
+
+    /** The speed band's whole-line layers, given the route's speed gradient (MapController). */
+    val SPEED_BAND_WHOLE: List<String> = listOf(SPEED_BAND, SPEED_BAND_RAISED)
+
+    /** Every speed band layer: shown only while the route is drawn in its one colour (navigating). */
+    val SPEED_BAND_IDS: List<String> = listOf(SPEED_BAND, SPEED_BAND_PIECES, SPEED_BAND_RAISED, SPEED_BAND_BRIDGE, SPEED_BAND_TUNNEL)
+
+    /** The straight line's look: thin, dashed and faint (a guide, not a second route). */
+    const val CROW_FLY_WIDTH = 1.5f
+    const val CROW_FLY_OPACITY = 0.5f
+    val CROW_FLY_DASH: Array<Float> = arrayOf(2f, 2f)
 
     /**
      * [CROW_FLY] goes just over this layer: the see-through route, the first
@@ -81,11 +109,15 @@ object RouteExtras {
     /** [CROW_FLY] goes under this layer (the route's ground casing) in a style without [CROW_FLY_OVER]. */
     const val CROW_FLY_UNDER = "${OrbitStyle.ROUTE}-casing"
 
+    /** The speed band's opacity: the colours read, the route's own colour still frames them. */
+    const val SPEED_BAND_OPACITY = 0.95f
+
     /** The link's opacity while it shows; it fades to none over [LINK_FADE_MS]. */
     const val LINK_OPACITY = 0.9f
     const val LINK_FADE_MS = 450L
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
+    private const val BADGE_IMAGE = "orbit-route-badge-image"
 
     /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
@@ -109,6 +141,8 @@ object RouteExtras {
     fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
         builder.withImage(CHEVRON_IMAGE, chevron(context))
         builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+        val b = badge(context, theme)
+        builder.withImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
     }
 
     /**
@@ -120,9 +154,14 @@ object RouteExtras {
         val added = ArrayList<String>()
         // The driven part's cells carry line metrics: the car's cell is drawn with a line gradient.
         if (style.getSource(TRAVELLED) == null) style.addSource(GeoJsonSource(TRAVELLED, EMPTY, GeoJsonOptions().withLineMetrics(true))).also { added += "source $TRAVELLED" }
-        for (id in listOf(CROW_FLY, PIN, ROUTE_LINK)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        for (id in listOf(CROW_FLY, PIN, ROUTE_LINK, RouteBadges.SOURCE)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
+        if (style.getImage(BADGE_IMAGE) == null) {
+            val b = badge(context, theme)
+            style.addImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
+            added += "image $BADGE_IMAGE"
+        }
         val routeWidth = Expression.interpolate(
             Expression.exponential(1.5f), Expression.zoom(),
             Expression.stop(10, 4f), Expression.stop(15, 12f), Expression.stop(18, 31f),
@@ -131,9 +170,10 @@ object RouteExtras {
         // route, which is drawn over it where they meet ([CROW_FLY_OVER]; else under the casing).
         add(style, LineLayer(CROW_FLY, CROW_FLY).withProperties(
             PropertyFactory.lineColor(destinationColor(theme)),
-            PropertyFactory.lineWidth(1.5f),
-            PropertyFactory.lineOpacity(0.6f),
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineWidth(CROW_FLY_WIDTH),
+            PropertyFactory.lineOpacity(CROW_FLY_OPACITY),
+            PropertyFactory.lineDasharray(CROW_FLY_DASH),
+            PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
         ), above = CROW_FLY_OVER, below = CROW_FLY_UNDER, added = added)
         // Round dots in the route's blue, under its casing so the link ends beneath the route. Its
         // opacity eases (a paint transition), so taking it away fades it rather than cutting it.
@@ -196,11 +236,41 @@ object RouteExtras {
                 under = id
             }
         }
+        // The speed band: about a third of the route's width down its middle, over the route's one colour,
+        // under its gloss, chevrons and driven part. Hidden until a trip draws the route in one colour.
+        val bandWidth = Expression.interpolate(
+            Expression.exponential(1.5f), Expression.zoom(),
+            Expression.stop(10, 1.4f), Expression.stop(15, 3.8f), Expression.stop(18, 10f),
+        )
+        fun band(id: String, filter: org.json.JSONArray, pieces: Boolean) = LineLayer(id, OrbitStyle.ROUTE).withProperties(
+            PropertyFactory.lineWidth(bandWidth),
+            PropertyFactory.lineOpacity(SPEED_BAND_OPACITY),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.visibility(Property.NONE),
+        ).withFilter(Expression.Converter.convert(filter.toString())).apply {
+            if (pieces) setProperties(PropertyFactory.lineColor(Expression.Converter.convert(OrbitStyle.PIECE_COLOR)))
+        }
+        add(style, band(SPEED_BAND, OrbitStyle.on(RouteLevel.GROUND, RouteLevels.WHOLE), pieces = false), above = OrbitStyle.ROUTE_PIECES, added = added)
+        add(style, band(SPEED_BAND_PIECES, OrbitStyle.on(RouteLevel.GROUND, RouteLevels.PIECE), pieces = true), above = SPEED_BAND, added = added)
+        add(style, band(SPEED_BAND_RAISED, OrbitStyle.on(RouteLevel.RAISED, RouteLevels.WHOLE), pieces = false), above = OrbitStyle.ROUTE_BRIDGE, added = added)
+        add(style, band(SPEED_BAND_BRIDGE, OrbitStyle.on(RouteLevel.RAISED, RouteLevels.PIECE), pieces = true), above = SPEED_BAND_RAISED, added = added)
         add(style, chevrons(CHEVRONS, RouteLevel.GROUND), above = OrbitStyle.ROUTE_SHEEN, added = added)
         driven(RouteLevel.GROUND, above = CHEVRONS)
         add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
         driven(RouteLevel.RAISED, above = CHEVRONS_RAISED)
         driven(RouteLevel.TUNNEL, above = OrbitStyle.ROUTE_TUNNEL)
+        // In a tunnel: dashed and see-through like the tunnel line it sits on, flat ends; added after
+        // the tunnel's driven part, so it goes just over the tunnel line and under that grey.
+        add(
+            style,
+            band(SPEED_BAND_TUNNEL, OrbitStyle.on(RouteLevel.TUNNEL, RouteLevels.STRETCH), pieces = true).withProperties(
+                PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
+                PropertyFactory.lineOpacity(0.85f),
+                PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
+            ),
+            above = OrbitStyle.ROUTE_TUNNEL, added = added,
+        )
         // The see-through line in the car's cell, from the car on, as faint as its own stretches.
         for (s in 0 until TrailPlan.SLOTS) {
             add(
@@ -223,6 +293,21 @@ object RouteExtras {
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         ), below = OrbitStyle.PUCK, added = added)
+        // The other route options' time badges (route preview): a pill round the text, over the
+        // routes and the labels, under the pin and the puck. A tap on one is a tap on its line.
+        add(style, SymbolLayer(RouteBadges.SOURCE, RouteBadges.SOURCE).withProperties(
+            PropertyFactory.textField(Expression.get(RouteBadges.TEXT)),
+            PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+            PropertyFactory.textSize(13f),
+            PropertyFactory.textColor(if (theme == MapTheme.NIGHT) "#e5e7eb" else "#111827"),
+            PropertyFactory.iconImage(BADGE_IMAGE),
+            PropertyFactory.iconTextFit(Property.ICON_TEXT_FIT_BOTH),
+            PropertyFactory.iconTextFitPadding(arrayOf(3f, 8f, 3f, 8f)),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.textAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(true),
+        ), below = PIN, added = added)
         MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
     }
 
@@ -272,6 +357,28 @@ object RouteExtras {
         c.drawPath(path, stroke(0x4d000000, 3.4f))
         c.drawPath(path, stroke(0xF2FFFFFF.toInt(), 1.9f))
         return bmp
+    }
+
+    /** A stretchable image: its bitmap, the parts that stretch and where the text goes. */
+    class Stretchy(val bitmap: Bitmap, val stretchX: List<ImageStretches>, val stretchY: List<ImageStretches>, val content: ImageContent)
+
+    /** The time badge's pill (white by day, dark at night, a thin rim), stretched round its text. */
+    fun badge(context: Context, theme: MapTheme): Stretchy {
+        val d = density(context)
+        val r = (10 * d).coerceAtLeast(4f)
+        val size = (r * 2 + 4 * d).toInt().coerceAtLeast(12)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val night = theme == MapTheme.NIGHT
+        val inset = d.coerceAtLeast(1f)
+        val rect = android.graphics.RectF(inset, inset, size - inset, size - inset)
+        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0xF21F2937.toInt() else 0xF7FFFFFF.toInt() })
+        c.drawRoundRect(
+            rect, r, r,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0x33FFFFFF else 0x26000000; style = Paint.Style.STROKE; strokeWidth = inset },
+        )
+        val mid = listOf(ImageStretches(r, size - r))
+        return Stretchy(bmp, mid, mid, ImageContent(r / 2, r / 2, size - r / 2, size - r / 2))
     }
 
     /** Orbit's destination pin: a drop in [color] with a white rim and centre, its tip on the destination. */

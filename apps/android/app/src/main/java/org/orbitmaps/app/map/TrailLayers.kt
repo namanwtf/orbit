@@ -129,8 +129,11 @@ object TrailLayers {
 
     private fun filter(json: JSONArray) = Expression.Converter.convert(json.toString())
 
-    /** Brings [style]'s layers to [plan] for [trail], the grey [grey] (0xAARRGGBB). */
-    fun apply(style: Style, trail: RouteTrail, plan: TrailPlan, grey: Int, applied: Applied) {
+    /**
+     * Brings [style]'s layers to [plan] for [trail], the grey [grey] (0xAARRGGBB); the see-through
+     * line in the car's cell in [ink] (0xRRGGBB, the route's one colour while navigating) or its own colours.
+     */
+    fun apply(style: Style, trail: RouteTrail, plan: TrailPlan, grey: Int, applied: Applied, ink: Int? = null) {
         // The style's own table first (the slot layers are added by Orbit): no native lookup per frame.
         fun line(id: String) = style.getLayer(id) as? LineLayer
         if (plan.done != applied.done) {
@@ -162,7 +165,7 @@ object TrailLayers {
             }
             if (moved || plan.xrayFrom[s] != applied.xray[s]) {
                 if (moved || (cell != null && cell.level != RouteLevel.RAISED)) {
-                    line(xraySlot(s))?.setProperties(PropertyFactory.lineGradient(gradient(TrailGradient.xray(cell, plan.xrayFrom[s]))))
+                    line(xraySlot(s))?.setProperties(PropertyFactory.lineGradient(gradient(TrailGradient.xray(cell, plan.xrayFrom[s], ink))))
                 }
                 applied.xray[s] = plan.xrayFrom[s]
             }

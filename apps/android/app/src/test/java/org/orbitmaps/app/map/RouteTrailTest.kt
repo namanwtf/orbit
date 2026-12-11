@@ -249,6 +249,23 @@ class RouteTrailTest {
     }
 
     @Test
+    fun whileNavigatingTheSeeThroughIsTheOneRouteColourFromTheCar() {
+        val ink = 0x4A3AFF
+        // Mid-cell: nothing up to the car, then the route colour to the cell's end (no speed colours).
+        val x = TrailGradient.xray(cell, 1_050.0, ink)
+        assertEquals(TrailGradient.CLEAR, x.first)
+        assertArrayEquals(doubleArrayOf(0.5), x.at, 1e-12)
+        assertArrayEquals(intArrayOf(0xFF4A3AFF.toInt()), x.colors)
+        // From the cell's start: all of it in the route colour; past its end or on a bridge: nothing.
+        assertEquals(0xFF4A3AFF.toInt(), TrailGradient.xray(cell, 990.0, ink).first)
+        assertEquals(TrailGradient.CLEAR, TrailGradient.xray(cell, 1_100.0, ink).first)
+        assertEquals(TrailGradient.CLEAR, TrailGradient.xray(TrailCell(0.0, 10.0, RouteLevel.RAISED, DoubleArray(0), IntArray(0)), 0.0, ink).first)
+        // The driven grey ends where the route colour starts: the split is the same, only the colour ahead differs.
+        val g = TrailGradient.grey(cell, 1_050.0, grey)
+        assertArrayEquals(g.at, x.at, 1e-12)
+    }
+
+    @Test
     fun theSeeThroughStepsFromNothingToItsColoursAtTheCar() {
         // In the second colour: nothing, then the second and third colours.
         val x = TrailGradient.xray(cell, 1_050.0)
