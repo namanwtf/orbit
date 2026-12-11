@@ -11,7 +11,6 @@ import com.stadiamaps.ferrostar.core.NavigationState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,7 +41,6 @@ import org.orbitmaps.app.guidance.CountryLocator
 import org.orbitmaps.app.guidance.RouteGuidance
 import org.orbitmaps.app.location.CompassLifecycle
 import org.orbitmaps.app.location.GnssMonitor
-import org.orbitmaps.app.location.GnssSnapshot
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.location.RotationHeadingSensor
 import org.orbitmaps.app.location.fusion.Fix
@@ -776,8 +774,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         clock = { SystemClock.elapsedRealtime() },
     )
 
-    /** Satellite status while someone collects it (the satellite panel is open). */
-    fun gnss(): Flow<GnssSnapshot> = gnssMonitor.updates()
+    /** Satellite status for the drive screen: the chip's count, and the details only while the satellite panel is open. */
+    val satellites = org.orbitmaps.app.location.SatelliteFeed(gnssMonitor)
 
     init {
         engine.offlineRegions = { _packs.value.installed }

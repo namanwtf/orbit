@@ -142,10 +142,17 @@ fun NavigationOverlay(
             gpsDetailsAuto = true
         }
     }
-    // One satellite status reading for the chip and the panel (GnssStatus, on a real drive only, while
-    // the screen is started). Read only where shown, so a new status never recomposes the whole HUD.
-    val gnssFlow = remember(nav.simulating) { if (nav.simulating) null else vm.gnss() }
-    val gnss = (gnssFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
+    // Satellite status (GnssStatus, on a real drive only, while the screen is started; location/SatelliteFeed):
+    // the chip's count, which changes only when the count does, and the per-satellite details only while
+    // the panel is open. Read only where shown, so a new status never recomposes the whole HUD.
+    val satCountFlow = remember(nav.simulating) { vm.satellites.countsWhile(nav.simulating) }
+    val satCount = (satCountFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
+    val gnssFlow = remember(nav.simulating, gpsDetails) { vm.satellites.detailsWhile(nav.simulating, gpsDetails) }
+    // A fresh reading per opening, starting from the latest status, so the panel never shows an old one.
+    val gnss = androidx.compose.runtime.key(gnssFlow) {
+        val opening = remember { gnssFlow?.let { vm.satellites.latest() } }
+        (gnssFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = opening)
+    }
     // Whether the GPS details view made it into the alert column (it is left out when there is no room).
     var detailsOnScreen by remember { mutableStateOf(false) }
 
@@ -337,7 +344,7 @@ fun NavigationOverlay(
         turn = {
             GlassTurnCard(
                 hud, units, false, rerouting, routing.destination?.name,
-                satellites = { gnss.value },
+                satellites = { satCount.value },
                 simulating = nav.simulating,
                 accuracyM = nav.accuracyM,
                 satellitesOpen = gpsDetails,

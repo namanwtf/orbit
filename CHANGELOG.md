@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Battery: during navigation, satellite details are only tracked while the satellite panel is open; with it closed, the satellite chip on the turn card is updated only when its count changes. (2026-12-11)
 - Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 
 ### Fixed
