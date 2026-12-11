@@ -191,40 +191,25 @@ class HudLogicTest {
     }
 
     @Test
-    fun turnCardLanesShowOnTheApproachOnly() {
+    fun turnCardLanesShowWheneverTheStepHasTwoOrMore() {
         val lanes = listOf(
             Lane(listOf("left"), valid = true, validIndication = "left"),
             Lane(listOf("straight"), valid = false, validIndication = null),
         )
-        val fast = org.orbitmaps.app.lanes.LaneView.SHOW_FAST_M
-        val urban = org.orbitmaps.app.lanes.LaneView.SHOW_URBAN_M
-        // The lane view's own windows: about 1 km before a motorway-like maneuver, 500 m before another.
-        assertTrue(TurnCardLanes.shown(lanes, fast, fast = true))
-        assertFalse(TurnCardLanes.shown(lanes, fast + 1, fast = true))
-        assertTrue(TurnCardLanes.shown(lanes, urban, fast = false))
-        assertFalse(TurnCardLanes.shown(lanes, urban + 1, fast = false))
-        assertTrue(TurnCardLanes.shown(lanes, 0.0, fast = false))
+        // As before the redesign: at any distance, and now also while the junction picture is up
+        // (the separate junction card that used to carry them is gone).
+        assertTrue(TurnCardLanes.shown(lanes))
         // One lane is never a row.
-        assertFalse(TurnCardLanes.shown(lanes.take(1), 100.0, fast = false))
-        assertFalse(TurnCardLanes.shown(emptyList(), 100.0, fast = true))
-    }
-
-    @Test
-    fun aMotorwayLikeApproachGetsTheLongerLaneWindow() {
-        // Slip roads, forks and merges, whatever the limit.
-        for (t in listOf("off ramp", "on ramp", "fork", "merge")) assertTrue(t, TurnCardLanes.fast(Maneuver(t, "slight right"), null))
-        // A plain turn: by the road's limit (posted or estimated), 70 km/h and up.
-        assertFalse(TurnCardLanes.fast(Maneuver("turn", "left"), null))
-        assertFalse(TurnCardLanes.fast(Maneuver("turn", "left"), SpeedLimit(50, "km/h")))
-        assertTrue(TurnCardLanes.fast(Maneuver("turn", "left"), SpeedLimit(80, "km/h")))
-        assertTrue(TurnCardLanes.fast(Maneuver("turn", "left"), SpeedLimit(45, "mph")))
-        assertFalse(TurnCardLanes.fast(Maneuver("turn", "left"), SpeedLimit(40, "mph")))
+        assertFalse(TurnCardLanes.shown(lanes.take(1)))
+        assertFalse(TurnCardLanes.shown(emptyList()))
     }
 
     @Test
     fun theJunctionPictureHangsUnderTheCardInItsWindowOnly() {
         val pic = Schematic(listOf(SPoint(0f, 40f), SPoint(0f, 0f)), listOf(SPoint(0f, 0f), SPoint(30f, -20f)), 50f)
         assertTrue(TurnCardJunction.attached(pic, 200.0, rerouting = false))
+        // Labelled as the junction card it replaces was.
+        assertEquals("Junction", TurnCardJunction.LABEL)
         assertTrue(TurnCardJunction.attached(pic, JunctionSchematic.Enlargement.ENLARGE_WITHIN_M, rerouting = false))
         // No picture (JunctionSchematic.source chose none, e.g. a plain city turn): nothing attached.
         assertFalse(TurnCardJunction.attached(null, 200.0, rerouting = false))

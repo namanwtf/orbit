@@ -385,4 +385,23 @@ class HudLayoutTest {
         // Past the caps only the uncapped sub-line keeps growing.
         assertEquals(TurnCardFit.coreDp(3f, road = true, sub = false), TurnCardFit.coreDp(2f, road = true, sub = false), 0.01f)
     }
+
+    @Test
+    fun theJunctionPictureGetsTheRoomTheJunctionCardHadBelowTheCard() {
+        val plain = layout.turnMaxHeight(393f, 803f, pillH)
+        val withPicture = layout.turnMaxHeight(393f, 803f, pillH, junction = true)
+        assertEquals(plain + TurnCardFit.JUNCTION_DP, withPicture, 0.01f)
+        // A full card on a common phone keeps everything with the picture: landmark, lanes, "Then",
+        // a notice and the GPS line; nothing is left out.
+        val all = TurnCardFit.shown(withPicture, 1f, road = true, sub = true, lanes = true, then = true, notice = true, junction = true, gps = true)
+        assertEquals(TurnCardFit.Shown(then = true, notice = true, lanes = true, sub = true, scroll = all.scroll, junction = true, gps = true), all)
+        // Without the few-second notice it fits outright, nothing to scroll.
+        val usual = TurnCardFit.shown(withPicture, 1f, road = true, sub = true, lanes = true, then = true, notice = false, junction = true, gps = true)
+        assertEquals(TurnCardFit.Shown(then = true, notice = false, lanes = true, sub = true, scroll = false, junction = true, gps = true), usual)
+        // Never past the room the screen has.
+        val room = 500f - 2 * layout.margin - pillH
+        assertTrue(layout.turnMaxHeight(393f, 500f, pillH, junction = true) <= room)
+        // Landscape: the column's whole height, with or without it.
+        assertEquals(layout.turnMaxHeight(803f, 393f, pillH), layout.turnMaxHeight(803f, 393f, pillH, junction = true), 0.01f)
+    }
 }

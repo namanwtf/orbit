@@ -101,7 +101,7 @@ fun OverviewSheet(
     onShareEta: (() -> Unit)? = null,
     /** "Skip next stop" under the stop lines: the next stop leaves the trip; no button when null (no stop ahead). */
     onSkipStop: (() -> Unit)? = null,
-    /** "Satellites": opens the satellite panel (the turn card has no satellite chip); no button when null. */
+    /** "Satellites": opens the satellite panel (as the turn card's satellite chip does); no button when null. */
     onSatellites: (() -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current

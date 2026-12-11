@@ -129,8 +129,8 @@ fun NavigationOverlay(
     // The "Satellite positioning" panel (sky plot + per-satellite table + summary). It opens by
     // itself once when a real trip starts (ui/SatelliteAutoOpen: never on a simulated drive, a
     // reroute, back in the app or after the user closed it) and closes itself after its countdown,
-    // under the turn card with the map below it still free; otherwise it opens from the route
-    // overview, or from the turn card's GPS line while the fix is poor or lost.
+    // under the turn card with the map below it still free; otherwise the satellite chip on the
+    // turn card opens or closes it, as do the card's GPS line (while the fix is poor or lost) and Satellites in the route overview.
     var gpsDetails by remember { mutableStateOf(false) }
     // Open because the trip started, not by the user: it does not take the Back (ui/BackPolicy).
     var gpsDetailsAuto by remember { mutableStateOf(false) }
@@ -141,7 +141,7 @@ fun NavigationOverlay(
         }
     }
     // Satellite status (GnssStatus, on a real drive only, while the screen is started; location/SatelliteFeed):
-    // the count for the turn card's poor-fix rule, which changes only when the count does, and the per-satellite details only while
+    // the chip's count (also the GPS line's poor-fix rule), which changes only when the count does, and the per-satellite details only while
     // the panel is open. Read only where shown, so a new status never recomposes the whole HUD.
     val satCountFlow = remember(nav.simulating) { vm.satellites.countsWhile(nav.simulating) }
     val satCount = (satCountFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
@@ -457,6 +457,7 @@ fun NavigationOverlay(
             }
         },
         wideStack = gpsDetails,
+        turnJunction = junctionShown,
         stack = { fitReserve ->
             // The alerts start at the top, under the turn card (the speed circle follows them in
             // portrait); the highway card sits at the bottom of the column (bottom-left, above the
@@ -529,6 +530,8 @@ private fun HudScaffold(
     stack: @Composable (fitReserve: () -> Int) -> Unit,
     /** True while the satellite panel is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
+    /** The junction picture hangs under the turn card: the card may be that much taller (HudLayout.turnMaxHeight). */
+    turnJunction: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density, rail = false) }
@@ -541,7 +544,7 @@ private fun HudScaffold(
         val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
         val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
-        val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
+        val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat(), turnJunction).toInt().coerceAtLeast(0)
         // Anchored to the top edge: the whole width in portrait, the left column in landscape.
         val turnW = rules.turnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = turnW, maxWidth = turnW, maxHeight = turnMax))

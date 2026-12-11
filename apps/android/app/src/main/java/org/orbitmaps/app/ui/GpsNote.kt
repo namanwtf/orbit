@@ -27,8 +27,8 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 /**
  * The GPS line at the bottom of the turn card, kept apart from Compose so it is unit-tested.
  *
- * GPS is said only when it matters: the position is lost, estimated, location is off, or the fix
- * is poor. A good fix shows nothing (no always-on satellite chip). Poor is an accuracy worse than
+ * The line says GPS trouble in words when it matters: the position is lost, estimated, location is
+ * off, or the fix is poor. A good fix shows no line (the satellite chip still shows the count). Poor is an accuracy worse than
  * [WEAK_ABOVE_M], or a fix from fewer than [MIN_SATELLITES] satellites (location/SatelliteFeed's
  * count); once shown it stays until the accuracy is better than [CLEAR_BELOW_M], so a fix that
  * wavers around the limit does not make the line come and go. Never on a simulated drive.
@@ -93,8 +93,8 @@ object GpsNote {
 }
 
 /**
- * "Satellites" in the route overview: opens the satellite panel, which the turn card no longer has a
- * chip for. TalkBack says what it does ([GpsNote.SHOW_PANEL]).
+ * "Satellites" in the route overview: opens the satellite panel, as the turn card's satellite chip
+ * does. TalkBack says what it does ([GpsNote.SHOW_PANEL]).
  */
 @Composable
 fun SatellitesButton(onClick: () -> Unit, modifier: Modifier = Modifier) {

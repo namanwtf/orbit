@@ -113,23 +113,10 @@ fun CountdownBar(fraction: () -> Float, modifier: Modifier = Modifier) {
 /** Whether the turn card draws its lane row, and how wide the row's cells are. */
 object TurnCardLanes {
     /**
-     * Lanes need at least two to be worth a row, and they come up on the approach only, as the
-     * lane view on the map does ([org.orbitmaps.app.lanes.LaneView]): within
-     * [org.orbitmaps.app.lanes.LaneView.SHOW_FAST_M] of a motorway-like maneuver ([fast]), within
-     * [org.orbitmaps.app.lanes.LaneView.SHOW_URBAN_M] of another one.
+     * Lanes need at least two to be worth a row. They show whenever the step has them, as before the
+     * card was redesigned; with the junction card gone the row stays on the card under the picture too.
      */
-    fun shown(lanes: List<Lane>, distanceM: Double, fast: Boolean): Boolean =
-        lanes.size >= 2 && distanceM <= if (fast) org.orbitmaps.app.lanes.LaneView.SHOW_FAST_M else org.orbitmaps.app.lanes.LaneView.SHOW_URBAN_M
-
-    /**
-     * A motorway-like approach: a slip road, a fork or a merge, or a road whose limit is
-     * [org.orbitmaps.app.lanes.RouteLanes.FAST_KMH] or more (the lane view's own rule, from what the card knows).
-     */
-    fun fast(m: org.orbitmaps.app.nav.Maneuver, limit: SpeedLimit?): Boolean {
-        if (m.type == "off ramp" || m.type == "on ramp" || m.type == "fork" || m.type == "merge") return true
-        val kmh = limit?.let { if (it.unit == "mph") it.value * 1.609 else it.value.toDouble() } ?: return false
-        return kmh >= org.orbitmaps.app.lanes.RouteLanes.FAST_KMH
-    }
+    fun shown(lanes: List<Lane>): Boolean = lanes.size >= 2
 
     /** Widest and narrowest lane cell of the card's row. */
     const val CELL_MAX_DP = 56f

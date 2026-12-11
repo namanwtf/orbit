@@ -1,6 +1,11 @@
 package org.orbitmaps.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -29,6 +34,9 @@ object TurnCardJunction {
 
     /** Height of the picture under the card. */
     const val HEIGHT_DP = 104
+
+    /** The quiet label in the picture's top left corner, as on the junction card it replaces. */
+    const val LABEL = "Junction"
 }
 
 /**
@@ -44,7 +52,13 @@ fun JunctionPicture(schematic: Schematic, description: String, modifier: Modifie
     val road = Color(0xFF3C495C)
     val casing = Color(0xFF0B1220)
     val route = TurnCardInk.route
-    Canvas(modifier.semantics { contentDescription = description }) {
+    Box(modifier.semantics { contentDescription = description }) {
+    // Just a quiet label: the card above already carries the maneuver and its distance.
+    Text(
+        TurnCardJunction.LABEL, color = GlassInk.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+        maxLines = 1, modifier = Modifier.padding(start = 14.dp, top = 6.dp).clearAndSetSemantics {},
+    )
+    Canvas(Modifier.matchParentSize()) {
         val pad = 10.dp.toPx()
         val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
         val k = half / schematic.extent
@@ -124,5 +138,6 @@ fun JunctionPicture(schematic: Schematic, description: String, modifier: Modifie
             drawCircle(Color.White, 6.dp.toPx(), p)
             drawCircle(route, 4.dp.toPx(), p)
         }
+    }
     }
 }

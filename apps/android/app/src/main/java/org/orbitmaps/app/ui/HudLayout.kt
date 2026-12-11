@@ -105,10 +105,15 @@ class HudLayout(
     fun turnSlot(width: Float, height: Float, turnHeight: Float): Slot =
         Slot(if (isLandscape(width, height)) margin else 0f, 0f, turnWidth(width, height), turnHeight)
 
-    /** Tallest the turn card may be, given the measured pill. */
-    fun turnMaxHeight(width: Float, height: Float, pillHeight: Float): Float {
+    /**
+     * Tallest the turn card may be, given the measured pill. With the [junction] picture hanging
+     * under it the card may take the picture's height more: the room the separate junction card
+     * used to take from the column below.
+     */
+    fun turnMaxHeight(width: Float, height: Float, pillHeight: Float, junction: Boolean = false): Float {
         val room = height - 2 * margin - pillHeight - attributionHeight - pillToAttribution - gap
-        val cap = if (isLandscape(width, height)) room else minOf(room, height * 0.45f)
+        val extra = if (junction) TurnCardFit.JUNCTION_DP * dp else 0f
+        val cap = if (isLandscape(width, height)) room else minOf(room, height * 0.45f + extra)
         return cap.coerceAtLeast(0f)
     }
 

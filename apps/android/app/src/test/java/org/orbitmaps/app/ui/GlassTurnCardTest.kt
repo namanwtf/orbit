@@ -145,4 +145,34 @@ class GlassTurnCardTest {
         assertTrue(GpsNote.shownWith(note(GpsSignal.Line.LOCATION_OFF), panelOpen = true))
         assertFalse(GpsNote.shownWith(null, panelOpen = false))
     }
+
+    @Test
+    fun chipCountsTheSatellitesInTheFixAndADashWithoutData() {
+        assertEquals("32", SatChipText.count(snap(32, 6), simulating = false))
+        assertEquals("0", SatChipText.count(snap(0, 4), simulating = false))
+        assertEquals("–", SatChipText.count(null, simulating = false))
+        // A simulated drive has no GPS: never a count, even if a stale status is around.
+        assertEquals("–", SatChipText.count(snap(12, 0), simulating = true))
+    }
+
+    @Test
+    fun chipKeepsTheFormerGpsPillDescriptions() {
+        assertEquals(
+            "GPS fix, accuracy plus or minus 5 metres, 32 satellites in use. Show satellite positioning",
+            SatChipText.description(false, 5.4, snap(32, 6), open = false),
+        )
+        assertEquals("GPS fix, accuracy plus or minus 1 metres. Show satellite positioning", SatChipText.description(false, 0.3, null, open = false))
+        assertEquals("Simulated drive, GPS is off. Show satellite positioning", SatChipText.description(true, 4.0, snap(3, 0), open = false))
+        assertEquals("No GPS fix yet. Show satellite positioning", SatChipText.description(false, null, snap(0, 3), open = false))
+        assertEquals("Finding GPS. Show satellite positioning", SatChipText.description(false, null, null, open = false))
+        // Open: a tap closes the panel, and the chip says so.
+        assertEquals("Finding GPS. Hide satellite positioning", SatChipText.description(false, null, null, open = true))
+    }
+
+    @Test
+    fun theChipIsSmallerAndQuieterButStillReadable() {
+        assertTrue(GlassTurnLayout.CHIP_GLYPH_DP < 20)
+        assertTrue(GlassTurnLayout.CHIP_SP < 15f)
+        assertTrue(GlassTurnLayout.CHIP_SP >= 13f)
+    }
 }
