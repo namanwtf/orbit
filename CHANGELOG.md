@@ -7,12 +7,7 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- Navigation: the satellite panel opens by itself once when you start a trip on your phone's GPS, under the turn card, and closes itself after 10 seconds (a touch starts the count again; with TalkBack on it waits for you). It does not open again on a reroute, when you come back to the app or after you close it, nor on a simulated drive; the satellite chip still opens and closes it. (2026-12-11)
-- Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
-
 ### Fixed
-- Navigation: a trip started while the car is standing still now follows the car at street level at once, instead of staying zoomed out on the whole route until the car moves. The same after the route overview returns to the car at a stop. (2026-12-11)
 - The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
 
 ### In progress
@@ -20,8 +15,16 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.53 — 2026-12-11
+
 ### Changed
+- Navigation: the satellite panel opens by itself once when you start a trip on your phone's GPS, under the turn card, and closes itself after 10 seconds (a touch starts the count again; with TalkBack on it waits for you). It does not open again on a reroute, when you come back to the app or after you close it, nor on a simulated drive; the satellite chip still opens and closes it. (2026-12-11)
+- Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
 - The app no longer saves where you parked by itself at the end of a drive, because it can't tell your car from a taxi. A spot it saved that way is forgotten; one you saved with Parked here stays. To have it back, turn on Remember where I parked when a drive ends in Settings, or tap Parked here. (2026-12-11)
+
+### Fixed
+- Navigation: a trip started while the car is standing still now follows the car at street level at once, instead of staying zoomed out on the whole route until the car moves. The same after the route overview returns to the car at a stop. (2026-12-11)
+- The thin line to your destination is no longer hidden behind 3D buildings and flyovers while driving on the tilted map. (2026-12-11)
 
 ## 1.1.52 — 2026-12-11
 
