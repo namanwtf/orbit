@@ -1,0 +1,6 @@
+- Offline unless you ask: online map, search, routes and the update check are off by default, each a tap or a switch away; one tap keeps your old settings
+- "Download maps along the route" when regions are missing
+- Calmer drive screen, nothing removed: speed, limit and warnings together bottom-left
+- New full-width turn card with real junction shapes and lanes
+- Indigo route line; other routes show their time difference
+- Railway crossing and speed breaker warnings
