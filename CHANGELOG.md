@@ -29,7 +29,7 @@ Dates are UTC.
 - Navigation: over a signposted limit the speed pill again grows two quiet rows with the trip's average speed and the distance left. When no limit change or average-speed check is coming, its small text shows the trip's average speed, and the rim of the speed disc fills with your speed up to the limit, as the old speed ring did. (2026-12-11)
 - Navigation: every warning ahead shows again at the same time, stacked above the speed pill with the nearest at the bottom: a near and a further speed camera, a railway crossing, speed breakers and the start of an average-speed check. A limit change coming up inside an average-speed check is shown there too. (2026-12-11)
 - Navigation: search along the route and the compass stay on the map all the time while you drive, as before; re-center joins them once you move the map. (2026-12-11)
-- Tests: the emulator drive's check for street names on the day map now waits for a map frame in which the street names have finished appearing, instead of judging whatever frame is on screen after a fixed time, so a slow emulator no longer fails it at random. (2026-12-11)
+- Tests: the emulator drive's check for street names on the day map now holds the map still (as a driver does by dragging it, then re-centers) and waits for a map frame in which the street names have finished appearing, instead of judging whatever frame is on screen after a fixed time, so a slow emulator no longer fails it at random. (2026-12-11)
 
 ### Fixed
 - Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
