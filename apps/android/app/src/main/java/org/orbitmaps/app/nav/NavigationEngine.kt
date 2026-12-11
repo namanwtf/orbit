@@ -147,6 +147,8 @@ class NavigationEngine(
         context.applicationContext,
         // Sharp bends before a maneuver (RouteBends), said first by car and scooter: found once per route.
         bends = { currentRoute.value?.takeIf { tripMode.motorised }?.let(RouteBends::of) },
+        // "Rerouting…" in place of the old route's turn, as on the turn card.
+        reroute = { trip -> RerouteShown.line(reroutingShown(trip), rerouteFailedFlow.value) },
     ) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
 
     private var config: RoutingConfig? = null
@@ -250,6 +252,8 @@ class NavigationEngine(
      */
     private val voice = object : SpokenInstructionObserver by tts {
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
+            // While rerouting the prompt is for the route the car has left: not said (the card shows "Rerouting…").
+            if (reroutingShown(core.value?.state?.value?.tripState as? TripState.Navigating)) return
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
             // Muted: nothing is said, so the car's music is not ducked for it either.
             if (!mutedWanted) org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
@@ -437,6 +441,13 @@ class NavigationEngine(
 
     /** A new route is on its way, Ferrostar's own or one from [rerouteFrom]: no other is asked for. */
     val rerouting: Boolean get() = parallelRerouting || core.value?.isCalculatingNewRoute == true
+
+    /**
+     * The turn card's "Rerouting…" ([RerouteShown.card]) for [trip], Ferrostar's latest state: the
+     * notification, the car screen and the voice follow it, so none of them gives the old route's turn.
+     */
+    fun reroutingShown(trip: TripState.Navigating?): Boolean =
+        RerouteShown.card(rerouting, rerouteAskedFlag) { trip != null && judgesOffRoute(trip) }
 
     /**
      * A new route now from [from], heading [bearingDeg], to the trip's stops and destination: the car is

@@ -319,7 +319,8 @@ fun NavigationOverlay(
     }
 
     // The junction enlargement is a compact card inside the alert column; only the satellite panel takes the full width.
-    val junctionShown = junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
+    // Not while rerouting: that junction is on the route the car has left (TurnCardMode).
+    val junctionShown = !rerouting && junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
     HudScaffold(
         modifier = Modifier
             .fillMaxSize()

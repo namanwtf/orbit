@@ -18,6 +18,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Navigation: while a new route is being found, the turn card now just says "Rerouting…" instead of still showing the old turn and its distance (like "0 m Turn left"). The voice stops giving the old turns, the junction picture goes away, and the notification, the car screen and the mini-map window say "Rerouting…" too. The next turn shows again as soon as the new route is ready; if none is found, the card says so. (2026-12-11)
+
 ## 1.1.53 — 2026-12-11
 
 ### Changed

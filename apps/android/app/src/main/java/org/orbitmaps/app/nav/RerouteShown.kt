@@ -25,4 +25,18 @@ object RerouteShown {
      * tried again as the car moves on. Never for a car the app keeps on its route.
      */
     fun card(recalculating: Boolean, asked: Boolean, offRoute: Boolean): Boolean = recalculating || (asked && offRoute)
+
+    /**
+     * [card] with the app's off-route judgement asked for only when it matters: a reroute was asked
+     * for and none is being fetched. For the notification, the car screen and the voice, which have
+     * Ferrostar's state and not the HUD's; on an ordinary fix nothing is measured.
+     */
+    fun card(recalculating: Boolean, asked: Boolean, offRoute: () -> Boolean): Boolean = recalculating || (asked && offRoute())
+
+    /**
+     * What is shown in place of the old route's maneuver while [rerouting] ([card]): "Rerouting…",
+     * or "Can't find a new route here" once the last reroute found none ([failed]). Null when not
+     * rerouting: the maneuver shows.
+     */
+    fun line(rerouting: Boolean, failed: Boolean): String? = if (rerouting) RerouteStatus.line(failed) else null
 }
