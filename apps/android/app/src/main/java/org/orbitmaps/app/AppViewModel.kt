@@ -235,6 +235,8 @@ data class NavUi(
     /** ms since the previous fix: how long the camera eases to the new pose. */
     val fixIntervalMs: Int = 1000,
     val nextCamera: RouteFeature? = null,
+    /** The mapped railway level crossing within range ahead, for its sign (nav/RailCrossingWatch). */
+    val nextRailCrossing: RouteFeature? = null,
     val simulating: Boolean = false,
     /** Voice, Alerts only or Mute: the speaker button's state (nav/SoundMode). */
     val sound: org.orbitmaps.app.nav.SoundMode = org.orbitmaps.app.nav.SoundMode.VOICE,
@@ -718,6 +720,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val speedWatch = org.orbitmaps.app.nav.SpeedWatch()
     /** The last speed camera announced, by its pack row (nav/CameraNotice): a reroute does not announce it again. */
     private var announcedCamera: org.orbitmaps.app.features.RoadFeature? = null
+    /** Road level crossings on the navigated route, matched with its features (none on foot or by bike). */
+    private var railCrossings: List<RouteFeature> = emptyList()
+    /** "Railway crossing ahead": the sign, and the warning once per crossing this trip. */
+    private val railWatch = org.orbitmaps.app.nav.RailCrossingWatch()
     /** "Remind me" on service areas: this trip only, in memory (features/ServiceReminders). */
     private val serviceReminders = org.orbitmaps.app.features.ServiceReminders()
     private val _reminded = MutableStateFlow<Set<org.orbitmaps.app.features.RoadFeature>>(emptySet())
@@ -2433,6 +2439,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         lastTravelled = null
         // The same trip on a new route keeps the camera it announced (the route ahead is often the same road).
         if (continuing == null) announcedCamera = null
+        if (continuing == null) railWatch.reset()
         speedWatch.reset()
         if (continuing == null) tripSafety.onTripStart(sim, mode)
         if (continuing == null) orbit.trips.beginAttended(if (_location.value != null) "Current location" else "Map centre", r.destination?.name.orEmpty()) else tripLogger.changeDestination(r.destination?.name.orEmpty())
@@ -2454,6 +2461,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!RouteSetup.applies(info.route, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = org.orbitmaps.app.features.WalkFeatures.merge(mode.alongRoute(matched.ahead), matched.walk, mode == org.orbitmaps.app.nav.TravelMode.WALK)
+            railCrossings = if (mode.motorised) matched.rail else emptyList()
             _parking.value = if (mode.suggestsParking) matched.parking else emptyList()
             _laneClosures.value = closures
             val built = buildGuidance(info, _routeFeatures.value, closures, matched.landmarks)
@@ -2563,6 +2571,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         routeSetupJob?.cancel()
         routeSetupJob = null
         _routeFeatures.value = emptyList()
+        railCrossings = emptyList()
         _laneClosures.value = org.orbitmaps.app.lanes.LaneClosures.NONE
         guidance = null
         engine.voiceGuidance = null
@@ -2766,6 +2775,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val limit = cam.feature.cameraSpeedLimit?.value
                     engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead", org.orbitmaps.app.nav.SoundSource.SPEED_CAMERA)
                 }
+                val rail = railWatch.update(railCrossings, hud.travelled)
+                if (rail.say) engine.say(org.orbitmaps.app.nav.RailCrossingWatch.SPOKEN, org.orbitmaps.app.nav.SoundSource.RAIL_CROSSING)
                 checkReminders(hud.travelled)
                 tripSafety.onFix(speed, ui.simulating)
                 tripLogger.onFix(p.position, ui.simulating)
@@ -2788,6 +2799,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     course = p.heading,
                     fixIntervalMs = dt.toInt(),
                     nextCamera = cam,
+                    nextRailCrossing = rail.next,
                     accuracyM = raw.horizontalAccuracy.takeIf { it.isFinite() && it > 0 },
                     drivenM = ui.drivenM + step,
                     // A reroute replaced the route: what was driven on the old one stays on the trip rail.
@@ -2938,6 +2950,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!RouteSetup.applies(r, engine.route.value)) return@launch
             _signalsKnown.value = feats.knows("signals")
             _routeFeatures.value = org.orbitmaps.app.features.WalkFeatures.merge(mode.alongRoute(matched.ahead), matched.walk, mode == org.orbitmaps.app.nav.TravelMode.WALK)
+            railCrossings = if (mode.motorised) matched.rail else emptyList()
             _laneClosures.value = closures
             val built = buildGuidance(rebuilt, _routeFeatures.value, closures, matched.landmarks)
             if (!RouteSetup.applies(r, engine.route.value)) return@launch
