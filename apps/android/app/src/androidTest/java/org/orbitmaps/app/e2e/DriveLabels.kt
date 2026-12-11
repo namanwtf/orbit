@@ -2,6 +2,7 @@ package org.orbitmaps.app.e2e
 
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import org.maplibre.android.style.layers.SymbolLayer
 import org.orbitmaps.app.map.Borders
@@ -206,6 +207,16 @@ data class DriveLabelInk(
  * report): at the follow camera's zoom (street zoom, [STREET_ZOOM] or
  * closer), the map style's names placed ([LabelsDrawn], the route chevrons
  * and the car not counted) and drawn ([DriveLabelInk]).
+ *
+ * Judged on the first frame whose street names MapLibre had placed in an
+ * earlier frame too ([settled]), not on the frame that happens to be on
+ * screen after a set time. MapLibre fades a newly placed name in from
+ * nothing, and while a tile of street zoom is being laid out it draws a tile
+ * of a lower zoom in its place, which has no street names. On a phone both
+ * take a fraction of a second. On the CI emulator a frame of the moving drive
+ * takes 10 s or more, the follow camera moves hundreds of metres between two
+ * frames, and after a turn the whole view is new: the first frame of a new
+ * view has its street names not yet faded in, or not placed at all.
  */
 object DriveLabels {
     /** The follow camera's zoom at the simulator's 4× speed is 15 (nav/CameraModel); closer in town. */
@@ -222,32 +233,113 @@ object DriveLabels {
      */
     const val NAME_CELLS = 5
 
+    /** Street names ([LabelsDrawn.STREET_LAYERS]) placed in both frames of a pair for the later one to be judged. */
+    const val STREET_NAMES_KEPT = 3
+
+    /** MapLibre fades a placed name in over 300 ms: the earlier frame of a pair began at least this long before. */
+    const val FADE_MS = 400L
+
+    /**
+     * How long frames are looked at for a settled one: a few of the drive's
+     * frames on the CI emulator. Without one, the frame on screen at the end
+     * is judged as it is.
+     */
+    const val LIMIT_MS = 90_000L
+
+    /**
+     * The frame that began at [nowStartMs] with [now] street names placed has
+     * its names faded in on laid-out tiles: an earlier frame that began at
+     * [beforeStartMs], at least [FADE_MS] before, had [STREET_NAMES_KEPT] or
+     * more of the same names placed ([before]; null: no earlier frame read).
+     */
+    fun settled(before: Set<String>?, beforeStartMs: Long, now: Set<String>, nowStartMs: Long): Boolean =
+        before != null && nowStartMs - beforeStartMs >= FADE_MS && before.count { it in now } >= STREET_NAMES_KEPT
+
     fun check(report: E2eReport, frames: MapFrames, what: String) {
         var labels: LabelsDrawn? = null
-        fun names(l: LabelsDrawn) = l.byLayer.filter { !DriveLabelInk.appLayer(it.first) }.sumOf { it.second }
-        val placed = Device.waitFor(15_000, 500) { LabelsDrawn.read(frames)?.also { labels = it }?.let { names(it) >= NAMES_PLACED } == true }
+        var ink: DriveLabelInk? = null
         var zoom = Double.NaN
-        Device.instrumentation.runOnMainSync { frames.map?.let { zoom = it.cameraPosition.zoom } }
+        fun names(l: LabelsDrawn) = l.byLayer.filter { !DriveLabelInk.appLayer(it.first) }.sumOf { it.second }
+        fun readZoom() = Device.instrumentation.runOnMainSync { frames.map?.let { zoom = it.cameraPosition.zoom } }
+
+        val began = SystemClock.uptimeMillis()
+        val framesBefore = frames.fullFrames.get() + frames.partialFrames.get()
+        var before: Set<String>? = null
+        var beforeStart = 0L
+        var lastRead = 0L
+        var read = 0
+        var judgedAt = -1L
+        var kept = 0
+        // Per frame read: when it began, its street names placed and how many the frame before had.
+        val reads = ArrayList<String>()
+        Device.waitFor(LIMIT_MS, 250) {
+            val frame = frames.lastFrameStartUptime()
+            if (frame == 0L || frame == lastRead) return@waitFor false
+            val l = LabelsDrawn.read(frames) ?: return@waitFor false
+            // A newer frame finished while reading: read that one.
+            if (frames.lastFrameStartUptime() != frame) return@waitFor false
+            lastRead = frame
+            read++
+            labels = l
+            reads += String.format(Locale.ROOT, "%+.1f s: %d street name(s), %d kept", (frame - began) / 1000.0, l.streetNames.size, before?.count { it in l.streetNames } ?: 0)
+            if (settled(before, beforeStart, l.streetNames, frame)) {
+                readZoom()
+                ink = DriveLabelInk.now(frames)
+                if (frames.lastFrameStartUptime() == frame) {
+                    kept = before!!.count { it in l.streetNames }
+                    judgedAt = SystemClock.uptimeMillis() - began
+                    return@waitFor true
+                }
+                // A newer frame came in during the screenshot: judge that one against this one.
+            }
+            // Pairs are frames at least FADE_MS apart: on a fast phone, keep the earlier one a little.
+            if (before == null || frame - beforeStart >= FADE_MS) {
+                before = l.streetNames
+                beforeStart = frame
+            }
+            false
+        }
+        val judged = judgedAt >= 0
+        // No settled frame within the limit: the frame on screen, as it is.
+        if (!judged) {
+            labels = LabelsDrawn.read(frames) ?: labels
+            readZoom()
+            ink = DriveLabelInk.now(frames)
+        }
+        val drawnFrames = frames.fullFrames.get() + frames.partialFrames.get() - framesBefore
+        val frameNote = if (judged) {
+            String.format(Locale.ROOT, "judged on the frame after %.1f s, the %s frame read: %d of its street names placed in the frame before too", judgedAt / 1000.0, ordinal(read), kept)
+        } else {
+            String.format(Locale.ROOT, "judged on the frame on screen after %d s: no frame had %d street names placed in the frame before too (%d frame(s) drawn, %d read)", LIMIT_MS / 1000, STREET_NAMES_KEPT, drawnFrames, read)
+        }
+        report.metric("${what}_label_frames", "$frameNote; $drawnFrames frame(s) drawn during the check; frames read (began, relative to the check): ${reads.takeLast(12).joinToString("; ").ifEmpty { "none" }}")
         val l = labels
         val chevrons = l?.byLayer?.filter { it.first.contains("chevrons") }?.sumOf { it.second } ?: 0
         report.metric("${what}_zoom", String.format(Locale.ROOT, "%.2f", zoom))
         report.metric("${what}_labels", l?.describe())
         report.check(
             "ui", String.format(Locale.ROOT, "%s, zoom %.1f: street and place names placed", what, zoom),
-            placed && zoom >= STREET_ZOOM, l?.let { "${names(it)} name(s) placed" } ?: "no style",
+            l != null && names(l) >= NAMES_PLACED && zoom >= STREET_ZOOM, l?.let { "${names(it)} name(s) placed" } ?: "no style",
             "≥ $NAMES_PLACED at zoom ≥ $STREET_ZOOM",
-            "MapLibre's rendered symbol features of the map style; the app's own (route chevrons, car) not counted: $chevrons route chevron(s) placed",
+            "MapLibre's rendered symbol features of the map style; the app's own (route chevrons, car) not counted: $chevrons route chevron(s) placed; $frameNote",
         )
-        var ink: DriveLabelInk? = null
         // Only on the day map: on a dark map everything is the labels' grey.
-        val drawn = Device.waitFor(15_000, 500) { DriveLabelInk.now(frames)?.also { ink = it }?.let { it.dayMap && it.cells >= NAME_CELLS } == true }
-        report.metric("${what}_label_ink", ink?.describe() ?: "unread")
+        val i = ink
+        report.metric("${what}_label_ink", i?.describe() ?: "unread")
         report.check(
-            "ui", "$what: the names drawn on screen", drawn,
-            ink?.let { String.format(Locale.ROOT, "%d cells on a map of luminance %.2f", it.cells, it.light) } ?: "unread",
+            "ui", "$what: the names drawn on screen", i != null && i.dayMap && i.cells >= NAME_CELLS,
+            i?.let { String.format(Locale.ROOT, "%d cells on a map of luminance %.2f", it.cells, it.light) } ?: "unread",
             String.format(Locale.ROOT, "≥ %d cells with name ink, on the day map (luminance ≥ %.1f)", NAME_CELLS, DriveLabelInk.DAY_LIGHT),
             "the labels' grey inside placed names, off the app's panels, the car's ring and the route (DriveLabelInk)" +
-                (ink?.let { "; " + it.describe() } ?: ""),
+                (i?.let { "; " + it.describe() } ?: "") + "; $frameNote",
         )
+    }
+
+    private fun ordinal(n: Int): String = n.toString() + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
     }
 }
