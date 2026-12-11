@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- The thin line to your destination is no longer hidden behind 3D buildings and flyovers while driving on the tilted map. (2026-12-11)
+
 ## 1.1.52 — 2026-12-11
 
 ### Changed

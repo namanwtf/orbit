@@ -81,7 +81,9 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * hides where to go, a thin, faint copy of the ground and tunnel route still
  * ahead ([ROUTE_XRAY]) is drawn over the buildings and decks, just under the
  * raised level: where nothing covers the route it lies on its own colour and
- * does not show.
+ * does not show. The thin straight line to the destination
+ * (map/RouteExtras.CROW_FLY) goes just over it, for the same reason: over
+ * the buildings and decks, under the rest of the raised level.
  *
  * The route still reads as one continuous line: its whole line
  * ([RouteLevels.WHOLE]) is drawn in one piece with its speed colours as one

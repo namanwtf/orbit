@@ -39,7 +39,10 @@ import java.util.Locale
  *    in the tunnels, each with the slots of map/TrailLayers that draw
  *    the car's cell and the cells beside it, and the see-through line's over its own);
  *  - the thin straight line from the car to the destination ([CROW_FLY],
- *    under the route, updated once per fix);
+ *    updated once per fix): a guide over the map, never hidden by it, so
+ *    it is drawn over the 3D buildings and the flyover decks, just over
+ *    the see-through route ([CROW_FLY_OVER]) and under the rest of the
+ *    route's raised level, the labels, the destination pin and the puck;
  *  - the dotted link from a car apart from the route to where the route
  *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
  *    park, say), in the route's blue under the route, updated once per fix
@@ -62,6 +65,21 @@ object RouteExtras {
     const val CROW_FLY = "orbit-crow-fly"
     const val PIN = "orbit-destination-pin"
     const val ROUTE_LINK = "orbit-route-link"
+
+    /**
+     * [CROW_FLY] goes just over this layer: the see-through route, the first
+     * layer of the route's raised level, over the 3D buildings and the
+     * flyover decks. Over it rather than under it: an in-place source change
+     * (map/StylePlan) adds a re-pointed map layer just under the next layer
+     * of the composed order, which for the last layer under the raised level
+     * is this one, so a line just under it would end up under the buildings
+     * again; nothing from the map is ever added over it. The see-through
+     * route is faint and thin, so the line over it hides next to nothing.
+     */
+    const val CROW_FLY_OVER = OrbitStyle.ROUTE_XRAY
+
+    /** [CROW_FLY] goes under this layer (the route's ground casing) in a style without [CROW_FLY_OVER]. */
+    const val CROW_FLY_UNDER = "${OrbitStyle.ROUTE}-casing"
 
     /** The link's opacity while it shows; it fades to none over [LINK_FADE_MS]. */
     const val LINK_OPACITY = 0.9f
@@ -109,13 +127,14 @@ object RouteExtras {
             Expression.exponential(1.5f), Expression.zoom(),
             Expression.stop(10, 4f), Expression.stop(15, 12f), Expression.stop(18, 31f),
         )
-        // Under the route's casing: the straight line never hides the route where they meet.
+        // Over the 3D buildings and decks (a block in front of it never hides it), under the raised
+        // route, which is drawn over it where they meet ([CROW_FLY_OVER]; else under the casing).
         add(style, LineLayer(CROW_FLY, CROW_FLY).withProperties(
             PropertyFactory.lineColor(destinationColor(theme)),
             PropertyFactory.lineWidth(1.5f),
             PropertyFactory.lineOpacity(0.6f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
-        ), below = "${OrbitStyle.ROUTE}-casing", added = added)
+        ), above = CROW_FLY_OVER, below = CROW_FLY_UNDER, added = added)
         // Round dots in the route's blue, under its casing so the link ends beneath the route. Its
         // opacity eases (a paint transition), so taking it away fades it rather than cutting it.
         add(style, LineLayer(ROUTE_LINK, ROUTE_LINK).withProperties(
