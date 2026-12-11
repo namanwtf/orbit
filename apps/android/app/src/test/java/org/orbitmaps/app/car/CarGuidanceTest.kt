@@ -3,6 +3,7 @@ package org.orbitmaps.app.car
 import androidx.car.app.model.Distance
 import androidx.car.app.navigation.model.Maneuver as Car
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.format.Quantity
@@ -133,5 +134,12 @@ class CarGuidanceTest {
         val g = CarGuidanceMapper.from(notice(maneuver = Maneuver("roundabout", null, false, 2), road = "N201"), metric, now, "x")
         assertEquals("Take the 2nd exit onto N201", g.step.cue)
         assertEquals(2, g.step.kind.roundaboutExit)
+    }
+
+    @Test
+    fun theRerouteLineGoesToTheCar() {
+        assertNull(CarGuidanceMapper.from(notice(), metric, 0L, "Home").reroute)
+        val g = CarGuidanceMapper.from(notice().copy(reroute = "Rerouting…"), metric, 0L, "Home")
+        assertEquals("Rerouting…", g.reroute)
     }
 }

@@ -331,6 +331,8 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
             return b.setNavigationInfo(MessageInfo.Builder("Free drive").setText(speedText).build()).build()
         }
         val g = guidance ?: return b.setNavigationInfo(CarTemplates.loadingInfo()).build()
+        // While rerouting: "Rerouting…" alone, not the old route's turn, distance or arrival.
+        CarTemplates.rerouteInfo(g)?.let { return b.setNavigationInfo(it).build() }
         return b
             .setNavigationInfo(CarTemplates.routingInfo(g, g.step.laneImage?.let(laneImages::get)))
             .setDestinationTravelEstimate(CarTemplates.estimate(g))

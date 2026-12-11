@@ -58,6 +58,8 @@ data class CarGuidance(
     /** Estimated time to the next maneuver, to ten seconds. */
     val stepSeconds: Long,
     val destination: String,
+    /** While rerouting, what the phone's turn card says ([GuidanceNotice.reroute]): shown instead of [step]. */
+    val reroute: String? = null,
 )
 
 object CarGuidanceMapper {
@@ -86,6 +88,7 @@ object CarGuidanceMapper {
             arrivalAtMs = roundDown(nowMs, MINUTE_MS) + remainingSeconds * 1000,
             stepSeconds = roundUp(stepSeconds(n.distanceToNext, n.remainingM, remainingS), 10),
             destination = destination.orEmpty(),
+            reroute = n.reroute,
         )
     }
 

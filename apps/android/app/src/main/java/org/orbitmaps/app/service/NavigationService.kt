@@ -82,7 +82,15 @@ class NavigationService : Service() {
         }
         scope.launch {
             NavigationServiceManager.guidance.collect { notice ->
-                if (notice != null && DriveNotices.free.value == null) post(nm, turnCard(notice), notice.maneuver)
+                if (notice != null && DriveNotices.free.value == null) {
+                    // While rerouting: "Rerouting…", not the old route's turn (no arrow for it either).
+                    val reroute = notice.reroute
+                    if (reroute != null) {
+                        post(nm, NotificationCards.rerouting(reroute, NavigationServiceManager.destinationName), null)
+                    } else {
+                        post(nm, turnCard(notice), notice.maneuver)
+                    }
+                }
             }
         }
         scope.launch {
