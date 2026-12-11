@@ -160,9 +160,14 @@ never draw them, so a region edge does not double the extrusion work.
 Only the `LocationManager` GPS provider is used (no Play Services fused
 provider, no network location). The GNSS status callback (satellite status,
 no positioning work of its own) is registered only while the navigation
-screen is shown on a real drive: the turn card's satellite chip and the
-satellite panel read it. Not in simulation, not in the mini-map window, not
-with the screen off or in the background.
+screen is shown on a real drive (`location/SatelliteFeed`). Not in simulation,
+not in the mini-map window, not with the screen off or in the background. With
+the satellite panel closed it only counts the satellites in the fix for the
+turn card's chip: nothing is built per satellite, and the chip (and, from
+Android 11, the main thread) hears of it only when the count changes. The
+per-satellite details for the sky plot and table are built once a second only
+while the panel is open. Positioning (`location/fusion`, `location/roads`)
+does not use the satellite status at all.
 
 ### Positioning and sensors
 

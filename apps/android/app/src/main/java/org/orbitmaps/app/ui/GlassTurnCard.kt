@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
-import org.orbitmaps.app.location.GnssSnapshot
+import org.orbitmaps.app.location.SatCount
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -92,22 +92,22 @@ fun DarkGlass(content: @Composable () -> Unit) {
 /** Pure text of the satellite chip on the turn card, kept apart from Compose so it is unit-tested. */
 object SatChipText {
     /** The count on the chip: satellites in the fix; a dash while simulating or before the first status. */
-    fun count(snapshot: GnssSnapshot?, simulating: Boolean): String =
-        if (simulating || snapshot == null) "–" else snapshot.used.toString()
+    fun count(satellites: SatCount?, simulating: Boolean): String =
+        if (simulating || satellites == null) "–" else satellites.used.toString()
 
     /**
      * What TalkBack says for the chip: the same words as the former GPS pill (fix and accuracy,
      * satellites in use), then what a tap does.
      */
-    fun description(simulating: Boolean, accuracyM: Double?, snapshot: GnssSnapshot?, open: Boolean): String = buildString {
-        val used = snapshot?.used ?: 0
+    fun description(simulating: Boolean, accuracyM: Double?, satellites: SatCount?, open: Boolean): String = buildString {
+        val used = satellites?.used ?: 0
         when {
             simulating -> append("Simulated drive, GPS is off")
             accuracyM != null -> {
                 append("GPS fix, accuracy plus or minus ${accuracyM.toInt().coerceAtLeast(1)} metres")
                 if (used > 0) append(", $used satellites in use")
             }
-            else -> append(if ((snapshot?.inView ?: 0) > 0) "No GPS fix yet" else "Finding GPS")
+            else -> append(if (satellites?.anyInView == true) "No GPS fix yet" else "Finding GPS")
         }
         append(if (open) ". Hide satellite positioning" else ". Show satellite positioning")
     }
@@ -133,8 +133,9 @@ object SatChipText {
  * maneuver, so the countdown of the distance is never spoken by itself. The huge
  * distance stops growing at [GlassTurnLayout.DISTANCE_CAP] so the road name keeps its room.
  *
- * The chip is the one way into the satellite panel. [satellites] is read only by the
- * chip, so a new satellite status recomposes the chip alone.
+ * The chip is the one way into the satellite panel. [satellites] (the count in the fix,
+ * which changes only when the count does) is read only by the chip, so a new count
+ * recomposes the chip alone.
  */
 @Composable
 fun GlassTurnCard(
@@ -143,7 +144,7 @@ fun GlassTurnCard(
     arrived: Boolean,
     rerouting: Boolean,
     destination: String?,
-    satellites: () -> GnssSnapshot?,
+    satellites: () -> SatCount?,
     simulating: Boolean,
     accuracyM: Double?,
     satellitesOpen: Boolean,
@@ -440,10 +441,10 @@ private fun NoticeRow(notice: String, announced: Boolean) {
  * `.sat-btn`: the satellite icon and the count of satellites in the fix on a rounded
  * brown/orange pill, a little stronger while the panel is open; a tap opens or closes
  * the satellite panel. Reads
- * [satellites] here only, so a new status recomposes the chip and nothing else.
+ * [satellites] here only, so a new count recomposes the chip and nothing else.
  */
 @Composable
-private fun SatelliteChip(satellites: () -> GnssSnapshot?, simulating: Boolean, accuracyM: Double?, open: Boolean, onClick: () -> Unit) {
+private fun SatelliteChip(satellites: () -> SatCount?, simulating: Boolean, accuracyM: Double?, open: Boolean, onClick: () -> Unit) {
     val s = if (simulating) null else satellites()
     val ink = GlassInk.chipOnInk
     val desc = SatChipText.description(simulating, accuracyM, s, open)

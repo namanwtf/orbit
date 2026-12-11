@@ -5,13 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.GnssStatus
 import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.emptyFlow
+import java.util.concurrent.Executor
 
 /**
  * Satellite systems as reported by [GnssStatus.getConstellationType], with the
@@ -102,32 +100,44 @@ data class GnssSnapshot(val satellites: List<Satellite>) {
 }
 
 /**
- * Satellite status straight from the platform (android.location.GnssStatus),
- * for the satellite panel. The callback is registered only while something
- * collects [updates] (the panel is open) and adds no positioning work: the
- * GNSS chip is already running for navigation, this only reads its status.
+ * Satellite status straight from the platform (android.location.GnssStatus), the
+ * [StatusSource] of [SatelliteFeed]: the callback is registered only while the feed
+ * is collected (the drive screen on a real trip) and adds no positioning work: the
+ * GNSS chip is already running for navigation, this only reads its status. From
+ * Android 11 the status is read on the platform's own callback thread, so a status
+ * that changes nothing on screen never wakes the main thread.
  */
-class GnssMonitor(private val context: Context) {
+class GnssMonitor(private val context: Context) : StatusSource {
     private val manager: LocationManager? = context.getSystemService(LocationManager::class.java)
 
-    fun updates(): Flow<GnssSnapshot> {
-        val lm = manager ?: return emptyFlow()
+    override fun register(onStatus: (StatusReading) -> Unit): AutoCloseable? {
+        val lm = manager ?: return null
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            return emptyFlow()
+            return null
         }
-        return callbackFlow {
-            val callback = object : GnssStatus.Callback() {
-                override fun onSatelliteStatusChanged(status: GnssStatus) {
-                    trySend(snapshot(status))
-                }
+        val callback = object : GnssStatus.Callback() {
+            override fun onSatelliteStatusChanged(status: GnssStatus) {
+                onStatus(Reading(status))
             }
-            try {
+        }
+        val registered = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lm.registerGnssStatusCallback(Executor(Runnable::run), callback)
+            } else {
                 lm.registerGnssStatusCallback(callback, Handler(Looper.getMainLooper()))
-            } catch (e: SecurityException) {
-                close(e)
             }
-            awaitClose { lm.unregisterGnssStatusCallback(callback) }
+        } catch (e: SecurityException) {
+            false
         }
+        if (!registered) return null
+        return AutoCloseable { lm.unregisterGnssStatusCallback(callback) }
+    }
+
+    /** The platform's status read in place; the per-satellite snapshot is built only when asked. */
+    private class Reading(private val status: GnssStatus) : StatusReading {
+        override val satelliteCount: Int get() = status.satelliteCount
+        override fun usedInFix(index: Int): Boolean = status.usedInFix(index)
+        override fun snapshot(): GnssSnapshot = GnssMonitor.snapshot(status)
     }
 
     companion object {

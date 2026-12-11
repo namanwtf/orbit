@@ -5,19 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.format.Units
-import org.orbitmaps.app.location.Constellation
-import org.orbitmaps.app.location.GnssSnapshot
-import org.orbitmaps.app.location.Satellite
+import org.orbitmaps.app.location.SatCount
 
 /** The pure parts of the glass turn card: the distance split and the satellite chip. */
 class GlassTurnCardTest {
     private val metric = Units(UnitSystem.METRIC, "IN")
     private val us = Units(UnitSystem.IMPERIAL, "US")
 
-    private fun snap(used: Int, unused: Int) = GnssSnapshot(
-        List(used) { Satellite(Constellation.NAVIC, it + 1, 40f, 50f, 90f, true, 1176.45f) } +
-            List(unused) { Satellite(Constellation.GPS, it + 30, 25f, 20f, 200f, false, null) },
-    )
+    private fun snap(used: Int, unused: Int) = SatCount(used, anyInView = used + unused > 0)
 
     @Test
     fun distanceSplitsIntoTheHugeNumberAndTheSmallUnit() {
