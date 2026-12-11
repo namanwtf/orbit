@@ -335,7 +335,7 @@ private fun buildGroups(
             add(
                 SettingsEntry(listOf("Line to destination", "straight line", "crow flies", "destination")) {
                     Toggle("Line to destination", s.lineToDestination) { v -> vm.updateSettings { it.copy(lineToDestination = v) } }
-                    Hint("A straight line to the destination while navigating.")
+                    Hint("A straight line to the destination in the route preview and the route overview.")
                 },
             )
             add(

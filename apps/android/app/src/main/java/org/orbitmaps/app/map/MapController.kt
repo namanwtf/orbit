@@ -60,7 +60,10 @@ enum class MapGesture {
  * Navigation map mode ([setNavigationPois]): while navigating, the style's
  * minor point-of-interest layers are hidden by a layout change (never a
  * style reload) and shown again afterwards; a style loaded meanwhile (a theme
- * switch at sunset) comes up in the same mode.
+ * switch at sunset) comes up in the same mode. The same switch turns on the
+ * driving version of the map ([DrivingMap]: fewer labels, grey roads, softer
+ * buildings) and draws the route in its one colour ([RouteInk]) instead of
+ * the preview's expected-speed colours.
  *
  * 3D buildings ([setBuildings3d], [Buildings]): the primary source's
  * extruded buildings or its flat footprints, one of the two visible, by a
@@ -135,6 +138,9 @@ class MapController(
     private var maxFps = 0
     private var pois = NavigationPois.EMPTY
     private var navigationPois = false
+
+    /** The selected route is a car or two-wheeler route: drawn in the one route colour while navigating ([RouteInk]). */
+    private var routeMotorised = true
 
     /** 3D buildings shown ([Buildings.shown]); the exported style starts with them on. */
     private var buildings3d = true
@@ -647,6 +653,7 @@ class MapController(
             MapTrace.record("style:loaded") { "$key; data again for ${restored.keys.sorted().joinToString(",").ifEmpty { "no source" }}" }
             // Built for the mode at the time; it may have changed while the style loaded.
             applyPois(loaded)
+            applyDriving(loaded, trail = false)
             applyBuildings(loaded)
             applyFlyovers(loaded)
             applyBorders(loaded)
@@ -690,6 +697,7 @@ class MapController(
         pois = next.navigationPois
         stackApplied(target)
         applyPois(s)
+        applyDriving(s, trail = false)
         applyBuildings(s)
         applyFlyovers(s)
         applyBorders(s)
@@ -729,7 +737,33 @@ class MapController(
         if (navigating == navigationPois) return
         navigationPois = navigating
         // The flip after a trip is a layout change: in the background it waits for the next start.
-        submit(MapGate.NAVIGATION_POIS, { if (navigating) "navigation" else "browsing" }) { style?.let(::applyPois) }
+        submit(MapGate.NAVIGATION_POIS, { if (navigating) "navigation" else "browsing" }) {
+            style?.let {
+                applyPois(it)
+                applyDriving(it)
+            }
+        }
+    }
+
+    /** The route's colours now: its one colour while navigating, else null (the preview's speed colours). */
+    private fun ink(): RouteInk? = if (navigationPois) RouteInk.driving(look, theme, routeMotorised) else null
+
+    /**
+     * The driving map ([DrivingMap]) and the route's colours ([RouteInk]) for the navigation map
+     * mode: at the start and the end of a trip and after a style change, never per frame. [trail]:
+     * repaint the driven part's slots too (a style load or restack does that itself afterwards).
+     */
+    private fun applyDriving(s: Style, trail: Boolean = true) {
+        applied?.driving?.show(s, navigationPois)
+        val ink = ink()
+        val casing = ink?.let { LookPalette.hex(it.casing) } ?: OrbitStyle.routeCasing(theme)
+        for (id in OrbitStyle.CASING_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineColor(casing))
+        val fill = ink?.fill?.let { Expression.color(TrailGradient.opaque(it)) } ?: Expression.Converter.convert(OrbitStyle.PIECE_COLOR)
+        for (id in OrbitStyle.PIECE_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineColor(fill))
+        applyGradient(s)
+        if (!trail) return
+        trailApplied.forget()
+        applyTrail(s)
     }
 
     private fun applyPois(s: Style) {
@@ -861,7 +895,7 @@ class MapController(
     val trailEnd: Double get() = trailPlan.greyEnd
 
     private fun applyTrail(s: Style) {
-        TrailLayers.apply(s, trail, trailPlan, TrailLayers.argb(RouteExtras.travelledColor(theme)), trailApplied)
+        TrailLayers.apply(s, trail, trailPlan, TrailLayers.argb(RouteExtras.travelledColor(theme)), trailApplied, ink()?.fill)
         trailPlan.sent(SystemClock.uptimeMillis())
     }
 
@@ -922,6 +956,14 @@ class MapController(
         put(OrbitStyle.ROUTE, main?.levelsGeoJson ?: EMPTY)
         put(OrbitStyle.ROUTE_XRAY, main?.xrayGeoJson ?: EMPTY)
         put(OrbitStyle.ALTERNATES, collection(routes.filterIndexed { i, _ -> i != selected }.map { it.alternateFeatures }.filter { it.isNotEmpty() }))
+        // The other options' "+3 min" badges (route preview; one route while navigating: none).
+        put(RouteBadges.SOURCE, if (routes.size < 2) EMPTY else RouteBadges.geoJson(routes.map { it.line }, routes.map { it.duration }, selected))
+        // A walking or cycling trip keeps its own colour while navigating; a car trip gets the route colour.
+        val motorised = main?.mode?.motorised ?: true
+        if (motorised != routeMotorised) {
+            routeMotorised = motorised
+            if (navigationPois) submit(MapGate.ROUTE_INK, { "route colour" }) { style?.let { applyDriving(it) } }
+        }
         // The whole line's speed colours: one paint property, set again only for other colours.
         val of = main?.colorStops
         if (of == gradientOf) return
@@ -933,7 +975,8 @@ class MapController(
     }
 
     private fun applyGradient(s: Style) {
-        val g = gradient ?: return
+        // While navigating, one colour along the whole line; else the expected-speed colours.
+        val g = ink()?.fill?.let(::solidGradient) ?: gradient ?: return
         for (id in OrbitStyle.GRADIENT_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineGradient(g))
     }
 
@@ -1197,6 +1240,13 @@ class MapController(
         }
 
         fun collection(features: List<String>): String = """{"type":"FeatureCollection","features":[${features.joinToString(",")}]}"""
+
+        /** One colour ([rgb], 0xRRGGBB) along the whole line: the route while navigating ([RouteInk]). */
+        fun solidGradient(rgb: Int): Expression = Expression.interpolate(
+            Expression.linear(), Expression.lineProgress(),
+            Expression.stop(0.0, Expression.color(TrailGradient.opaque(rgb))),
+            Expression.stop(1.0, Expression.color(TrailGradient.opaque(rgb))),
+        )
 
         /**
          * The route's speed colours along its whole line (line-progress 0…1),

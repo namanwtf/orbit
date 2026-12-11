@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.compose.ui.graphics.toArgb
+import org.maplibre.android.maps.ImageContent
+import org.maplibre.android.maps.ImageStretches
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.Layer
@@ -47,7 +49,9 @@ import java.util.Locale
  *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
  *    park, say), in the route's blue under the route, updated once per fix
  *    while it shows and faded out ([RouteLinkDrawer]) once the car is on it;
- *  - a destination pin while navigating ([PIN], over the destination dot).
+ *  - a destination pin while navigating ([PIN], over the destination dot);
+ *  - in the route preview, a time badge on each other route option
+ *    ([RouteBadges]: "+3 min" against the selected one), set with the routes.
  *
  * Each has its own GeoJSON source, set through [MapController.setRuntimeSource]
  * like the controller's own: recorded, sent through the map gate, and applied
@@ -86,6 +90,7 @@ object RouteExtras {
     const val LINK_FADE_MS = 450L
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
+    private const val BADGE_IMAGE = "orbit-route-badge-image"
 
     /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
@@ -109,6 +114,8 @@ object RouteExtras {
     fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
         builder.withImage(CHEVRON_IMAGE, chevron(context))
         builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+        val b = badge(context, theme)
+        builder.withImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
     }
 
     /**
@@ -120,9 +127,14 @@ object RouteExtras {
         val added = ArrayList<String>()
         // The driven part's cells carry line metrics: the car's cell is drawn with a line gradient.
         if (style.getSource(TRAVELLED) == null) style.addSource(GeoJsonSource(TRAVELLED, EMPTY, GeoJsonOptions().withLineMetrics(true))).also { added += "source $TRAVELLED" }
-        for (id in listOf(CROW_FLY, PIN, ROUTE_LINK)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
+        for (id in listOf(CROW_FLY, PIN, ROUTE_LINK, RouteBadges.SOURCE)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
+        if (style.getImage(BADGE_IMAGE) == null) {
+            val b = badge(context, theme)
+            style.addImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
+            added += "image $BADGE_IMAGE"
+        }
         val routeWidth = Expression.interpolate(
             Expression.exponential(1.5f), Expression.zoom(),
             Expression.stop(10, 4f), Expression.stop(15, 12f), Expression.stop(18, 31f),
@@ -223,6 +235,21 @@ object RouteExtras {
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         ), below = OrbitStyle.PUCK, added = added)
+        // The other route options' time badges (route preview): a pill round the text, over the
+        // routes and the labels, under the pin and the puck. A tap on one is a tap on its line.
+        add(style, SymbolLayer(RouteBadges.SOURCE, RouteBadges.SOURCE).withProperties(
+            PropertyFactory.textField(Expression.get(RouteBadges.TEXT)),
+            PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+            PropertyFactory.textSize(13f),
+            PropertyFactory.textColor(if (theme == MapTheme.NIGHT) "#e5e7eb" else "#111827"),
+            PropertyFactory.iconImage(BADGE_IMAGE),
+            PropertyFactory.iconTextFit(Property.ICON_TEXT_FIT_BOTH),
+            PropertyFactory.iconTextFitPadding(arrayOf(3f, 8f, 3f, 8f)),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.textAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(true),
+        ), below = PIN, added = added)
         MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
     }
 
@@ -272,6 +299,28 @@ object RouteExtras {
         c.drawPath(path, stroke(0x4d000000, 3.4f))
         c.drawPath(path, stroke(0xF2FFFFFF.toInt(), 1.9f))
         return bmp
+    }
+
+    /** A stretchable image: its bitmap, the parts that stretch and where the text goes. */
+    class Stretchy(val bitmap: Bitmap, val stretchX: List<ImageStretches>, val stretchY: List<ImageStretches>, val content: ImageContent)
+
+    /** The time badge's pill (white by day, dark at night, a thin rim), stretched round its text. */
+    fun badge(context: Context, theme: MapTheme): Stretchy {
+        val d = density(context)
+        val r = (10 * d).coerceAtLeast(4f)
+        val size = (r * 2 + 4 * d).toInt().coerceAtLeast(12)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val night = theme == MapTheme.NIGHT
+        val inset = d.coerceAtLeast(1f)
+        val rect = android.graphics.RectF(inset, inset, size - inset, size - inset)
+        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0xF21F2937.toInt() else 0xF7FFFFFF.toInt() })
+        c.drawRoundRect(
+            rect, r, r,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0x33FFFFFF else 0x26000000; style = Paint.Style.STROKE; strokeWidth = inset },
+        )
+        val mid = listOf(ImageStretches(r, size - r))
+        return Stretchy(bmp, mid, mid, ImageContent(r / 2, r / 2, size - r / 2, size - r / 2))
     }
 
     /** Orbit's destination pin: a drop in [color] with a white rim and centre, its tip on the destination. */

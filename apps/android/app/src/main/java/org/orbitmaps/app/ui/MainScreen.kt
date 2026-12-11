@@ -605,12 +605,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 delay(t.msToNextTick(now))
             }
         }
-        // While navigating: the thin line to the destination (per fix, when the setting is on) and the
-        // destination pin. Small GeoJSON updates, no per-frame work.
+        // The thin line to the destination (when the setting is on) in the route preview and the trip's
+        // overview, never over the route while following the car (nav/CrowFly.shows); and, while navigating,
+        // the destination pin. Small GeoJSON updates, no per-frame work.
         val navDestination = nav.trip.next?.position ?: routing.destination?.position ?: nav.route?.line?.lastOrNull()
-        LaunchedEffect(c, nav.active, nav.arrived, nav.hud?.position, navDestination, settings.lineToDestination) {
-            c?.setCrowFly(if (nav.active && !nav.arrived && settings.lineToDestination) CrowFly.line(nav.hud?.position, navDestination) else null)
-        }
+        val crowFrom = if (nav.active) nav.hud?.position else routing.routes.getOrNull(routing.selected)?.line?.firstOrNull()
+        val crowShows = CrowFly.shows(settings.lineToDestination, nav.active, nav.arrived, overview, previewing = routing.routes.isNotEmpty())
+        LaunchedEffect(c, crowShows, crowFrom, navDestination) { c?.setCrowFly(if (crowShows) CrowFly.line(crowFrom, navDestination) else null) }
         // A car apart from a route it has not reached (a reroute from a car park): a dotted link to where
         // the route starts, per fix while it shows, faded out once the car is on the line (nav/RouteLink).
         val routeLink = remember { org.orbitmaps.app.nav.RouteLink() }

@@ -481,11 +481,15 @@ object TrailGradient {
         }
     }
 
-    /** [cell]'s see-through colours (opaque) from [from] metres along the line, nothing before. */
-    fun xray(cell: TrailCell?, from: Double): TrailSteps {
+    /**
+     * [cell]'s see-through colours (opaque) from [from] metres along the line, nothing before;
+     * all in [ink] (0xRRGGBB) when given: the one route colour while navigating (map/RouteInk).
+     */
+    fun xray(cell: TrailCell?, from: Double, ink: Int? = null): TrailSteps {
         if (cell == null || cell.xrayAt.isEmpty()) return flat(CLEAR)
         val f = cell.progress(from)
         if (f >= 1.0) return flat(CLEAR)
+        if (ink != null) return if (f <= 0.0) flat(opaque(ink)) else TrailSteps(CLEAR, doubleArrayOf(f), intArrayOf(opaque(ink)))
         val k = RouteTrail.cellAt(cell.xrayAt, from)
         val at = ArrayList<Double>()
         val colors = ArrayList<Int>()

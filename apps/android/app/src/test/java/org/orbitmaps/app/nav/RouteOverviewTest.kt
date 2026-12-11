@@ -64,4 +64,21 @@ class RouteOverviewTest {
         assertEquals(180.1, l[1].lon, 1e-9)
         assertTrue(kotlin.math.abs(l[1].lon - l[0].lon) < 1.0)
     }
+
+    @Test
+    fun theStraightLineShowsInThePreviewAndTheOverviewOnly() {
+        // Route preview (no trip): shown.
+        assertTrue(CrowFly.shows(setting = true, navigating = false, arrived = false, overview = false, previewing = true))
+        // Browsing or a free drive (no route): none.
+        assertFalse(CrowFly.shows(setting = true, navigating = false, arrived = false, overview = false, previewing = false))
+        // A trip, the camera following the car: never over the route.
+        assertFalse(CrowFly.shows(setting = true, navigating = true, arrived = false, overview = false, previewing = true))
+        // The trip's route overview: shown; after arriving: none.
+        assertTrue(CrowFly.shows(setting = true, navigating = true, arrived = false, overview = true, previewing = false))
+        assertFalse(CrowFly.shows(setting = true, navigating = true, arrived = true, overview = true, previewing = false))
+        // The setting off: never.
+        for (nav in listOf(true, false)) for (ov in listOf(true, false)) {
+            assertFalse(CrowFly.shows(setting = false, navigating = nav, arrived = false, overview = ov, previewing = true))
+        }
+    }
 }
