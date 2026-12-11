@@ -48,6 +48,11 @@
 # TIMEZONE (its profile). A feed outage fails the pack when the region is
 # published with transit (TRANSIT_STRICT=auto and PUBLISHED_MANIFEST, as in
 # CI), so the published files stay; elsewhere it only warns.
+# PACK_KEEP_TRANSIT="<id> …" (config.sh): those regions build no transit and
+# download no feed; their manifest entry keeps the published transit file as
+# it is (its entry copied from PUBLISHED_MANIFEST, which must list one), and
+# the publish job neither uploads nor removes that file. The other files are
+# built and checked as usual.
 #
 # Data checks: before the manifest entry is merged, region_checks.py checks
 # the files: floors on search entries, map and routing tiles; coverage of the
@@ -227,7 +232,21 @@ case "$TRANSIT_STRICT" in
   *) die "TRANSIT_STRICT must be auto, 1 or 0 (got $TRANSIT_STRICT)" ;;
 esac
 [[ "$TRANSIT_MAX_MB" =~ ^[0-9]+$ ]] || die "TRANSIT_MAX_MB must be a whole number of MB (got $TRANSIT_MAX_MB)"
-if [[ "$TRANSIT" == 0 ]]; then
+# PACK_KEEP_TRANSIT (config.sh): this region keeps its published transit file as it is.
+keep_transit=0
+case " $PACK_KEEP_TRANSIT " in
+  *" $REGION "*) keep_transit=1 ;;
+esac
+if [[ "$keep_transit" == 1 ]]; then
+  [[ "$TRANSIT" != 0 && -z "$TRANSIT_GTFS" ]] ||
+    die "PACK_KEEP_TRANSIT names $REGION: it cannot go with TRANSIT=0 or TRANSIT_GTFS"
+  [[ -n "$PUBLISHED_MANIFEST" && -s "$PUBLISHED_MANIFEST" ]] ||
+    die "PACK_KEEP_TRANSIT names $REGION, but there is no published manifest (PUBLISHED_MANIFEST) to keep its transit file from"
+  [[ "$published_transit" == 1 ]] ||
+    die "PACK_KEEP_TRANSIT names $REGION, but the published manifest $PUBLISHED_MANIFEST has no transit file for it: there is none to keep"
+  log "transit: keeping the published $(basename "$TRANSIT_OUT") as it is (PACK_KEEP_TRANSIT); no feed is downloaded"
+  rm -f "$TRANSIT_OUT" "$TRANSIT_OUT.gz" "$TRANSIT_OUT.xz"
+elif [[ "$TRANSIT" == 0 ]]; then
   log "transit: left out (TRANSIT=0)"
   rm -f "$TRANSIT_OUT"
 elif [[ -z "$TRANSIT_GTFS" ]] && ! region_has_feeds; then
@@ -415,6 +434,7 @@ done
 manifest="$here/packs_manifest.py"
 optional=("${gzip_kinds[@]}" "${xz_kinds[@]}")
 if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
+if [[ "$keep_transit" == 1 ]]; then optional+=(--keep-published transit --published "$PUBLISHED_MANIFEST"); fi
 if [[ "$has_search_bin" == 1 ]]; then optional+=(--search-index); fi
 if [[ "$has_terrain" == 1 ]]; then optional+=(--terrain); fi
 # Absolute file URLs (CI), and where the region sits in the world catalog.
