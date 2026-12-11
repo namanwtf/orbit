@@ -69,8 +69,11 @@ data class OrbitSettings(
     val lineToDestination: Boolean = true,
     /** How far over the limit the speed warning (red bubble, edge glow, chime) comes on. */
     val speedWarning: SpeedWarning = SpeedWarning.DEFAULT,
-    /** Remember where the car was left at the end of a drive (trip/ParkedCar); never in [privateMode]. */
-    val autoSaveParking: Boolean = true,
+    /**
+     * Remember where the car was left at the end of a drive (trip/ParkedCar); never in [privateMode].
+     * Off by default: the phone cannot tell the user's own car from a taxi, so only the user turns it on.
+     */
+    val autoSaveParking: Boolean = false,
     /** The gentle "take a break" prompt on a long drive (trip/BreakTimer). */
     val breakReminder: BreakReminder = BreakReminder.DEFAULT,
     val activeRegion: String? = null,
@@ -207,13 +210,23 @@ class SettingsStore(context: Context) {
             map3d = prefs.getBoolean(K_MAP3D, d.map3d),
             lineToDestination = prefs.getBoolean(K_LINE_TO_DESTINATION, d.lineToDestination),
             speedWarning = SpeedWarning.parse(prefs.getString(K_SPEED_WARNING, null)),
-            autoSaveParking = prefs.getBoolean(K_AUTO_PARKING, d.autoSaveParking),
+            autoSaveParking = readAutoSaveParking(d.autoSaveParking),
             breakReminder = BreakReminder.parse(prefs.getString(K_BREAK_REMINDER, null)),
             activeRegion = prefs.getString(K_REGION, null),
             checkUpdates = checkUpdates,
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(savedFeed, channel),
             alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
         )
+    }
+
+    /**
+     * "Remember where I parked" lives under a new key: the old one was written with every settings
+     * change, so its stored "on" cannot tell a choice from the old default. Everyone starts off once
+     * (the old key is dropped), and turning it on again is kept from then on.
+     */
+    private fun readAutoSaveParking(default: Boolean): Boolean {
+        if (prefs.contains(K_AUTO_PARKING_OLD)) prefs.edit().remove(K_AUTO_PARKING_OLD).apply()
+        return prefs.getBoolean(K_AUTO_PARKING, default)
     }
 
     private companion object {
@@ -235,7 +248,9 @@ class SettingsStore(context: Context) {
         const val K_MAP3D = "map3d"
         const val K_LINE_TO_DESTINATION = "line_to_destination"
         const val K_SPEED_WARNING = "speed_warning"
-        const val K_AUTO_PARKING = "auto_save_parking"
+        const val K_AUTO_PARKING = "auto_save_parking_v2"
+        /** Before automatic saving was off by default (see [readAutoSaveParking]). */
+        const val K_AUTO_PARKING_OLD = "auto_save_parking"
         const val K_BREAK_REMINDER = "break_reminder"
         const val K_REGION = "active_region"
         const val K_CHECK_UPDATES = "check_updates"
