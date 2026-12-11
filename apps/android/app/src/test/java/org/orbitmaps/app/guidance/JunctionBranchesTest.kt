@@ -163,31 +163,72 @@ class JunctionBranchesTest {
         assertEquals(listOf(0.0, 90.0), view.branchHeadings)
         // The arrival never gets one.
         assertNull(g.steps[1].junction)
-        // The drive screen may show its card ("Turn left, then …"), with those roads beside the route.
-        val (headings, known) = JunctionSchematic.branchesFor(view)
+        // The drive screen shows its card ("Turn left, then …") with those roads beside the route.
+        val (headings, noOtherRoad) = JunctionSchematic.branchesFor(view)
         assertEquals(listOf(0.0, 90.0), headings)
-        assertTrue(known)
-        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("turn", "left"), 150.0, true, hasCore = false, branchesKnown = known))
+        assertFalse(noOtherRoad)
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("turn", "left"), 150.0, true, hasCore = false, noOtherRoad = noOtherRoad))
+    }
+
+    /** The trace has the junction at point 3, but its only other ways are one coming in and a driveway. */
+    private val bareTrace = """{"edges":[
+        {"lane_count":2,"begin_shape_index":0,"end_shape_index":3,
+         "end_node":{"intersecting_edges":[{"lane_count":1,"driveability":"backward","use":"road","begin_heading":0},
+                                           {"lane_count":1,"driveability":"both","use":"driveway","begin_heading":90}]}},
+        {"lane_count":2,"begin_shape_index":3,"end_shape_index":5}
+    ]}"""
+
+    @Test
+    fun aPlainTurnWithNoOtherRoadGetsNoCard() {
+        val j = RouteExtras.parseJunctions(bareTrace)!!
+        assertNull(j.at(3))
+        val view = RouteGuidance.build(turn(), UnitSystem.METRIC, junctionLanes = j).steps[0].junction!!
+        // The map data knows this junction: no other road, nothing guessed.
+        assertFalse(view.split)
+        assertFalse(view.branchesInferred)
+        assertTrue(view.branchHeadings.isEmpty())
+        // So the drive screen shows no card that would only repeat the route's L ("Turn left, then U-turn").
+        val (headings, noOtherRoad) = JunctionSchematic.branchesFor(view)
+        assertTrue(headings.isEmpty())
+        assertTrue(noOtherRoad)
+        assertNull(JunctionSchematic.source(Maneuver("turn", "left"), 150.0, true, hasCore = false, noOtherRoad = noOtherRoad))
+        // A fork there still gets its card, with the guessed branch.
+        assertTrue(RouteGuidance.build(fork(), UnitSystem.METRIC, junctionLanes = j).steps[0].junction!!.branchesInferred)
     }
 
     @Test
-    fun aTurnWithNoOtherRoadGetsNoCard() {
-        // The only other ways at the node are one coming in and a driveway: the trace leaves the node out.
-        val bare = """{"edges":[
-            {"lane_count":2,"begin_shape_index":0,"end_shape_index":3,
-             "end_node":{"intersecting_edges":[{"lane_count":1,"driveability":"backward","use":"road","begin_heading":0},
-                                               {"lane_count":1,"driveability":"both","use":"driveway","begin_heading":90}]}},
-            {"lane_count":2,"begin_shape_index":3,"end_shape_index":5}
-        ]}"""
-        val j = RouteExtras.parseJunctions(bare)!!
-        assertNull(j.at(3))
-        val g = RouteGuidance.build(turn(), UnitSystem.METRIC, junctionLanes = j)
+    fun aRoundaboutKeepsItsCardWithoutBranches() {
+        val roundabout = route(ManeuverType.ROUNDABOUT, ManeuverModifier.RIGHT, listOf(c(28.6035, 77.3005), c(28.604, 77.300)))
+        // The trace's node is the entry, not the exits: no view is made from it.
+        val g = RouteGuidance.build(roundabout, UnitSystem.METRIC, junctionLanes = RouteExtras.parseJunctions(bareTrace))
         assertNull(g.steps[0].junction)
-        // Nor without any trace: a plain turn never had a view.
-        assertNull(RouteGuidance.build(turn(), UnitSystem.METRIC, junctionLanes = null).steps[0].junction)
-        // So the drive screen shows no card that would only repeat the route's L.
-        val (_, known) = JunctionSchematic.branchesFor(g.steps[0].junction)
-        assertNull(JunctionSchematic.source(Maneuver("turn", "left"), 150.0, true, hasCore = false, branchesKnown = known))
+        val (_, noOtherRoad) = JunctionSchematic.branchesFor(g.steps[0].junction)
+        assertFalse(noOtherRoad)
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("roundabout", "right"), 150.0, false, hasCore = false, noOtherRoad = noOtherRoad))
+    }
+
+    @Test
+    fun withoutATraceEveryCardShowsAsBefore() {
+        // A route fetched online, or one past the router's trace limits: nothing is known about the junctions.
+        val kinds = listOf(
+            ManeuverModifier.LEFT to Maneuver("turn", "left"),
+            ManeuverModifier.U_TURN to Maneuver("turn", "uturn"),
+            ManeuverModifier.SHARP_RIGHT to Maneuver("turn", "sharp right"),
+        )
+        for ((modifier, m) in kinds) {
+            val view = RouteGuidance.build(route(ManeuverType.TURN, modifier, listOf(c(28.603, 77.299), c(28.603, 77.298))), UnitSystem.METRIC, junctionLanes = null).steps[0].junction
+            assertNull("$modifier", view)
+            val (headings, noOtherRoad) = JunctionSchematic.branchesFor(view)
+            assertTrue(headings.isEmpty())
+            assertFalse(noOtherRoad)
+            // Turn then another turn close behind (or a bend just before it): the route-path card, as before.
+            assertEquals("$modifier", JunctionSchematic.Source.ROUTE, JunctionSchematic.source(m, 150.0, true, hasCore = false, noOtherRoad = noOtherRoad))
+        }
+        // A U-turn and a sharp turn get theirs even alone.
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("turn", "uturn"), 150.0, false, hasCore = false))
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("turn", "sharp right"), 150.0, false, hasCore = false))
+        // A roundabout too.
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(Maneuver("roundabout", "right"), 150.0, false, hasCore = false))
     }
 
     // ---- The route-path card ---------------------------------------------------------

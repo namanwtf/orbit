@@ -53,9 +53,10 @@ import org.orbitmaps.guidance.phrasing.Maneuver as GManeuver
  * @property branchHeadings compass directions (degrees) the junction's other
  *   roads leave in, from the map data; empty when [branchesInferred].
  * @property split a fork or exit: the card shows it all through its window.
- *   Otherwise (a turn) it is only the knowledge that real roads meet here: the
- *   card shows for a turn that needs a picture, drawn from the route's own path
- *   with these roads beside it.
+ *   Otherwise (a turn) it is only what the map data says about the junction:
+ *   the card shows for a turn that needs a picture, drawn from the route's own
+ *   path with these roads beside it, and with [branchHeadings] empty no other
+ *   road a car can take meets the route there.
  */
 data class JunctionView(
     val schematic: JunctionSchematic,
@@ -339,13 +340,19 @@ class RouteGuidance private constructor(
                 if (everyday.isNotEmpty() && EverydayLandmarks.allowedAt(m.kind, step.distance, step.duration)) {
                     EverydayLandmarks.pick(line, along, everyday, m.direction?.side ?: 0)?.let { m = m.copy(landmark = it) }
                 }
-                val branches = ends?.let { nodes?.at(it[i])?.branches }.orEmpty()
+                val node = if (nodes != null && ends != null) nodes.at(ends[i]) else null
+                val branches = node?.branches.orEmpty()
+                // The trace has the junction's nodes and none at this one: no other road a car can take meets it.
+                val bare = nodes != null && node == null
                 val split = m.kind in JUNCTION_KINDS
-                // Forks and exits always (the other branch guessed when the map data has none);
-                // any other maneuver only where real roads are known to meet the route.
+                // Forks and exits always (the other branch guessed when the map data has none); any
+                // other maneuver only where the map data knows the junction: its real roads, or that
+                // it has none (a roundabout's node is its entry, not its exits, so not those).
                 val junction = when {
                     m.kind == ManeuverKind.ARRIVE || m.kind == ManeuverKind.DEPART -> null
                     split || branches.isNotEmpty() -> runCatching { junctionView(step, route.steps.getOrNull(i + 1), m, branches, split) }.getOrNull()
+                    bare && m.kind != ManeuverKind.ROUNDABOUT && m.kind != ManeuverKind.ROUNDABOUT_EXIT ->
+                        runCatching { junctionView(step, route.steps.getOrNull(i + 1), m, split = false, bare = true) }.getOrNull()
                     else -> null
                 }
                 steps.add(
@@ -406,7 +413,8 @@ class RouteGuidance private constructor(
          * the route data has only the route's own geometry, so at a fork or
          * exit the branch not taken is drawn where it usually is: straight on
          * at an exit, mirrored at a fork ([JunctionView.branchesInferred]).
-         * Null when there is nothing to draw.
+         * [bare]: the map data says no other road a car can take meets the
+         * route here (a view with no branches). Null when there is nothing to draw.
          */
         fun junctionView(
             step: RouteStep,
@@ -414,6 +422,7 @@ class RouteGuidance private constructor(
             m: GManeuver,
             branches: List<JunctionBranch> = emptyList(),
             split: Boolean = true,
+            bare: Boolean = false,
         ): JunctionView? {
             val routeIn = step.geometry.map { GLngLat(it.lng, it.lat) }
             val routeOut = next?.geometry?.map { GLngLat(it.lng, it.lat) } ?: return null
@@ -424,6 +433,8 @@ class RouteGuidance private constructor(
             val others = if (branches.isNotEmpty()) {
                 // Only where the road leaves the node is known: each is drawn straight on from there.
                 branches.map { stub(it.headingDeg, it.lanes.takeIf { n -> n > 0 }, it.isLink) }
+            } else if (bare && !split) {
+                emptyList()
             } else {
                 if (!split) return null
                 val heading = bearingDeg(routeIn[routeIn.size - 2], center)
@@ -445,7 +456,7 @@ class RouteGuidance private constructor(
                     routeOutName = m.roadName,
                 ),
             ) ?: return null
-            val real = branches.isNotEmpty()
+            val real = branches.isNotEmpty() || (bare && !split)
             return JunctionView(schematic, branchesInferred = !real, branchHeadings = if (real) branches.map { it.headingDeg } else emptyList(), split = split)
         }
 

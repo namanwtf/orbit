@@ -86,14 +86,13 @@ object JunctionSchematic {
      * Which drawing the junction card uses for the next maneuver, or null
      * for no card. A guidance-core schematic ([hasCore]: the HUD carries one
      * for this fork or exit) wins, in the same distance window as the
-     * route-path drawing; the route-path drawing is for the other complex
-     * maneuvers, and only when [branchesKnown]: the map data names other
-     * roads at the junction, or it is a fork or exit whose other branch is
-     * placed where it usually is. A card with nothing but the route's own
-     * turn repeats the map, so an ordinary turn with no other road there gets
-     * none. None on foot or by bike ([motorised] false): a close-up of a road
-     * junction is for drivers at speed, and on a footpath it shows a crossing
-     * as a motorway exit.
+     * route-path drawing; the route-path drawing is the fallback for the
+     * other complex maneuvers. Not where [noOtherRoad] (the map data says no
+     * other road a car can take meets the route there): that card would only
+     * repeat the route's own turn. A roundabout keeps its card, as its
+     * picture is the way round to the exit. None on foot or by bike
+     * ([motorised] false): a close-up of a road junction is for drivers at
+     * speed, and on a footpath it shows a crossing as a motorway exit.
      */
     fun source(
         m: Maneuver,
@@ -101,24 +100,27 @@ object JunctionSchematic {
         thenFollowsClosely: Boolean,
         hasCore: Boolean,
         motorised: Boolean = true,
-        branchesKnown: Boolean = false,
+        noOtherRoad: Boolean = false,
     ): Source? = when {
         !motorised -> null
         hasCore && distanceToManeuver in 5.0..SHOW_WITHIN_M -> Source.CORE
-        branchesKnown && shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
+        noOtherRoad && !isRoundabout(m) -> null
+        shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
         else -> null
     }
 
+    private fun isRoundabout(m: Maneuver): Boolean = m.type == "roundabout" || m.type == "rotary" || m.type == "roundabout turn"
+
     /**
-     * The junction's other roads for the route-path drawing: their compass
-     * headings when the map data has them ([CoreJunction.branchHeadings]),
-     * and whether the card may show at all ([source]'s `branchesKnown`): with
-     * such roads, or at a fork or exit ([CoreJunction.split]).
+     * What the map data says about the junction for the route-path drawing:
+     * the compass headings of its other roads ([CoreJunction.branchHeadings])
+     * and whether it has none a car can take ([source]'s `noOtherRoad`).
+     * Nothing known (no view, a fork or exit, a route without the on-device
+     * trace): no roads and not `noOtherRoad`, so the card shows as it always has.
      */
     fun branchesFor(view: CoreJunction?): Pair<List<Double>, Boolean> {
-        if (view == null) return emptyList<Double>() to false
-        val real = if (view.branchesInferred) emptyList() else view.branchHeadings
-        return real to (real.isNotEmpty() || view.split)
+        if (view == null || view.split || view.branchesInferred) return emptyList<Double>() to false
+        return view.branchHeadings to view.branchHeadings.isEmpty()
     }
 
     /**

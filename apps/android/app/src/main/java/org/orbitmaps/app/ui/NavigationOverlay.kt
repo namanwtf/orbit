@@ -306,16 +306,17 @@ fun NavigationOverlay(
     val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
-    // else the route's own path through the junction with the other roads the map knows there.
+    // else the route's own path through the junction with the other roads the map knows there (none
+    // where the map says no other road meets a plain turn: that card would only repeat the turn).
     val coreView = hud?.junction
     val core = remember(coreView) { coreView?.takeIf { it.split }?.let(JunctionSchematic::fromCore) }
-    val (branchHeadings, branchesKnown) = remember(coreView) { JunctionSchematic.branchesFor(coreView) }
+    val (branchHeadings, noOtherRoad) = remember(coreView) { JunctionSchematic.branchesFor(coreView) }
     // A sharp bend before the maneuver (nav/RouteBends): the picture is still of the maneuver, drawn from before the bend.
     val junctionM = hud?.let { it.bend?.toManeuverM ?: it.distanceToNext }
     val junction = if (hud != null && route != null && junctionM != null) {
         val bendBefore = hud.stepBendM
         val useCore = core != null && JunctionSchematic.beforeFor(bendBefore) == JunctionSchematic.BEFORE_M
-        when (JunctionSchematic.source(hud.bend?.maneuver ?: hud.maneuver, junctionM, hud.then != null || bendBefore != null, hasCore = useCore, motorised = nav.mode.motorised, branchesKnown = branchesKnown)) {
+        when (JunctionSchematic.source(hud.bend?.maneuver ?: hud.maneuver, junctionM, hud.then != null || bendBefore != null, hasCore = useCore, motorised = nav.mode.motorised, noOtherRoad = noOtherRoad)) {
             JunctionSchematic.Source.CORE -> core
             JunctionSchematic.Source.ROUTE -> {
                 // The maneuver sits at a fixed distance along the route: recompute only when that changes.
