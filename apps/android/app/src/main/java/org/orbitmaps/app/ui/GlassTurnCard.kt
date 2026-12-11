@@ -95,8 +95,8 @@ object TurnCardInk {
     /** The well the junction picture sits in: a shade lighter than the card. */
     val well = Color(0xFF162033)
 
-    /** The route's colour on the dark card: the junction picture's way to take and the reroute glyph. */
-    val route = Color(0xFF8F86FF)
+    /** The route's colour on the dark card (the map's night indigo): the junction picture's way to take and the reroute glyph. */
+    val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
 
     /** The GPS line: amber, a caution, never the speeding red. */
     val gps = Color(0xFFFBBF24)

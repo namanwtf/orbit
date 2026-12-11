@@ -175,4 +175,9 @@ class GlassTurnCardTest {
         assertTrue(GlassTurnLayout.CHIP_SP < 15f)
         assertTrue(GlassTurnLayout.CHIP_SP >= 13f)
     }
+
+    @Test
+    fun theCardUsesTheMapsNightRouteColour() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF8F86FF), TurnCardInk.route)
+    }
 }
