@@ -8,10 +8,10 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
-- Battery: during navigation, satellite details are only tracked while the satellite panel is open; with it closed, the satellite chip on the turn card is updated only when its count changes. (2026-12-11)
 - Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 - Navigation: the speaker button on the trip bar now has three settings instead of two: Voice, Alerts only and Mute. Alerts only says no turns but still warns you of speed cameras, average-speed checks and speeding, so a quiet drive keeps its safety warnings. Your choice is kept for the next trip, and the car screen, the notification and Settings › Voice guidance use the same setting. If you had voice guidance turned off, it is now Mute. (2026-12-11)
 - Navigation: when the next road has no name, the turn card, voice, notification and car screen now say which road to take: "Keep left onto the service road", "Bear left onto the slip road", "Bear right up the flyover", "Keep left into the underpass", "Keep right to stay on the expressway". Roads with a name are announced as before. Works on routes planned on your phone with a downloaded map. (2026-12-11)
+- Battery: during navigation, satellite details are only tracked while the satellite panel is open; with it closed, the satellite chip on the turn card is updated only when its count changes. (2026-12-11)
 
 ### Fixed
 - The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
