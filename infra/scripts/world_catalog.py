@@ -120,9 +120,10 @@ ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # ends with it. No Geofabrik or openstreetmap.fr path gives such an id, so it
 # is refused (catalog build and plan) instead of being built and published.
 REPEATED_TAIL_RE = re.compile(r"(?:^|-)((?:[a-z0-9]+-)*[a-z0-9]+)-\1$")
-# Files a region can publish: map, search, features, routing, transit, and
-# .gz copies of search, features and routing (PACK_GZIP in config.sh).
-ASSETS_PER_REGION = 8
+# Files a region can publish: map, search, features, routing, transit, the
+# binary search index, .gz copies of search, features, routing and the index
+# (PACK_GZIP in config.sh), and an .xz copy of the index (PACK_XZ).
+ASSETS_PER_REGION = 11
 MAX_ASSETS_PER_RELEASE = 1000
 MAX_REGIONS_PER_RELEASE = MAX_ASSETS_PER_RELEASE // ASSETS_PER_REGION
 # Files go up under names of their own content and those of the manifest a
