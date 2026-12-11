@@ -1,0 +1,1 @@
+- Offline search downloads are smaller: Amsterdam 8.5 MB instead of 10.4 MB, Tokyo 9.7 MB instead of 12.9 MB. Searching and the file on your phone are unchanged.
