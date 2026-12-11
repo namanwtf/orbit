@@ -365,11 +365,15 @@ private fun buildGroups(
             )
             add(
                 SettingsEntry(listOf("Remember where I parked", "parking", "car", "park", "where is my car")) {
-                    Toggle("Remember where I parked", s.autoSaveParking && !s.privateMode) { v -> vm.updateSettings { it.copy(autoSaveParking = v) } }
+                    Toggle("Remember where I parked when a drive ends", s.autoSaveParking && !s.privateMode) { v -> vm.updateSettings { it.copy(autoSaveParking = v) } }
                     if (s.privateMode) {
                         Hint("Off in Private mode.", more = "The spot is kept on this phone only.")
                     } else {
-                        Hint("Keeps the car's last spot, on this phone only.", more = "At the end of a drive, Orbit keeps the car's last position on this phone only, so you can walk back to it.")
+                        Hint(
+                            "Off by default: Orbit can't tell your car from a taxi.",
+                            more = "When on, the end of a drive keeps the car's last position on this phone only, so you can walk back to it. " +
+                                "Parked here, on My location or a dropped pin, works either way.",
+                        )
                     }
                 },
             )

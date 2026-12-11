@@ -51,6 +51,8 @@ class TripKeeper(
     )
 
     init {
+        // With "Remember where I parked" off, a spot saved by itself before is not shown (Parked here stays).
+        parked.dropAutomaticUnlessAllowed(settings.value.autoSaveParking)
         // Private mode turned on at any moment of a trip keeps that trip out of the diary.
         scope.launch { settings.collect { if (it.privateMode) logger.markPrivate() } }
     }

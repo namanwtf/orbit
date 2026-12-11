@@ -378,6 +378,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _nav = MutableStateFlow(NavUi())
     val nav: StateFlow<NavUi> = _nav.asStateFlow()
 
+    /** The satellite panel's one opening at the start of a real trip (ui/SatelliteAutoOpen). */
+    val satelliteAutoOpen = org.orbitmaps.app.ui.SatelliteAutoOpen()
+
     /**
      * The activity has shrunk into the floating mini-map window (Picture-in-Picture):
      * the Compose tree then draws the compact layout instead of the full UI
@@ -2416,6 +2419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Reroutes during the trip use the mode and options these routes were asked with.
         TravelRouting.current = r.choice
         val reached = continuing?.trip?.done ?: 0
+        if (continuing == null) satelliteAutoOpen.onTripStart(sim, SystemClock.elapsedRealtime())
         val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
         _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
         legEndTrip = null

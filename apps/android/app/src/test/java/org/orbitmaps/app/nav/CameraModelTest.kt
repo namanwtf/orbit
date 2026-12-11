@@ -150,4 +150,42 @@ class CameraModelTest {
         assertEquals(CameraModel.MAX_FOCAL_Y, CameraModel.focalY(0.0, 2_000.0, 800.0), 1e-9)
         assertEquals(CameraModel.MIN_FOCAL_Y, CameraModel.focalY(0.0, 100.0, 800.0), 1e-9)
     }
+
+    @Test
+    fun headingUpTheCarSitsLowJustAboveTheTripBar() {
+        // The owner's phone (1080 x 2420 px map, 2.75 px per dp): the free band from under the turn
+        // card (462 px) to 8 dp above the trip bar (bar top 2220 px).
+        val clear = CameraModel.CAR_CLEAR_DP * 2.75
+        val f = CameraModel.headingUpFocalY(462.0, 2_198.0, 2_420.0, clear)
+        assertEquals(0.74, f, 1e-9)
+        val aboveBar = (2_220.0 - f * 2_420.0) / 2_420.0
+        assertTrue("15-20 % of the map above the bar: $aboveBar", aboveBar in 0.15..0.20)
+        // Lower than the spread-through-the-band place it had (0.66, mid-screen in the owner's picture).
+        assertTrue(f > CameraModel.focalY(462.0, 2_198.0, 2_420.0))
+        // Panels under the turn card (satellites, junction) do not move it; nor does a pixel of jitter.
+        for (top in listOf(300.0, 900.0, 1_400.0)) assertEquals(f, CameraModel.headingUpFocalY(top, 2_198.0, 2_420.0, clear), 1e-9)
+        assertEquals(f, CameraModel.headingUpFocalY(462.0, 2_197.0, 2_420.0, clear), 1e-9)
+        // A taller trip bar lifts it with the bar.
+        assertTrue(CameraModel.headingUpFocalY(462.0, 1_900.0, 2_420.0, clear) < f)
+    }
+
+    @Test
+    fun headingUpTheCarNeverSlidesUnderTheBar() {
+        // A short landscape map (1080 px at 2.75 px/dp): the ring's clearance wins over the share.
+        val clear = CameraModel.CAR_CLEAR_DP * 2.75
+        val land = CameraModel.headingUpFocalY(33.0, 1_047.0, 1_080.0, clear)
+        assertEquals(0.76, land, 1e-9)
+        assertTrue(1_047.0 - land * 1_080.0 >= clear)
+        // A thin bar: no lower than the floor of the lower fifth, and clear of the bar.
+        val thin = CameraModel.headingUpFocalY(100.0, 790.0, 800.0, 80.0)
+        assertEquals(CameraModel.HEADING_UP_MAX_FOCAL_Y, thin, 1e-9)
+        assertTrue(790.0 - thin * 800.0 >= 80.0)
+        // Clearance bigger than the bottom of the usual range: raised above it rather than under the bar.
+        val tall = CameraModel.headingUpFocalY(100.0, 300.0, 400.0, 150.0)
+        assertTrue(300.0 - tall * 400.0 >= 150.0)
+        // A band too short for the clearance (a tiny window): the middle of the band.
+        assertEquals(0.72, CameraModel.headingUpFocalY(280.0, 300.0, 400.0, 80.0), 1e-9)
+        // Not measured yet: the default.
+        assertEquals(CameraModel.DEFAULT_FOCAL_Y, CameraModel.headingUpFocalY(0.0, 0.0, 0.0, 80.0), 1e-9)
+    }
 }

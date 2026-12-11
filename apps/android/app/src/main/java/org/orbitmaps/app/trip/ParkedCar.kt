@@ -53,6 +53,13 @@ object ParkingPolicy {
         val left = remainingM ?: return false
         return left <= NEAR_DESTINATION_M && drivenM >= MIN_DRIVEN_M
     }
+
+    /**
+     * Whether [car] is still shown when the app starts. A spot saved by itself at the end of a drive
+     * goes while automatic saving is off (it may have been a taxi); one the user saved with
+     * "Parked here" always stays.
+     */
+    fun keepOnStart(car: ParkedCar?, autoSave: Boolean): Boolean = car == null || car.manual || autoSave
 }
 
 /** The words of the "Your car" chip. */

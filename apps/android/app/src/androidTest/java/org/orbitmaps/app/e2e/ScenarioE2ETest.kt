@@ -339,6 +339,10 @@ class ScenarioE2ETest {
                 gps!!.follow(listOf(TestFix(first, heading, 0.0)))
                 Thread.sleep(2_000)
                 s.click(By.text("Start"), "Start (guidance on GPS)")
+                // A real trip opens the satellite panel by itself once, under the turn card, and it closes
+                // itself after its countdown (ui/SatelliteAutoOpen); looked for at once, before that runs out.
+                val autoSat = Device.find(By.desc("Close satellite positioning"), 15_000) != null
+                report.check("ui", "satellite panel opens by itself when a trip on GPS starts", autoSat, if (autoSat) "open" else "not shown", "open")
                 s.need(By.descStartsWith("In "), 45_000, "the turn card")
                 report.check("app", "guidance follows GPS (not the simulator)", !engine.isSimulating.value && !m.nav.value.simulating, engine.isSimulating.value, "false")
                 original = engine.route.value ?: throw StepFailed("no route in the navigation engine")

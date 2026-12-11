@@ -34,7 +34,8 @@ class TripKeeperTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private var n = 0
     private var elapsed = 1_000L
-    private val settings = MutableStateFlow(OrbitSettings())
+    // The parking tests here are about the rules once the user has turned automatic saving on.
+    private val settings = MutableStateFlow(OrbitSettings(autoSaveParking = true))
     private var diaryPrefs = DiaryPrefs(enabled = true)
     private val prefs = MemoryPrefs()
 

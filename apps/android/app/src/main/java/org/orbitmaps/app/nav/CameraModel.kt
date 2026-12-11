@@ -3,6 +3,7 @@ package org.orbitmaps.app.nav
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.pointAlong
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 data class CameraPose(val center: LngLat, val bearing: Double, val zoom: Double, val pitch: Double)
@@ -118,6 +119,25 @@ object CameraModel {
     private const val FOCAL_STEP = 0.02
 
     /**
+     * Heading-up, the car's centre sits this share of the map height above the bottom of the free
+     * band (8 dp above the trip bar): about 17 % of the map above the bar on a phone, in the lower
+     * quarter of the map, so most of the screen shows the road ahead.
+     */
+    const val HEADING_UP_LIFT = 0.16
+
+    /** Heading-up, the car never sits lower than this (a short trip bar, landscape's full-height band). */
+    const val HEADING_UP_MAX_FOCAL_Y = 0.80
+
+    /**
+     * The least room (dp) between the car's centre and the bottom of the free band: the compass ring
+     * around the car (150 dp across, flattened on the tilted map) stays clear of the trip bar.
+     */
+    const val CAR_CLEAR_DP = 80.0
+
+    /** In the mini-map window (no trip bar, only a small turn arrow at the top): a little below the middle. */
+    const val PIP_FOCAL_Y = 0.62
+
+    /**
      * How far down the screen (fraction of map height) the driving puck sits, so
      * the camera padding leaves it low in the band the HUD keeps free between the
      * top turn card ([freeTopPx]) and the bottom trip sheet ([freeBottomPx]) —
@@ -136,5 +156,28 @@ object CameraModel {
         val focalPx = freeTopPx + FOCAL_BOTTOM_WEIGHT * (freeBottomPx - freeTopPx)
         val clamped = (focalPx / mapHeightPx).coerceIn(MIN_FOCAL_Y, MAX_FOCAL_Y)
         return (clamped / FOCAL_STEP).roundToInt() * FOCAL_STEP
+    }
+
+    /**
+     * Where the car sits heading-up (the drive's normal view): low, anchored to the bottom of the
+     * free band ([freeBottomPx], just above the trip bar) rather than spread through it, its centre
+     * [HEADING_UP_LIFT] of the map height above it, so the screen shows far more road ahead than
+     * behind. Never closer to the bar than [minClearPx] (the compass ring around the car, px), so the
+     * car never slides under it; kept in [MIN_FOCAL_Y]..[HEADING_UP_MAX_FOCAL_Y]; on a band too short
+     * for that, the middle of the band. The turn card and the panels under it do not move it (they
+     * are not part of the bottom edge), so the satellite panel or a junction card opening leaves the
+     * car where it is.
+     *
+     * Rounded down to [FOCAL_STEP] (never down onto the bar), so like [focalY] it changes only when
+     * the layout does (the bar's height, orientation), never per fix or frame. North-up and on foot
+     * the car keeps [focalY]'s place.
+     */
+    fun headingUpFocalY(freeTopPx: Double, freeBottomPx: Double, mapHeightPx: Double, minClearPx: Double = 0.0): Double {
+        if (mapHeightPx <= 0.0 || freeBottomPx <= freeTopPx) return DEFAULT_FOCAL_Y
+        val lift = maxOf(HEADING_UP_LIFT * mapHeightPx, minClearPx)
+        val lowest = (freeBottomPx - minClearPx) / mapHeightPx
+        var f = minOf(((freeBottomPx - lift) / mapHeightPx).coerceIn(MIN_FOCAL_Y, HEADING_UP_MAX_FOCAL_Y), lowest)
+        if (f * mapHeightPx < freeTopPx) f = (freeTopPx + freeBottomPx) / 2 / mapHeightPx
+        return floor(f / FOCAL_STEP + 1e-9) * FOCAL_STEP
     }
 }
