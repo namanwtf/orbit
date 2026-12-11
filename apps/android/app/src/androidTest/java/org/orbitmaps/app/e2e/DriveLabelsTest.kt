@@ -57,16 +57,22 @@ class DriveLabelsTest {
     @Test
     fun aFrameIsJudgedOnceItsStreetNamesWerePlacedInAnEarlierFrame() {
         val earlier = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
-        // The first frame read has nothing to compare with.
-        assertFalse(DriveLabels.settled(null, 0, earlier, 10_000))
+        val same = setOf("Weesperstraat", "Muiderstraat", "Nieuwe Kerkstraat", "Sarphatistraat")
+        // The earlier read ended at 1 000 ms with 7 frames finished; this one starts at 11 000 ms with 8.
+        fun settled(before: Set<String>?, now: Set<String>, startMs: Long = 11_000, frames: Int = 8) =
+            DriveLabels.settled(before, 1_000, 7, now, startMs, frames)
+        // The first read has nothing to compare with.
+        assertFalse(settled(null, earlier))
         // Seen on CI right after a turn: the new view's first frame has no street name placed.
-        assertFalse(DriveLabels.settled(earlier, 0, emptySet(), 10_000))
+        assertFalse(settled(earlier, emptySet()))
         // Only two of its names were placed before: most are new, still fading in.
-        assertFalse(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Sarphatistraat", "Plantage Middenlaan"), 10_000))
-        assertTrue(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Nieuwe Kerkstraat", "Sarphatistraat"), 10_000))
-        // Frames closer than MapLibre's fade (a fast phone): the earlier one's names are not faded in yet.
-        assertFalse(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS - 1))
-        assertTrue(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS))
+        assertFalse(settled(earlier, setOf("Weesperstraat", "Muiderstraat", "Sarphatistraat", "Plantage Middenlaan")))
+        assertTrue(settled(earlier, same))
+        // No frame finished since the earlier read: it is the same frame read again.
+        assertFalse(settled(earlier, same, frames = 7))
+        // Closer than MapLibre's fade (a fast phone): the earlier read's names may still be fading in.
+        assertFalse(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS - 1))
+        assertTrue(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS))
     }
 
     @Test
