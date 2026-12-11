@@ -10,22 +10,25 @@ Dates are UTC.
 ### Added
 - Navigation: when driving with a route, a small sign and a spoken "Railway crossing ahead" warn you about 400 m before a railway level crossing on your route, once per crossing. It is a safety warning, so Alerts only still says it and Mute stays silent. Only crossings marked on the map are shown, so an unmarked one gets no warning; it works with the region maps you already have. (2026-12-11)
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.54 — 2026-12-11
+
 ### Changed
 - Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 - Navigation: the speaker button on the trip bar now has three settings instead of two: Voice, Alerts only and Mute. Alerts only says no turns but still warns you of speed cameras, average-speed checks and speeding, so a quiet drive keeps its safety warnings. Your choice is kept for the next trip, and the car screen, the notification and Settings › Voice guidance use the same setting. If you had voice guidance turned off, it is now Mute. (2026-12-11)
 - Navigation: when the next road has no name, the turn card, voice, notification and car screen now say which road to take: "Keep left onto the service road", "Bear left onto the slip road", "Bear right up the flyover", "Keep left into the underpass", "Keep right to stay on the expressway". Roads with a name are announced as before. Works on routes planned on your phone with a downloaded map. (2026-12-11)
 - Battery: during navigation, satellite details are only tracked while the satellite panel is open; with it closed, the satellite chip on the turn card is updated only when its count changes. (2026-12-11)
+- Offline directions and road-info (speed cameras, tolls, services) downloads are a quarter to a third smaller once your region is rebuilt: Amsterdam's directions are 10.4 MB instead of 15.4 MB. The files on your phone and routing are unchanged. (2026-12-11)
 
 ### Fixed
 - The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
 - Navigation: while a new route is being found, the turn card now just says "Rerouting…" instead of still showing the old turn and its distance (like "0 m Turn left"). The voice stops giving the old turns, the junction picture goes away, and the notification, the car screen and the mini-map window say "Rerouting…" too. The next turn shows again as soon as the new route is ready; if none is found, the card says so. (2026-12-11)
 - Navigation: when you drive on a road right beside your route (the expressway next to the service road you were routed along, or the flyover above it), the speed limit sign now shows the limit of the road you are actually on, once the app is sure you are on it, instead of the route's lower limit. (2026-12-11)
 - Speed warning: being a little over an estimated speed limit (one guessed from the type of road, shown with a dashed ring) no longer turns the speed circle red or opens the over-limit panel. Only a signposted limit does that and sounds the tone; well over an estimate you still get the softer amber edge. (2026-12-11)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.53 — 2026-12-11
 

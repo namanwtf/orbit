@@ -52,27 +52,36 @@ class PackXzCopyTest {
     }
 
     @Test
-    fun filesKeptCompressedIgnoreAnXzCopy() {
-        // Search and features are kept as their gzip copy, routing as gzip tiles: an xz copy would not save
-        // anything there, so a manifest that lists one (a newer builder) is read without it.
+    fun filesKeptCompressedTakeTheirXzCopyAndKeepTheirForm() {
+        // Routing tiles and road features (as published since 2026-12; the sizes are Amsterdam's): the xz copy is
+        // the download, the stored form and its size stay what the gzip copy gives.
         val r = region(
             JSONObject()
                 .put("map", file("amsterdam.pmtiles", 18_000_000, 'a', xz = 17_900_000))
                 .put("search", file("amsterdam-search.json", 56_000_000, 'b', gzip = 7_100_000, xz = 5_000_000))
-                .put("features", file("amsterdam-features.json", 950_000, 'c', gzip = 212_000, xz = 160_000))
-                .put("routing", file("amsterdam-valhalla.tar", 45_000_000, 'd', gzip = 15_400_000, xz = 10_400_000)),
+                .put("features", file("amsterdam-features.json", 955_770, 'c', gzip = 211_998, xz = 161_736))
+                .put("routing", file("amsterdam-valhalla.tar", 45_260_800, 'd', gzip = 15_359_341, xz = 10_414_088)),
         )
-        for (kind in listOf(PackKind.SEARCH, PackKind.FEATURES, PackKind.ROUTING)) {
-            assertFalse(kind.key, CompactStorage.takesXz(kind))
-            assertNull(kind.key, r.files.getValue(kind).xz)
-            assertEquals(kind.key, r.files.getValue(kind).gzip!!.bytes, r.files.getValue(kind).downloadBytes)
+        val expected = mapOf(
+            PackKind.SEARCH to (5_000_000L to PackStorage.GZIP),
+            PackKind.FEATURES to (161_736L to PackStorage.GZIP),
+            PackKind.ROUTING to (10_414_088L to PackStorage.TILES),
+            PackKind.MAP to (17_900_000L to PackStorage.PLAIN),
+        )
+        for ((kind, e) in expected) {
+            val f = r.files.getValue(kind)
+            assertEquals(kind.key, e.first, f.xz!!.bytes)
+            assertEquals(kind.key, e.first, f.downloadBytes)
+            assertEquals(kind.key, e.second, CompactStorage.choose(kind, f))
+            // The xz copy is held while its file inflates (into the gzip file, the tile folder or the plain file).
+            assertEquals(kind.key, e.first, CompactStorage.transientCopyBytes(kind, f))
+            // What the phone keeps does not depend on the copy.
+            assertEquals(kind.key, CompactStorage.installedBytes(kind, f.copy(xz = null)), CompactStorage.installedBytes(kind, f))
         }
-        // Files kept as published take it.
-        for (kind in listOf(PackKind.MAP, PackKind.SEARCH_INDEX, PackKind.TERRAIN, PackKind.CONTOURS)) assertTrue(kind.key, CompactStorage.takesXz(kind))
-        assertEquals(17_900_000L, r.files.getValue(PackKind.MAP).downloadBytes)
-        // The gzip copy that is itself kept is not held twice; the routing copy is held while its tiles split out.
-        assertEquals(0L, CompactStorage.transientCopyBytes(PackKind.SEARCH, r.files.getValue(PackKind.SEARCH)))
-        assertEquals(15_400_000L, CompactStorage.transientCopyBytes(PackKind.ROUTING, r.files.getValue(PackKind.ROUTING)))
+        assertEquals(211_998L, CompactStorage.installedBytes(PackKind.FEATURES, r.files.getValue(PackKind.FEATURES)))
+        // Without the xz copy: the gzip copy that is itself kept is not held twice; the routing copy is held while its tiles split out.
+        assertEquals(0L, CompactStorage.transientCopyBytes(PackKind.SEARCH, r.files.getValue(PackKind.SEARCH).copy(xz = null)))
+        assertEquals(15_359_341L, CompactStorage.transientCopyBytes(PackKind.ROUTING, r.files.getValue(PackKind.ROUTING).copy(xz = null)))
     }
 
     @Test
@@ -105,6 +114,21 @@ class PackXzCopyTest {
         assertFalse(plain.toJson().has("xz"))
         assertEquals(500L, plain.downloadBytes)
         assertEquals(1000L, PackFile("a.bin", 1000, sha('9')).downloadBytes)
+    }
+
+    @Test
+    fun theStorageCheckHoldsTheLargestXzCopyOnce() {
+        // Copies of routing and features as well: the routing tiles' xz copy is the largest held.
+        val withXz = region(
+            JSONObject()
+                .put("map", file("amsterdam.pmtiles", 18_000_000, 'a'))
+                .put("features", file("amsterdam-features.json", 955_770, 'c', gzip = 211_998, xz = 161_736))
+                .put("routing", file("amsterdam-valhalla.tar", 45_260_800, 'd', gzip = 15_359_341, xz = 10_414_088))
+                .put("search-index-v2", file("amsterdam-search-v2.bin", 19_700_000, '9', gzip = 10_400_000, xz = 8_500_000)),
+        )
+        val x = StorageCheck.need(withXz, PackKind.DEFAULT, null)
+        assertEquals(18_000_000L + 161_736 + 10_414_088 + 8_500_000, x.downloadBytes)
+        assertEquals(x.installedBytes + 10_414_088, x.peakBytes)
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.orbitmaps.app.routing.ValhallaConfigWriter
 import org.orbitmaps.search.PackIndex
 import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
@@ -24,9 +25,10 @@ import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
 
 /**
- * The xz copy of the binary search index ("xz" in packs.json): downloaded before the gzip copy,
- * decompressed into the same plain file, resumed, checked, and replaced by the gzip copy (then the
- * plain file) when the server does not have it.
+ * The xz copies in packs.json ("xz"): downloaded before the gzip copy, decompressed into the same
+ * stored form as from the gzip copy (the plain binary index, routing tiles, road features kept as
+ * gzip), resumed, checked, and replaced by the gzip copy (then the plain file) when the server does
+ * not have it or it does not check out.
  */
 class PackStoreXzTest {
     private lateinit var root: File
@@ -53,7 +55,7 @@ class PackStoreXzTest {
         }
     }
 
-    /** The region, its binary index listed with a gzip and an xz copy of what [files] holds for them now. */
+    /** The region, each file listed with the gzip and xz copies [files] holds for it now. */
     private fun publish() {
         val region = JSONObject()
             .put("id", "amsterdam").put("name", "Amsterdam")
@@ -64,12 +66,21 @@ class PackStoreXzTest {
                 JSONObject()
                     .put("map", entry("amsterdam.pmtiles"))
                     .put("search", entry("amsterdam-search.json"))
-                    .put("features", entry("amsterdam-features.json"))
-                    .put("routing", entry("amsterdam-valhalla.tar"))
+                    .put("features", entry("amsterdam-features.json", gz = true, xz = true))
+                    .put("routing", entry("amsterdam-valhalla.tar", gz = true, xz = true))
                     .put("search-index-v2", entry(index, gz = true, xz = true)),
             )
         files["packs.json"] = JSONObject().put("v", 2).put("generated", "2026-12-11T00:00:00Z")
             .put("regions", JSONArray().put(region)).toString().toByteArray()
+    }
+
+    /** Publish [names] (already in [files]) with a gzip and an xz copy each. */
+    private fun publishCopies(vararg names: String) {
+        for (name in names) {
+            files["$name.gz"] = gzip(files.getValue(name))
+            files["$name.xz"] = xz(files.getValue(name))
+        }
+        publish()
     }
 
     /** Publish [content] as the binary index with both copies ([served]: the xz copy's bytes as served). */
@@ -206,28 +217,26 @@ class PackStoreXzTest {
         assertFalse(dirFiles().any { it.endsWith(".part") })
     }
 
-    private fun expectIntegrityError(prefix: String) = runBlocking {
+    /** An xz copy that does not check out is dropped, and the gzip copy (checked on its own) installs the index. */
+    private fun expectGzipFallback() = runBlocking {
         val store = PackStore(root, http)
-        try {
-            store.install(server.baseUrl, region(store), setOf(PackKind.SEARCH_INDEX))
-            fail("expected an integrity error")
-        } catch (e: PackIntegrityException) {
-            assertTrue(e.message!!, e.message!!.startsWith(prefix))
-        }
-        assertFalse(dirFiles().any { it.startsWith(index) })
+        val installed = store.install(server.baseUrl, region(store), setOf(PackKind.SEARCH_INDEX))
+        assertEquals(listOf("$index.xz", "$index.gz"), server.requests.filter { it.startsWith(index) })
+        assertTrue(installed.file(PackKind.SEARCH_INDEX)!!.readBytes().contentEquals(files.getValue(index)))
+        assertFalse(dirFiles().any { it.endsWith(".part") })
     }
 
     @Test
     fun aCopyOfAnotherFileIsRejected() {
         files["$index.xz"] = xz(Random(4).nextBytes(500))
         publish()
-        expectIntegrityError("$index:")
+        expectGzipFallback()
     }
 
     @Test
     fun notXzIsAnIntegrityError() {
         publishIndex(files.getValue(index), served = gzip(files.getValue(index)))
-        expectIntegrityError("$index.xz: not a valid xz file")
+        expectGzipFallback()
     }
 
     @Test
@@ -235,7 +244,7 @@ class PackStoreXzTest {
         val copy = xz(files.getValue(index))
         copy[copy.size / 2] = (copy[copy.size / 2].toInt() xor 0x55).toByte()
         publishIndex(files.getValue(index), served = copy)
-        expectIntegrityError("$index")
+        expectGzipFallback()
     }
 
     @Test
@@ -251,13 +260,177 @@ class PackStoreXzTest {
         val crc = CRC32().apply { update(copy, header, size - 4) }.value
         for (i in 0 until 4) copy[header + size - 4 + i] = (crc ushr (8 * i)).toByte()
         publishIndex(text, served = copy)
-        expectIntegrityError("$index.xz: not a valid xz file")
+        expectGzipFallback()
     }
 
     @Test
     fun aCopyThatInflatesBeyondTheFileIsCutShort() {
         publishIndex(files.getValue(index), served = xz(ByteArray(1 shl 20)))
-        expectIntegrityError("$index: $index.xz inflates beyond")
+        expectGzipFallback()
+    }
+
+    @Test
+    fun aBadXzCopyWithoutAGzipCopyFallsBackToThePlainFile() = runBlocking {
+        publishIndex(files.getValue(index), served = Random(5).nextBytes(300))
+        server.statusFor["$index.gz"] = 404
+        val store = PackStore(root, http)
+        val installed = store.install(server.baseUrl, region(store), setOf(PackKind.SEARCH_INDEX))
+        assertEquals(listOf("$index.xz", "$index.gz", index), server.requests.filter { it.startsWith(index) })
+        assertTrue(installed.file(PackKind.SEARCH_INDEX)!!.readBytes().contentEquals(files.getValue(index)))
+    }
+
+    /** Every file in [dir] (path relative to it → bytes). */
+    private fun tree(dir: File): Map<String, List<Byte>> =
+        dir.walkTopDown().filter { it.isFile }.associate { it.relativeTo(dir).path to it.readBytes().toList() }
+
+    /** Road features a few times over (compressible, like the real ones) and a Valhalla-like tile tar. */
+    private fun publishRoutingAndFeatures(entries: List<Pair<String, ByteArray>> = TileTars.valhallaLike()) {
+        files["amsterdam-features.json"] = ("""{"v":1,"items":[""" +
+            (0 until 400).joinToString(",") { """["camera",${4.9 + it * 1e-4},52.36,"","maxspeed=${30 + it % 5 * 10}"]""" } + "]}").toByteArray()
+        files["amsterdam-valhalla.tar"] = TileTars.tar(entries)
+        publishCopies("amsterdam-features.json", "amsterdam-valhalla.tar")
+    }
+
+    @Test
+    fun routingAndFeaturesComeThroughTheirXzCopiesStoredAsFromTheGzipCopies() = runBlocking {
+        publishRoutingAndFeatures()
+        val store = PackStore(root, http)
+        val region = region(store)
+        val tar = region.files.getValue(PackKind.ROUTING)
+        val features = region.files.getValue(PackKind.FEATURES)
+        assertEquals(files.getValue("amsterdam-valhalla.tar.xz").size.toLong(), tar.downloadBytes)
+        assertEquals(files.getValue("amsterdam-features.json.xz").size.toLong(), features.downloadBytes)
+        var lastDone = 0L
+        var lastTotal = 0L
+        val installed = store.install(server.baseUrl, region, PackKind.DEFAULT) { done, total ->
+            assertTrue("$done of $total", done in lastDone..total)
+            lastDone = done
+            lastTotal = total
+        }
+        assertEquals(region.downloadBytesFor(PackKind.DEFAULT), lastTotal)
+        assertEquals(lastTotal, lastDone)
+        val asked = server.requests.filter { it.startsWith("amsterdam-valhalla") || it.startsWith("amsterdam-features") }
+        assertEquals(listOf("amsterdam-features.json.xz", "amsterdam-valhalla.tar.xz"), asked)
+
+        // The same region through the gzip copies only, as an app without xz (or a server without the copies) gets it.
+        val viaGzip = File(root.parentFile, root.name + "-gz").apply { mkdirs() }
+        try {
+            files.remove("amsterdam-features.json.xz")
+            files.remove("amsterdam-valhalla.tar.xz")
+            val other = PackStore(viaGzip, http).install(server.baseUrl, region, PackKind.DEFAULT)
+            // Routing: the same tile folder, file for file and byte for byte, read by the router the same way.
+            val tiles = installed.file(PackKind.ROUTING)!!
+            assertEquals(PackStorage.TILES, installed.pack.files.getValue(PackKind.ROUTING).stored)
+            assertEquals(other.file(PackKind.ROUTING)!!.name, tiles.name)
+            assertEquals(tree(other.file(PackKind.ROUTING)!!), tree(tiles))
+            for ((name, bytes) in TileTars.valhallaLike().drop(1)) assertTrue(name, TileTars.gunzip(File(tiles, "$name.gz").readBytes()).contentEquals(bytes))
+            assertEquals(
+                ValhallaConfigWriter.tileDir(JSONObject(File(installed.dir, ValhallaConfigWriter.FILE_NAME).readText())),
+                tiles.absolutePath,
+            )
+            // Road features: kept as gzip under the same name, the same content read through PackFiles.
+            val kept = installed.file(PackKind.FEATURES)!!
+            assertEquals(other.file(PackKind.FEATURES)!!.name, kept.name)
+            assertEquals("amsterdam-features.json.gz", kept.name)
+            assertEquals(files.getValue("amsterdam-features.json").decodeToString(), PackFiles.readText(kept))
+            assertEquals(features.bytes, PackFiles.contentLength(kept))
+            // About the published copy's size (both gzip -9).
+            assertTrue("${kept.length()}", kept.length() <= files.getValue("amsterdam-features.json.gz").size * 11 / 10)
+        } finally {
+            viaGzip.deleteRecursively()
+        }
+        // region.json describes the gzip file made on the phone (what moves and up-to-date checks compare).
+        val listed = store.installed("amsterdam")!!
+        val f = listed.pack.files.getValue(PackKind.FEATURES)
+        assertEquals(PackStorage.GZIP, f.stored)
+        assertEquals(features.sha256, f.sha256)
+        val kept = File(listed.dir, f.name)
+        assertEquals(kept.length(), f.gzip!!.bytes)
+        assertEquals(sha(kept.readBytes()), f.gzip!!.sha256)
+        assertTrue(listed.holds(PackKind.FEATURES, features))
+        assertTrue(listed.holds(PackKind.ROUTING, tar))
+        assertTrue(StorageCheck.need(region, PackKind.DEFAULT, listed).isEmpty)
+        assertTrue(MapUpdateCheck.updates(listOf(listed), store.fetchManifest(server.baseUrl)).isEmpty())
+        assertFalse(dirFiles().any { it.endsWith(".part") || it.endsWith(".xz") })
+        // Nothing is downloaded again.
+        server.requests.clear()
+        store.install(server.baseUrl, region, PackKind.DEFAULT)
+        assertTrue(server.requests.toString(), server.requests.isEmpty())
+    }
+
+    @Test
+    fun anInterruptedRoutingXzDownloadResumesIntoTheTileFolder() = runBlocking {
+        // Incompressible tiles: a long copy to cut.
+        val r = Random(9)
+        val entries = listOf("2/000/820/099.gph" to r.nextBytes(200_000), "2/000/820/100.gph" to r.nextBytes(100_000))
+        publishRoutingAndFeatures(entries)
+        val store = PackStore(root, http)
+        val region = region(store)
+        server.truncate = "amsterdam-valhalla.tar.xz" to 150_000
+        try {
+            store.install(server.baseUrl, region, setOf(PackKind.ROUTING))
+            fail("expected the connection drop to surface")
+        } catch (_: java.io.IOException) {
+        }
+        // Only the compressed bytes are kept between attempts: no half-split tiles, no gzip copy.
+        val part = File(root, "amsterdam/amsterdam-valhalla.tar.xz.part")
+        assertTrue(part.isFile)
+        assertFalse(dirFiles().any { it.endsWith(".tiles.part") || it.endsWith(".tiles") || it.endsWith(".gz.part") })
+        val saved = part.length()
+        server.truncate = null
+        server.requests.clear()
+        val installed = store.install(server.baseUrl, region, setOf(PackKind.ROUTING))
+        assertEquals(listOf("amsterdam-valhalla.tar.xz bytes=$saved-"), server.requests.filter { it.startsWith("amsterdam-valhalla") })
+        val tiles = installed.file(PackKind.ROUTING)!!
+        for ((name, bytes) in entries) assertTrue(TileTars.gunzip(File(tiles, "$name.gz").readBytes()).contentEquals(bytes))
+        assertFalse(dirFiles().any { it.endsWith(".part") })
+    }
+
+    @Test
+    fun anInterruptedFeaturesXzDownloadResumes() = runBlocking {
+        files["amsterdam-features.json"] = Random(10).nextBytes(150_000) // incompressible: a long copy
+        publishCopies("amsterdam-features.json")
+        val store = PackStore(root, http)
+        val region = region(store)
+        server.truncate = "amsterdam-features.json.xz" to 60_000
+        try {
+            store.install(server.baseUrl, region, setOf(PackKind.FEATURES))
+            fail("expected the connection drop to surface")
+        } catch (_: java.io.IOException) {
+        }
+        // The gzip file made from the inflating bytes is not kept: it is made again from the saved copy.
+        assertTrue(File(root, "amsterdam/amsterdam-features.json.xz.part").isFile)
+        assertFalse(File(root, "amsterdam/amsterdam-features.json.part").exists())
+        server.truncate = null
+        val installed = store.install(server.baseUrl, region, setOf(PackKind.FEATURES))
+        assertTrue(PackFiles.open(installed.file(PackKind.FEATURES)!!).use { it.readBytes() }.contentEquals(files.getValue("amsterdam-features.json")))
+        assertFalse(dirFiles().any { it.endsWith(".part") })
+    }
+
+    @Test
+    fun aRoutingXzCopyThatIsNoTileTarIsKeptAsTheTar() = runBlocking {
+        publishCopies("amsterdam-valhalla.tar") // setUp's tar is random bytes, no tile tar
+        val store = PackStore(root, http)
+        val installed = store.install(server.baseUrl, region(store), setOf(PackKind.ROUTING))
+        assertEquals(listOf("amsterdam-valhalla.tar.xz"), server.requests.filter { it.startsWith("amsterdam-valhalla") })
+        assertEquals(PackStorage.PLAIN, installed.pack.files.getValue(PackKind.ROUTING).stored)
+        assertTrue(installed.file(PackKind.ROUTING)!!.readBytes().contentEquals(files.getValue("amsterdam-valhalla.tar")))
+    }
+
+    @Test
+    fun theStorageCheckCountsWhatIsKeptNotTheXzCopy() = runBlocking {
+        publishRoutingAndFeatures()
+        val store = PackStore(root, http)
+        val region = region(store)
+        val kinds = setOf(PackKind.FEATURES, PackKind.ROUTING)
+        val need = StorageCheck.need(region, kinds, null)
+        val tar = region.files.getValue(PackKind.ROUTING)
+        val features = region.files.getValue(PackKind.FEATURES)
+        assertEquals(tar.xz!!.bytes + features.xz!!.bytes, need.downloadBytes)
+        // Installed: what the gzip copies give (the same stored forms), not the xz sizes.
+        assertEquals(CompactStorage.installedBytes(PackKind.ROUTING, tar) + features.gzip!!.bytes, need.installedBytes)
+        // The larger xz copy is held while its file inflates.
+        assertEquals(need.installedBytes + maxOf(tar.xz!!.bytes, features.xz!!.bytes), need.peakBytes)
     }
 
     @Test

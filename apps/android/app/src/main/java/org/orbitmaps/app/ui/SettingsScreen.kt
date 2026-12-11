@@ -415,7 +415,7 @@ private fun buildGroups(
                 Segmented(org.orbitmaps.app.nav.SoundMode.entries.map { it to it.label }, s.sound) { m -> vm.updateSettings { it.copy(sound = m) } }
                 Hint(
                     "Spoken turn-by-turn directions while navigating, alerts only, or muted.",
-                    more = "Alerts only: no turns are spoken, but speed cameras, average-speed checks and the speeding tone still sound. " +
+                    more = "Alerts only: no turns are spoken, but speed cameras, average-speed checks, railway crossings and the speeding tone still sound. " +
                         "The speaker button on the drive screen switches between the three and is remembered for the next trip.",
                 )
             },

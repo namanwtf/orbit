@@ -10,9 +10,10 @@ published packs, the search index (and its binary form), road features and
 routing tiles also get a gzip copy
 (`<name>.gz`, listed under "gzip"): the app downloads the copy and keeps those
 files compact on the phone (the routing tiles split into a folder), so the
-test drives over the same storage users get. The binary search index also gets
-an xz copy (`<name>.xz`, listed under "xz"), which the app takes before the
-gzip one, as it does from the published packs. Two sources:
+test drives over the same storage users get. The binary search index, road
+features and routing tiles also get an xz copy (`<name>.xz`, listed under
+"xz"), which the app takes before the gzip one and keeps in the same form, as
+it does from the published packs. Two sources:
 
   # the published release (packs-latest): pick one region, verify checksums
   make_e2e_pack.py names --manifest rel/packs.json --region amsterdam
@@ -67,7 +68,7 @@ def gzip_copy(path):
 
 
 # The kinds published with an xz copy as well (PACK_XZ in infra/scripts/config.sh).
-XZ_KINDS = ("search-index-v2",)
+XZ_KINDS = ("search-index-v2", "features", "routing")
 
 
 def xz_copy(path):
