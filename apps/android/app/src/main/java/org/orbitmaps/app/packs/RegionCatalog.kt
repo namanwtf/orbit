@@ -80,8 +80,21 @@ class RegionCatalog private constructor(val entries: List<CatalogEntry>, private
      * states overlap near their borders, so a region known only by its box is
      * "here" ([NearRegion.here]) only when it is the smallest, or nests with
      * every region already found here (the country around its city); the
-     * others, and regions whose border leaves the position out, are listed
-     * as nearby.
+     * others are listed as nearby.
+     *
+     * A nearby region is ranked by the distance to its border when [borders]
+     * knows it ([RegionBorders.distanceM]), else to its box. A box is only a
+     * rough outline: the corner of a large state's box can lie next to the
+     * position while the state itself is a hundred kilometres away, and the
+     * box of a state next door often contains the position. The box serves as
+     * a cheap first test instead: a region whose box is farther than
+     * [RegionSuggest.NEARBY_M] is never measured, so only a handful of
+     * outlines are looked at.
+     *
+     * A group region that another listed region belongs to (a zone around its
+     * state, a state around its district: [Supersession.replaces]) comes after
+     * every region that is not one: it is a bigger download of the same
+     * ground, so it takes only the rows the neighbours leave.
      */
     fun near(
         position: LngLat,
@@ -93,13 +106,18 @@ class RegionCatalog private constructor(val entries: List<CatalogEntry>, private
         val nearby = ArrayList<NearRegion>()
         for (e in entries) {
             if (!among(e)) continue
-            if (e.region.contains(position.lon, position.lat)) {
-                val byBorder = borders?.contains(e.region.id, position)
-                if (byBorder == false) nearby += NearRegion(e, 0.0, here = false) else boxHits += e to byBorder
-            } else {
-                val d = RegionSuggest.distanceToBox(e.region, position)
-                if (d <= RegionSuggest.NEARBY_M) nearby += NearRegion(e, d, here = false)
+            // The cheap first test: the border lies within the box, so it is no nearer than the box.
+            val boxM = RegionSuggest.distanceToBox(e.region, position)
+            if (boxM > RegionSuggest.NEARBY_M) continue
+            val id = e.region.id
+            val byBorder = borders?.contains(id, position)
+            if (byBorder == true || (byBorder == null && boxM == 0.0)) {
+                boxHits += e to byBorder
+                continue
             }
+            // Outside: measured to the border when it is known, else to the box.
+            val d = if (byBorder == false) borders?.distanceM(id, position) ?: boxM else boxM
+            if (d <= RegionSuggest.NEARBY_M) nearby += NearRegion(e, d, here = false)
         }
         boxHits.sortWith(
             compareBy<Pair<CatalogEntry, Boolean?>> { RegionSuggest.areaKm2(it.first.region) }
@@ -112,7 +130,10 @@ class RegionCatalog private constructor(val entries: List<CatalogEntry>, private
             if (isHere) here += NearRegion(e, 0.0, here = true) else overlapping += NearRegion(e, 0.0, here = false)
         }
         nearby.sortBy { it.distanceM }
-        return (here + overlapping + nearby).take(limit)
+        val ranked = here + overlapping + nearby
+        val regions = ranked.map { it.entry.region }
+        val (groups, rest) = ranked.partition { n -> regions.any { Supersession.replaces(it, n.entry.region) } }
+        return (rest + groups).take(limit)
     }
 
     /** One box (west, south, east, north) lies within the other. */
@@ -297,8 +318,9 @@ object RegionBrowse {
 }
 
 /**
- * A region of Near you, with the distance from the position to its box (0
- * inside it); [here]: it holds the position ([RegionCatalog.near]).
+ * A region of Near you, with the distance from the position to its border
+ * (to its box when the border is not known; 0 inside it); [here]: it holds
+ * the position ([RegionCatalog.near]).
  */
 data class NearRegion(val entry: CatalogEntry, val distanceM: Double, val here: Boolean)
 
@@ -413,6 +435,9 @@ data class UpdateSummary(val regions: List<RegionPack>, val downloadBytes: Long,
 fun interface RegionBorders {
     /** True or false when [regionId]'s border is known; null when it is not. */
     fun contains(regionId: String, p: LngLat): Boolean?
+
+    /** Metres from [p] to [regionId]'s border (0 inside it); null when the border is not known. */
+    fun distanceM(regionId: String, p: LngLat): Double? = null
 }
 
 /**
@@ -430,6 +455,25 @@ class RingBorders(private val rings: Map<String, List<List<LngLat>>>) : RegionBo
             if (RegionLocator.inRing(ring, p.lon, p.lat) || (p.lon < 0 && RegionLocator.inRing(ring, p.lon + 360, p.lat))) inside = !inside
         }
         return inside
+    }
+
+    /** The rings as [lon0, lat0, lon1, lat1, …], made on the first distance asked. */
+    private val flat: Map<String, List<DoubleArray>> by lazy {
+        rings.mapValues { (_, rs) ->
+            rs.map { ring ->
+                DoubleArray(ring.size * 2).also { a ->
+                    ring.forEachIndexed { i, q ->
+                        a[2 * i] = q.lon
+                        a[2 * i + 1] = q.lat
+                    }
+                }
+            }
+        }
+    }
+
+    override fun distanceM(regionId: String, p: LngLat): Double? {
+        val inside = contains(regionId, p) ?: return null
+        return if (inside) 0.0 else RingDistance.metres(flat.getValue(regionId), p)
     }
 }
 
