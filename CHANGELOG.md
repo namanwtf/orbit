@@ -20,6 +20,9 @@ Dates are UTC.
 - Navigation: while you drive, the route is one indigo line with a white edge (a lighter indigo with a dark edge on dark maps; Blueprint and the two neon styles get their own colour that none of their roads uses), so it never looks like a main road. The estimated speed colours (not traffic) stay as a thinner stripe down its middle, and the part you have already driven turns grey. The map steps back while you drive without losing anything: grey roads, softer 3D buildings, and fainter water, peak and district names and house numbers. The straight line to the destination is now a thin dashed line, so it no longer looks like a second route, and it also shows in the route preview. Walking and cycling routes keep their own colour. (2026-12-11)
 - Route preview: each other route option on the map now carries a small badge with its time against the chosen route ("+3 min"); tap the line or its badge to pick it. (2026-12-11)
 
+### Fixed
+- Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
