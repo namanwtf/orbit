@@ -249,6 +249,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 courseDeg = targetBearing.floatValue.toDouble(),
                 following = following,
                 northUpMode = northUp,
+                driving = (nav.active && !nav.arrived) || drive.active,
             )
             northUp = action.northUpMode
             // Gliding, the glide turns the camera (an ease of its own would be cut off by its next frame,
@@ -687,7 +688,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
 
         if (nav.active) {
-            // Car with a soft contact shadow and compass ring at the follow camera's focal point.
+            // Car with a soft contact shadow at the follow camera's focal point (no compass ring: a plain car).
             if (following && !nav.arrived) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val w = constraints.maxWidth
@@ -715,9 +716,6 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
                     val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
-                    // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up).
-                    val ringPx = with(density) { 150.dp.roundToPx() }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation.takeIf { look.directional })
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {

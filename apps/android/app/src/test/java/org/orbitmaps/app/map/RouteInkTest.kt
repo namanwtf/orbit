@@ -40,6 +40,13 @@ class RouteInkTest {
         assertNull(RouteInk.driving(MapLooks.AUTO, MapTheme.DAY, motorised = false).fill)
     }
 
+    /** The trip bar's progress line (ui/DriveTripBar) is drawn in the same route colours. */
+    @Test
+    fun theTripBarsProgressLineMatchesTheRoute() {
+        assertEquals(col(RouteInk.DAY), org.orbitmaps.app.ui.TripProgressInk.DAY)
+        assertEquals(col(RouteInk.NIGHT), org.orbitmaps.app.ui.TripProgressInk.NIGHT)
+    }
+
     @Test
     fun noRoadOfAnyStyleLooksLikeTheRoute() {
         val bad = ArrayList<String>()

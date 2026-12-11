@@ -1,7 +1,5 @@
 package org.orbitmaps.app.ui
 
-import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,10 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,45 +41,26 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
-import org.orbitmaps.app.features.ZoneTracker
-import org.orbitmaps.app.format.Units
-import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.angleDelta
-import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.OrbitMotion
-import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.SpeedLimit
-import org.orbitmaps.app.nav.SpeedRun
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -290,225 +266,12 @@ object SpeedSign {
     fun shouldShow(limit: SpeedLimit?): Boolean = limit != null && limit.value > 0
 }
 
-/**
- * The green-arc fraction, the arc colour cap and the trip averages of the
- * speed circle, kept apart from Compose so they are unit-tested.
- */
-object SpeedCluster {
-    /** Trips shorter than this have no meaningful average yet. */
-    const val MIN_AVERAGE_S = 5.0
-
-    /**
-     * The speed the green arc reads as full: the posted/estimated limit when
-     * there is one (so the arc fills exactly at the limit), else a sensible
-     * open-road maximum for the unit so the arc still means something.
-     */
-    fun speedCap(limitInUnit: Int?, imperial: Boolean): Int = limitInUnit?.takeIf { it > 0 } ?: if (imperial) 80 else 130
-
-    /** How full the arc is, 0…1, the current speed against [cap]. */
-    fun arcFraction(speed: Int, cap: Int): Float = if (cap <= 0) 0f else (speed.toFloat() / cap).coerceIn(0f, 1f)
-
-    /** Average speed of the trip so far in m/s, or null before it has run long enough to mean anything. */
-    fun averageMps(drivenM: Double, tripTimeS: Double): Double? =
-        if (!drivenM.isFinite() || !tripTimeS.isFinite() || tripTimeS < MIN_AVERAGE_S || drivenM <= 0.0) null else drivenM / tripTimeS
-
-    /** The average speed as the driver reads it in the display unit, or "—" when there is none yet. */
-    fun averageText(drivenM: Double, tripTimeS: Double, units: Units): String =
-        averageMps(drivenM, tripTimeS)?.let { units.speed(it).toString() } ?: "—"
-
-    /** Distance left on the route in metres, never negative; null without a route. */
-    fun remainingM(routeLength: Double?, travelled: Double?): Double? =
-        if (routeLength == null || travelled == null || !routeLength.isFinite() || !travelled.isFinite()) null else (routeLength - travelled).coerceAtLeast(0.0)
-}
-
-/**
- * The current speed, top-left under the turn banner: a clean circle (the ring
- * whose arc fills with speed, capped at the limit or a sensible open-road
- * maximum). The whole meter is one frosted panel, like the satellite panel. Over a
- * posted limit only the cue turns red (the speed number and the ring, in the danger
- * ink) and the panel grows downward with two quiet rows, the trip's average speed and
- * the distance left ([remainingM]; null shows a dash). Inside an average-speed zone it
- * gives way to the zone panel.
- *
- * Battery: the ring is one static canvas drawn per fix, the grow is a single
- * one-shot ease (a snap with reduced motion) — no animation loop.
- */
-@Composable
-fun SpeedCircle(
-    speedMps: Double,
-    units: Units,
-    limit: SpeedLimit?,
-    modifier: Modifier = Modifier,
-    /** Red cue: the over-speed warning (nav/OverSpeedMonitor), else the plain posted-limit check. */
-    over: Boolean = SpeedSign.isOver(units.speed(speedMps), limit, units.speedUnit),
-    /** Inside an average-speed zone: the circle gives way to the zone panel. */
-    zone: ZoneTracker.Shown? = null,
-    /** Distance driven this trip (m) and time since start (s), for the average speed. */
-    drivenM: Double = 0.0,
-    elapsedS: Double = 0.0,
-    /** Distance left on the route (m), for the "Rem.Dist." row. */
-    remainingM: Double? = null,
-    /** False while no fix arrives (GPS signal lost): the ring shows "—", not the last speed as if live. */
-    live: Boolean = true,
-) {
-    val c = LocalOrbitColors.current
-    val speed = units.speed(speedMps)
-    // Fixed-size signs grow a little with the font size, their text with them (FontScaleCap.SIGNS).
-    val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
-    val still = LocalReduceMotion.current
-    val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
-
-    if (zone != null) {
-        ZoneSpeedPanel(speed, over, zone, units, k, modifier)
-        return
-    }
-
-    val cap = SpeedCluster.speedCap(shownLimit?.let { SpeedSign.inUnit(it, units.speedUnit) }, units.speedUnit == "mph")
-    val fraction = if (live) SpeedCluster.arcFraction(speed, cap) else 0f
-    val rem = remainingM?.let { units.distance(it) }
-    // The HUD layout caps the height to the room above the limit pill; the two rows need about
-    // 96 dp (more with large text) under the circle, and without that room the circle only shows the red cue.
-    BoxWithConstraints(modifier) {
-        val roomForRows = maxHeight >= ((SPEED_RING_DP + 8).dp + 96.dp) * k
-        Frosted(
-            Modifier.widthIn(min = (SPEED_RING_DP + 8).dp * k, max = (SPEED_RING_DP + 22).dp * k),
-            RoundedCornerShape(40.dp),
-        ) {
-            Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SpeedRing(speed.takeIf { live }, units.speedUnit, fraction, over && live, k)
-                AnimatedVisibility(
-                    visible = over && live && roomForRows,
-                    enter = expandVertically(OrbitMotion.spec(still)) + fadeIn(OrbitMotion.spec(still)),
-                    exit = shrinkVertically(OrbitMotion.spec(still)) + fadeOut(OrbitMotion.spec(still)),
-                ) {
-                    Column(Modifier.padding(top = 4.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(width = 28.dp, height = 1.dp).background(c.line))
-                        OverRow(
-                            value = SpeedCluster.averageText(drivenM, elapsedS, units),
-                            label = "Avg Speed",
-                            spoken = SpeedCluster.averageMps(drivenM, elapsedS)?.let { "Average speed ${units.speed(it)} ${units.speedUnit}" } ?: "Average speed not available yet",
-                        )
-                        OverRow(
-                            value = rem?.value ?: "—",
-                            label = "Rem.Dist. (${rem?.unit ?: units.distance(0.0).unit})",
-                            spoken = rem?.let { "Distance remaining ${it.spoken()}" } ?: "Distance remaining not available",
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** One value over its small label in the expanded over-limit panel, quiet like the satellite rows; its own TalkBack item. */
-@Composable
-private fun OverRow(value: String, label: String, spoken: String) {
-    val c = LocalOrbitColors.current
-    Column(
-        Modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(value, color = c.text, style = tabularFigures(), fontSize = cappedSp(16f, FontScaleCap.SIGNS), lineHeight = cappedSp(18f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(
-            label, color = c.muted, fontSize = cappedSp(9f, FontScaleCap.SIGNS), lineHeight = cappedSp(10f, FontScaleCap.SIGNS),
-            textAlign = TextAlign.Center, maxLines = 2,
-        )
-    }
-}
-
-/** The speed ring's size (dp, before the font-scale growth) and its number's size (sp). */
-internal const val SPEED_RING_DP = 72
-internal const val SPEED_SP = 28f
-
-/**
- * Current speed in a ring whose green arc fills with speed. One static arc per
- * fix; the big number is the dominant element, "km/h"/"mph" quiet beneath it.
- * Over the limit the arc fills in the danger ink and the digits turn the same red,
- * on the same frosted panel (red is only the cue, never a block of colour).
- * A null [speed] (no live fix) shows "—" over an empty ring.
- */
-@Composable
-private fun SpeedRing(speed: Int?, unit: String, fraction: Float, over: Boolean, k: Float) {
-    val c = LocalOrbitColors.current
-    val arc = if (over) c.dangerInk else c.good
-    val track = if (over) c.dangerInk.copy(alpha = 0.25f) else c.muted.copy(alpha = 0.25f)
-    Box(
-        Modifier
-            .size(SPEED_RING_DP.dp * k)
-            .semantics { contentDescription = if (speed == null) "Speed not available, GPS signal lost" else "Speed $speed $unit" + if (over) ", over the limit" else "" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-            val stroke = 5.dp.toPx()
-            val inset = stroke / 2 + 1.dp.toPx()
-            val topLeft = Offset(inset, inset)
-            val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
-            drawArc(track, -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            val sweep = 360f * fraction.coerceIn(0f, 1f)
-            if (sweep > 0f) drawArc(arc, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // The driver's most-read number: large, with tabular figures so 99 → 100 does not jump about.
-            Text(
-                speed?.toString() ?: "—", color = if (over) c.dangerInk else if (speed == null) c.muted else c.text, style = tabularFigures(),
-                fontSize = cappedSp(SPEED_SP, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(SPEED_SP, FontScaleCap.SIGNS), maxLines = 1,
-            )
-            Text(unit, color = c.muted, fontSize = cappedSp(11f, FontScaleCap.SIGNS), lineHeight = cappedSp(12f, FontScaleCap.SIGNS), fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-    }
-}
-
-/**
- * The bottom pill just above the trip bar: the posted/estimated limit sign
- * ([HudState.shownSpeedLimit], the sign style from the country's ISO code via
- * [RoadSigns]) and the name of the road being driven. Either part alone is
- * fine; with neither it draws nothing and the slot stays empty. A new limit
- * shows the sign a little larger for a few seconds (a ring instead with
- * reduced motion), contained in the pill.
- */
-@Composable
-fun RoadLimitPill(
-    limit: SpeedLimit?,
-    sign: SpeedSignStyle,
-    road: String,
-    modifier: Modifier = Modifier,
-    /** The limit just changed: the sign shows it large for a few seconds (a ring instead with reduced motion). */
-    limitCue: Boolean = false,
-) {
-    val c = LocalOrbitColors.current
-    val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
-    val still = LocalReduceMotion.current
-    val cueScale by animateFloatAsState(if (limitCue && !still) 1.08f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
-    val cueRing = limitCue && still
-    val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
-    val name = road.trim()
-    if (shownLimit == null && name.isEmpty()) return
-    // A small pill: a compact roundel (about two thirds of the full sign), a modest road name,
-    // little padding and a tight corner.
-    Frosted(modifier, RoundedCornerShape(18.dp)) {
-        Row(
-            Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            if (shownLimit != null) LimitSignBox(shownLimit, sign, k, cueScale, cueRing, ROAD_LIMIT_SIGN_SCALE)
-            if (name.isNotEmpty()) {
-                Text(
-                    name, color = c.text, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(start = if (shownLimit != null) 0.dp else 6.dp, end = if (shownLimit != null) 5.dp else 6.dp),
-                )
-            }
-        }
-    }
-}
-
-/** Size of the limit sign in the bottom pill, as a share of the full sign (large enough to read at a glance). */
+/** Size of the limit sign in the speed pill, as a share of the full sign (large enough to read at a glance). */
 internal const val ROAD_LIMIT_SIGN_SCALE = 0.85f
 
 /** The posted/estimated limit sign (its own TalkBack item: [SpeedSign.description]). */
 @Composable
-private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float, cueScale: Float, cueRing: Boolean, s: Float = 1f) {
+internal fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float, cueScale: Float, cueRing: Boolean, s: Float = 1f) {
     val c = LocalOrbitColors.current
     Box(
         Modifier
@@ -591,155 +354,10 @@ private fun LimitSignBox(shownLimit: SpeedLimit, sign: SpeedSignStyle, k: Float,
 /** Dashes for the ring of an estimated limit, sized to the stroke width. */
 private fun estimateDash(strokePx: Float): PathEffect = PathEffect.dashPathEffect(floatArrayOf(strokePx * 2.2f, strokePx * 1.4f))
 
-/**
- * Vertical trip bar at the right edge, Amap-style: a destination pin at the
- * top, the road ahead coloured by expected speed, the driven part clearly
- * dimmed behind a visible position marker, so the split between done and to-go
- * reads at a glance. Richer than the old quiet dot-and-track, but still a
- * single static canvas — drawn once per fix, nothing loops — so it stays
- * battery-safe and reads premium rather than garish.
- * Port of apps/web/src/ui/ProgressRail.tsx.
- *
- * The rail is the whole trip: [before] metres driven on its earlier routes (reroutes, legs
- * after a stop) sit under this route's [runs], and [fraction] counts them as driven
- * (nav/TripProgress), so a reroute never sends the marker back to the bottom.
- */
-@Composable
-fun ProgressRail(runs: List<SpeedRun>, length: Double, fraction: Float, modifier: Modifier = Modifier, before: Double = 0.0) {
-    val c = LocalOrbitColors.current
-    val pct = org.orbitmaps.app.nav.TripProgress.percent(fraction)
-    Canvas(
-        modifier
-            .width(28.dp)
-            .fillMaxHeight()
-            .semantics { contentDescription = "$pct percent of the trip driven" },
-    ) {
-        val trackW = 7.dp.toPx()
-        val x = size.width - trackW - 4.dp.toPx()
-        val cx = x + trackW / 2
-        // A destination pin crowns the rail; the track starts below its point.
-        val pinR = 6.dp.toPx()
-        val pinCy = pinR + 1.dp.toPx()
-        val pinTip = pinCy + pinR * 1.7f
-        val top = pinTip + 3.dp.toPx()
-        val bottom = size.height - 6.dp.toPx()
-        val h = (bottom - top).coerceAtLeast(1f)
-        val trackPath = Path().apply { addRoundRect(RoundRect(x, top, x + trackW, bottom, CornerRadius(trackW / 2))) }
-        val doneY = bottom - fraction.coerceIn(0f, 1f) * h
-
-        // Recessed track: a quiet dark fill and a hairline rim.
-        drawPath(trackPath, Color(0x40141A26))
-        // The whole trip: [before] metres of earlier routes (driven), then this route's runs on top.
-        val offset = org.orbitmaps.app.nav.TripProgress.total(before, 0.0)
-        val total = org.orbitmaps.app.nav.TripProgress.total(before, length).takeIf { it > 0 } ?: 1.0
-        clipPath(trackPath) {
-            // The road ahead, coloured by expected speed, at near-full strength so it stands out.
-            for (r in runs) {
-                val y0 = bottom - ((offset + r.end) / total).toFloat().coerceIn(0f, 1f) * h
-                val y1 = bottom - ((offset + r.start) / total).toFloat().coerceIn(0f, 1f) * h
-                drawRect(Color(r.color), Offset(x, y0), Size(trackW, (y1 - y0).coerceAtLeast(0.5f)), alpha = 0.95f)
-            }
-            // Driven part: a flat, clearly dimmer slate grey so the done/to-go split is obvious.
-            drawRect(Color(0xFF3A434E), Offset(x, doneY), Size(trackW, bottom - doneY))
-            // A thin seam at the split, so the eye catches exactly how far is left.
-            drawRect(Color(0x66FFFFFF), Offset(x, doneY - 0.75.dp.toPx()), Size(trackW, 1.5.dp.toPx()))
-        }
-        drawPath(trackPath, Color(0x1FFFFFFF), style = Stroke(1.dp.toPx()))
-
-        // Destination pin: a rose teardrop with a white eye, a soft shadow grounding it.
-        val pin = Path().apply {
-            addOval(androidx.compose.ui.geometry.Rect(cx - pinR, pinCy - pinR, cx + pinR, pinCy + pinR))
-            moveTo(cx - pinR * 0.62f, pinCy + pinR * 0.55f)
-            lineTo(cx, pinTip)
-            lineTo(cx + pinR * 0.62f, pinCy + pinR * 0.55f)
-            close()
-        }
-        drawPath(Path().apply { addPath(pin, Offset(0.6.dp.toPx(), 0.8.dp.toPx())) }, Color(0x44000000))
-        drawPath(pin, c.destination)
-        drawCircle(Color.White, pinR * 0.42f, Offset(cx, pinCy))
-
-        // Position marker at the driven point: a larger accent disc with a white rim that reads over either side.
-        val mr = 5.5.dp.toPx()
-        drawCircle(Color(0x66000000), mr + 0.6.dp.toPx(), Offset(cx, doneY + 0.6.dp.toPx()))
-        drawCircle(Color.White, mr, Offset(cx, doneY))
-        drawCircle(c.accent, mr - 1.9.dp.toPx(), Offset(cx, doneY))
-    }
-}
-
 /** What TalkBack says for the trip pill's numbers. */
 object TripPillText {
     fun spoken(distance: String, timeLeft: String, eta: String, simulated: Boolean): String =
         "$distance and $timeLeft to go, arriving at $eta" + if (simulated) ", simulated" else ""
-}
-
-/** Floating trip pill: end button, distance and time left, arrival clock, voice and simulator controls. */
-@Composable
-fun TripPill(
-    hud: HudState?,
-    units: Units,
-    arrived: Boolean,
-    /** Voice, Alerts only or Mute: a tap on the speaker goes to the next ([SoundMode.next]). */
-    sound: org.orbitmaps.app.nav.SoundMode,
-    simulating: Boolean,
-    simSpeed: Int,
-    onEnd: () -> Unit,
-    onSound: (org.orbitmaps.app.nav.SoundMode) -> Unit,
-    onSimSpeed: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    /** Next stop of a trip with stops, "Next stop 2 of 3 - Cafe - 14:05" (stops/StopHud); null without stops. */
-    stopLine: String? = null,
-) {
-    val c = LocalOrbitColors.current
-    Frosted(modifier.fillMaxWidth(), RoundedCornerShape(28.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(onClick = onEnd, background = c.dangerFill, description = if (arrived) "Done" else "End navigation") {
-                GlyphIcon(if (arrived) Glyph.CHECK else Glyph.CLOSE, Color.White, 26.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            if (hud != null && !arrived) {
-                val d = units.distance(hud.remainingM)
-                val left = units.duration(hud.remainingS)
-                val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
-                // One TalkBack item; with large text the time left wraps under the distance instead of being cut.
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TripPillText.spoken(d.toString(), left, eta, simulating) + (stopLine?.let { ". $it" } ?: "") }) {
-                    FlowRow(itemVerticalAlignment = Alignment.Bottom) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(d.value, color = c.text, fontSize = cappedSp(24f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(" ${d.unit}", color = c.muted, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
-                            Spacer(Modifier.width(12.dp))
-                        }
-                        Text(left, color = c.text, fontSize = cappedSp(22f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                    Text("Arrive $eta" + if (simulating) " · Simulated" else "", color = c.muted, fontSize = 14.sp)
-                    if (stopLine != null) Text(stopLine, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                }
-            } else {
-                Column(Modifier.weight(1f)) {
-                    Text(if (arrived) "Trip complete" else "Getting the route ready…", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (simulating && !arrived) {
-                val next = when (simSpeed) { 1 -> 2; 2 -> 4; else -> 1 }
-                Box(
-                    Modifier
-                        .minTouchSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(c.inset)
-                        .clickable(onClickLabel = "Change simulation speed") { onSimSpeed(next) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .semantics { contentDescription = "Simulation speed $simSpeed times" },
-                    contentAlignment = Alignment.Center,
-                ) { Text("${simSpeed}×", color = c.text, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1) }
-                Spacer(Modifier.width(8.dp))
-            }
-            RoundButton(onClick = { onSound(sound.next) }, background = c.inset, description = SoundModeUi.description(sound)) {
-                GlyphIcon(SoundModeUi.glyph(sound), c.text, 24.dp)
-            }
-        }
-    }
 }
 
 /**
@@ -1010,161 +628,6 @@ fun AlertChip(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Compass ring around the car: N/E/S/W stay north-locked while the map turns
- * heading-up, and the ring lies flat on the tilted map (rotationX = pitch).
- * With [carRotation] (the car's on-screen turn, as the car sprite uses) an L
- * and an R mark sit inside the ring at the car's left and right sides, so the
- * compass reads against the driver's own left and right. Bearing, pitch and
- * the car's turn are read only in the graphics layer or the draw step, so
- * camera motion redraws this without recomposition.
- */
-@Composable
-fun CompassRing(
-    bearing: State<Float>,
-    pitch: State<Float>,
-    modifier: Modifier = Modifier,
-    carRotation: State<Float>? = null,
-) {
-    val c = LocalOrbitColors.current
-    val ringColor = if (c.night) Color(0xB3E5EDFF) else Color(0xB30F172A)
-    val tick = ringColor.copy(alpha = 0.5f)
-    // Made once per theme, not on every recomposition (the HUD recomposes on each fix).
-    val letter = remember(ringColor) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ringColor.toArgb()
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-    }
-    val north = remember(letter) { Paint(letter).apply { color = 0xFFEF4444.toInt() } }
-    Canvas(
-        modifier
-            .size(150.dp)
-            .graphicsLayer {
-                rotationX = pitch.value
-                rotationZ = -bearing.value
-                cameraDistance = 12f * density
-            },
-    ) {
-        val r = size.minDimension / 2 - 12.dp.toPx()
-        val center = Offset(size.width / 2, size.height / 2)
-        drawCircle(ringColor.copy(alpha = 0.35f), r, center, style = Stroke(width = 1.5.dp.toPx()))
-        for (i in 0 until 36) {
-            if (i % 9 == 0) continue
-            val a = Math.toRadians(i * 10.0)
-            val inner = r - (if (i % 3 == 0) 6.dp.toPx() else 3.dp.toPx())
-            drawLine(
-                tick,
-                Offset(center.x + (kotlin.math.sin(a) * inner).toFloat(), center.y - (kotlin.math.cos(a) * inner).toFloat()),
-                Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat()),
-                strokeWidth = 1.dp.toPx(),
-            )
-        }
-        letter.textSize = 13.dp.toPx()
-        north.textSize = 14.dp.toPx()
-        val nc = drawContext.canvas.nativeCanvas
-        for ((text, deg) in COMPASS_LABELS) {
-            val a = Math.toRadians(deg)
-            val lr = r + 1.dp.toPx()
-            val x = center.x + (kotlin.math.sin(a) * lr).toFloat()
-            val y = center.y - (kotlin.math.cos(a) * lr).toFloat()
-            nc.save()
-            nc.rotate(deg.toFloat(), x, y)
-            nc.drawText(text, x, y + 5.dp.toPx(), if (text == "N") north else letter)
-            nc.restore()
-        }
-    }
-    if (carRotation != null) CompassSides(carRotation, pitch, modifier)
-}
-
-/** The compass ring's letters and their bearings. */
-private val COMPASS_LABELS = listOf("N" to 0.0, "E" to 90.0, "S" to 180.0, "W" to 270.0)
-
-/** Where the car-relative side marks sit, as screen angles clockwise from up. Kept apart for unit tests. */
-object CompassSideMarks {
-    /** Inside the ring: clear of the car body (52–64 dp sprite, ~30 dp wide) and of the N/E/S/W letters. */
-    const val RADIUS_FRACTION = 0.6f
-
-    /** The bright arc on the bezel at each side: half its sweep, and how far inside the ring it runs (clear of the ticks). */
-    const val ARC_HALF_DEG = 16f
-    const val ARC_INSET_DP = 9f
-
-    /** The L and R marks for a car turned [carRotationDeg] on screen: at its left and right sides. */
-    fun angles(carRotationDeg: Float): List<Pair<String, Float>> =
-        listOf("L" to left(carRotationDeg), "R" to right(carRotationDeg))
-
-    /** The L mark's angle ([angles] without a list: the marks are drawn on every camera frame). */
-    fun left(carRotationDeg: Float): Float = norm(carRotationDeg - 90f)
-
-    /** The R mark's angle. */
-    fun right(carRotationDeg: Float): Float = norm(carRotationDeg + 90f)
-
-    private fun norm(deg: Float): Float = ((deg % 360f) + 360f) % 360f
-}
-
-/**
- * The L/R marks of [CompassRing], drawn in the ring's own hand: no filled
- * badge, a short bright arc on the bezel just inside the ticks at each side of
- * the car, and an upright letter in the ring's colour between it and the car,
- * on the same tilted plane as the ring. They follow the car's on-screen turn
- * (heading-up: fixed beside it; north-up: turning with it).
- */
-@Composable
-private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifier: Modifier) {
-    val c = LocalOrbitColors.current
-    val ink = if (c.night) Color(0xFFE5EDFF) else Color(0xFF0F172A)
-    val halo = if (c.night) 0x99000000.toInt() else 0x99FFFFFF.toInt()
-    // Re-made only when the theme's ink changes (day/night), not per recomposition or frame.
-    val glyph = remember(ink) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ink.copy(alpha = 0.92f).toArgb()
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-    }
-    Canvas(
-        modifier
-            .size(150.dp)
-            .graphicsLayer {
-                rotationX = pitch.value
-                cameraDistance = 12f * density
-            },
-    ) {
-        val ringR = size.minDimension / 2 - 12.dp.toPx()
-        val arcR = ringR - CompassSideMarks.ARC_INSET_DP.dp.toPx()
-        val r = ringR * CompassSideMarks.RADIUS_FRACTION
-        val center = Offset(size.width / 2, size.height / 2)
-        val half = CompassSideMarks.ARC_HALF_DEG
-        glyph.textSize = 11.dp.toPx()
-        glyph.setShadowLayer(2.dp.toPx(), 0f, 0f, halo)
-        val nc = drawContext.canvas.nativeCanvas
-        val arcInk = ink.copy(alpha = 0.85f)
-        val arcTopLeft = Offset(center.x - arcR, center.y - arcR)
-        val arcSize = Size(2 * arcR, 2 * arcR)
-        val arcStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-        // Redrawn on every camera frame (the car's turn is read here): no list per frame.
-        val turn = carRotation.value
-        for (side in 0..1) {
-            val text = if (side == 0) "L" else "R"
-            val deg = if (side == 0) CompassSideMarks.left(turn) else CompassSideMarks.right(turn)
-            // Compose arcs start at 3 o'clock; screen angles here are clockwise from up.
-            drawArc(
-                arcInk,
-                startAngle = deg - 90f - half,
-                sweepAngle = 2 * half,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = arcStroke,
-            )
-            val a = Math.toRadians(deg.toDouble())
-            val p = Offset(center.x + (kotlin.math.sin(a) * r).toFloat(), center.y - (kotlin.math.cos(a) * r).toFloat())
-            nc.drawText(text, p.x, p.y + 4.dp.toPx(), glyph)
-        }
-    }
-}
-
-/**
  * What a tap on the compass does, kept apart from Compose so the toggle is
  * unit-tested. Amap's orientation control switches the map between heading-up
  * and north-up; Orbit navigates heading-up, so the tap toggles a north-up
@@ -1192,14 +655,17 @@ object CompassReset {
      * [northUpMode] the current north-up follow flag. While following the tap
      * toggles north-up/heading-up and keeps following; browsing (or panned
      * away) it simply points the map north and never flips the follow flag.
+     * Panned away during a drive ([driving]; the compass shows only then, or
+     * while held north-up) it points the map north and holds north-up, so
+     * re-centering follows north-up and the compass offers heading-up again.
      */
-    fun onTap(currentBearingDeg: Double, courseDeg: Double, following: Boolean, northUpMode: Boolean): Action {
+    fun onTap(currentBearingDeg: Double, courseDeg: Double, following: Boolean, northUpMode: Boolean, driving: Boolean = false): Action {
         if (following) {
             val next = !northUpMode
             val already = if (next) isNorthUp(currentBearingDeg) else abs(angleDelta(currentBearingDeg, courseDeg)) <= HEADING_EPS_DEG
             return Action(next, if (already) null else if (next) 0.0 else courseDeg)
         }
-        return Action(northUpMode = false, easeToBearingDeg = if (isNorthUp(currentBearingDeg)) null else 0.0)
+        return Action(northUpMode = driving, easeToBearingDeg = if (isNorthUp(currentBearingDeg)) null else 0.0)
     }
 }
 
