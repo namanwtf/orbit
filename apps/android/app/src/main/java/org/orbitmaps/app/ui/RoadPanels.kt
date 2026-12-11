@@ -44,25 +44,6 @@ import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
-/** Speed camera ahead; red when speeding toward it. */
-@Composable
-fun CameraChip(alert: CameraAlert, units: Units, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    val d = units.distance(alert.distance)
-    val limit = alert.limit?.let { RoadAhead.cameraLimitText(it, units.speedUnit) }
-    val text = "Speed camera in $d" + (limit?.let { " · $it" } ?: "")
-    Frosted(modifier.widthIn(max = 280.dp), RoundedCornerShape(16.dp), tint = if (alert.speeding) c.dangerFill else null) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 9.dp).semantics(mergeDescendants = true) { contentDescription = text },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlyphIcon(Glyph.CAMERA, if (alert.speeding) Color.White else c.dangerInk, 20.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(text, color = if (alert.speeding) Color.White else c.text, style = tabularFigures(), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
 /**
  * The camera edge pulse as a stepped animation: a triangle wave between
  * [MIN] and [MAX] alpha over [PERIOD_MS], sampled at most every [FRAME_MS]

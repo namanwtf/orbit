@@ -1,23 +1,12 @@
 package org.orbitmaps.app.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,9 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,7 +28,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.features.ZoneTracker
@@ -211,75 +197,13 @@ object SpeedText {
 
     /** What the speed panel reads as one item inside a zone. */
     fun zonePanel(speed: Int, z: ZoneTracker.Shown, units: Units): String =
-        "Speed $speed ${units.speedUnit}. Average speed check: average ${average(z.averageKmh, units)}" +
+        "Speed $speed ${units.speedUnit}. " + zoneLine(z, units)
+
+    /** The zone part alone, for the speed pill's small text: "Average speed check: average 26 km/h, 1.2 km left". */
+    fun zoneLine(z: ZoneTracker.Shown, units: Units): String =
+        "Average speed check: average ${average(z.averageKmh, units)}" +
             (if (z.averageKmh != null) " ${units.speedUnit}" else "") + (if (z.over) ", over the limit" else "") +
             ", ${units.distance(z.leftM)} left"
-}
-
-/**
- * The small pill by the speed bubble: the next speed camera (from 1.5 km
- * until the camera chip takes over at 800 m) or limit change ahead, as
- * "80 | 885 m" with a camera icon or a small round sign.
- */
-@Composable
-fun CalloutPill(c: Callout, units: Units, modifier: Modifier = Modifier) {
-    val colors = LocalOrbitColors.current
-    val number = SpeedText.calloutNumber(c, units)
-    Frosted(modifier.widthIn(max = 200.dp), RoundedCornerShape(14.dp)) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 5.dp).semantics(mergeDescendants = true) { contentDescription = SpeedText.callout(c, units) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (c.kind == Callout.Kind.CAMERA) {
-                GlyphIcon(Glyph.CAMERA, colors.dangerInk, 18.dp)
-                if (number.isNotEmpty()) Spacer(Modifier.width(5.dp))
-            } else {
-                // A small ring like the sign's, so the number reads as a limit.
-                Box(Modifier.size(9.dp).clip(CircleShape).border(2.dp, Color(0xFFDC2626), CircleShape))
-                Spacer(Modifier.width(5.dp))
-            }
-            if (number.isNotEmpty()) Text(number, color = colors.text, style = tabularFigures(), fontSize = cappedSp(16f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
-            Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 16.dp).background(colors.line))
-            Text(units.distance(c.distanceM).toString(), color = colors.muted, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-    }
-}
-
-/**
- * Inside an average-speed zone the speed bubble grows into this panel: the
- * current speed (red over the limit), the average in the zone so far (red
- * when it is over the zone's limit) and the distance left to its end.
- */
-@Composable
-fun ZoneSpeedPanel(speed: Int, over: Boolean, zone: ZoneTracker.Shown, units: Units, scale: Float, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    // At most 190 dp wide (HudLayoutTest checks that much fits next to the map buttons).
-    Frosted(modifier.widthIn(max = 190.dp), RoundedCornerShape(22.dp)) {
-        Row(
-            Modifier.padding(6.dp).clearAndSetSemantics { contentDescription = SpeedText.zonePanel(speed, zone, units) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                Modifier.size(56.dp * scale).clip(CircleShape).background(if (over) c.dangerFill else c.inset),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text("$speed", color = if (over) Color.White else c.text, style = tabularFigures(), fontSize = cappedSp(21f, FontScaleCap.SIGNS), fontWeight = FontWeight.Bold, lineHeight = cappedSp(21f, FontScaleCap.SIGNS), maxLines = 1)
-                Text(units.speedUnit, color = if (over) Color.White else c.muted, fontSize = cappedSp(10f, FontScaleCap.SIGNS), lineHeight = cappedSp(11f, FontScaleCap.SIGNS), maxLines = 1)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(end = 8.dp)) {
-                Text("Average", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), maxLines = 1)
-                Text(
-                    SpeedText.average(zone.averageKmh, units),
-                    color = if (zone.over) c.dangerInk else c.text, style = tabularFigures(),
-                    fontSize = cappedSp(19f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1,
-                )
-                Text("Left", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), maxLines = 1)
-                Text(units.distance(zone.leftM).toString(), color = c.text, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-        }
-    }
 }
 
 /**
