@@ -131,12 +131,13 @@ class DriveScreenTest {
     // ---- Map buttons ----------------------------------------------------------------------
 
     @Test
-    fun followingHeadingUpShowsOnlyOverviewAndSound() {
-        assertEquals(DriveButtons.Shown(locate = false, compass = false, search = false), DriveButtons.of(following = true, overview = false, northUp = false))
+    fun followingHeadingUpKeepsSearchAndTheCompassAsBefore() {
+        // Before the calmer redesign: overview, compass, search and sound while following; nothing is hidden.
+        assertEquals(DriveButtons.Shown(locate = false, compass = true, search = true), DriveButtons.of(following = true, overview = false, northUp = false))
     }
 
     @Test
-    fun panningBringsBackSearchCompassAndRecenter() {
+    fun panningAddsRecenterBesideSearchAndTheCompass() {
         assertEquals(DriveButtons.Shown(locate = true, compass = true, search = true), DriveButtons.of(following = false, overview = false, northUp = false))
     }
 
@@ -146,12 +147,14 @@ class DriveScreenTest {
         assertTrue(s.compass)
         assertFalse(s.locate)
         assertEquals("Follow your heading", DriveButtons.compassLabel(following = true, northUp = true))
+        assertEquals("Reset map to north", DriveButtons.compassLabel(following = true, northUp = false))
         assertEquals("Reset map to north", DriveButtons.compassLabel(following = false, northUp = true))
     }
 
     @Test
     fun theOverviewOffersSearchAlongTheRoute() {
         assertEquals(DriveButtons.Shown(locate = false, compass = false, search = true), DriveButtons.of(following = false, overview = true, northUp = false))
+        assertEquals(DriveButtons.Shown(locate = false, compass = false, search = true), DriveButtons.of(following = true, overview = true, northUp = false))
     }
 
     @Test

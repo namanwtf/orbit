@@ -1,6 +1,11 @@
 package org.orbitmaps.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,9 +19,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -30,6 +42,7 @@ import org.orbitmaps.app.nav.SpeedAlerts
 import org.orbitmaps.app.nav.SpeedLimit
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
+import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
 
 /** The size of the current-speed disc in the speed pill (dp, before the font-scale growth) and its digits (sp). */
@@ -44,10 +57,40 @@ object SpeedPill {
     /**
      * The small text after the limit sign: inside an average-speed zone the
      * average so far and the distance left ("avg 26" over "1.2 km left"), else
-     * the next posted limit change ahead ("50 in" over "500 m"). A camera ahead
-     * is not shown here: it is a note above the pill ([DriveNotes]).
+     * the next posted limit change ahead ("50 in" over "500 m"), else the trip's
+     * average speed so far ("avg 46" over "this trip"; over the limit the
+     * pill's [OverRows] carry it instead). A camera ahead is not shown here: it
+     * is a note above the pill ([DriveNotes]).
      */
     data class Secondary(val top: String, val bottom: String, val spoken: String, val over: Boolean = false)
+
+    /** One value over its label in the over-limit rows, with what TalkBack says for it. */
+    data class OverRow(val value: String, val label: String, val spoken: String)
+
+    /** The over-limit rows: the trip's average speed and the distance left, as the old speed circle grew them. */
+    data class OverRows(val average: OverRow, val remaining: OverRow)
+
+    /**
+     * Over the limit ([over], which is [redFill]: posted limit, live fix) and outside an average-speed
+     * zone, the pill grows two quiet rows, as the old speed circle did ("Avg Speed" and "Rem. Dist."):
+     * the trip's average ("—" before there is one) and the distance left on the route ([remainingM]; "—"
+     * without a route, as in free drive). Null otherwise.
+     */
+    fun overRows(over: Boolean, zone: ZoneTracker.Shown?, drivenM: Double, tripTimeS: Double, remainingM: Double?, units: Units): OverRows? {
+        if (!over || zone != null) return null
+        val avg = SpeedCluster.averageMps(drivenM, tripTimeS)
+        val rem = remainingM?.let { units.distance(it) }
+        return OverRows(
+            OverRow(
+                avg?.let { "${units.speed(it)} ${units.speedUnit}" } ?: "—", "Avg speed",
+                avg?.let { SpeedCluster.averageSpoken(it, units) } ?: "Average speed not available yet",
+            ),
+            OverRow(
+                rem?.toString() ?: "—", "Remaining",
+                rem?.let { "Distance remaining ${it.spoken()}" } ?: "Distance remaining not available",
+            ),
+        )
+    }
 
     /**
      * The speed disc turns red (white digits) only for [SpeedAlerts.red]: over a
@@ -57,7 +100,11 @@ object SpeedPill {
      */
     fun redFill(alerts: SpeedAlerts, live: Boolean): Boolean = alerts.red && live
 
-    fun secondary(zone: ZoneTracker.Shown?, callout: Callout?, units: Units): Secondary? {
+    /**
+     * [averageMps]: the trip's average speed so far (SpeedCluster.averageMps), null before there is one;
+     * [over]: the speed disc is red ([redFill]), so the [overRows] show the average.
+     */
+    fun secondary(zone: ZoneTracker.Shown?, callout: Callout?, units: Units, averageMps: Double? = null, over: Boolean = false): Secondary? {
         if (zone != null) {
             return Secondary(
                 top = "avg ${SpeedText.average(zone.averageKmh, units)}",
@@ -66,12 +113,23 @@ object SpeedPill {
                 over = zone.over,
             )
         }
-        val change = callout?.takeIf { it.kind == Callout.Kind.LIMIT && it.limit != null } ?: return null
+        val change = callout?.takeIf { it.kind == Callout.Kind.LIMIT && it.limit != null }
+        if (change == null) {
+            val avg = averageMps?.takeIf { !over } ?: return null
+            return Secondary(top = "avg ${units.speed(avg)}", bottom = "this trip", spoken = SpeedCluster.averageSpoken(avg, units))
+        }
         return Secondary(
             top = "${SpeedText.calloutNumber(change, units)} in",
             bottom = units.distance(change.distanceM).toString(),
             spoken = SpeedText.callout(change, units),
         )
+    }
+
+    /** How full the arc round the speed disc is (the old speed ring's arc): 0 without a live fix. */
+    fun arc(speed: Int?, limit: SpeedLimit?, units: Units): Float {
+        if (speed == null) return 0f
+        val shown = limit?.takeIf { SpeedSign.shouldShow(it) }
+        return SpeedCluster.arcFraction(speed, SpeedCluster.speedCap(shown?.let { SpeedSign.inUnit(it, units.speedUnit) }, units.speedUnit == "mph"))
     }
 
     /** What TalkBack says for the speed disc; [speed] null without a live fix. */
@@ -81,7 +139,8 @@ object SpeedPill {
 
 /**
  * The one speed pill, bottom-left above the trip bar: the current speed in a
- * disc (red with white digits over a signposted limit), the limit sign (dashed
+ * disc (red with white digits over a signposted limit) whose rim fills with
+ * speed up to the limit as the old speed ring's arc did, the limit sign (dashed
  * for an estimate; shown a little larger for a few seconds after it changes)
  * and, when there is one, [secondary]. Each part is its own TalkBack item, as
  * the speed circle, the limit sign and the callout were.
@@ -103,6 +162,8 @@ fun DriveSpeedPill(
     modifier: Modifier = Modifier,
     /** The limit just changed: the sign shows it large for a few seconds (a ring instead with reduced motion). */
     limitCue: Boolean = false,
+    /** Over the limit: the average-speed and distance-left rows ([SpeedPill.overRows]), grown in one eased move. */
+    overRows: SpeedPill.OverRows? = null,
 ) {
     val c = LocalOrbitColors.current
     val k = FontScaleCap.signScale(LocalDensity.current.fontScale)
@@ -110,7 +171,9 @@ fun DriveSpeedPill(
     val cueScale by animateFloatAsState(if (limitCue && !still) 1.08f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
     val speed = if (live) units.speed(speedMps) else null
-    Frosted(modifier, RoundedCornerShape(percent = 50)) {
+    // A full pill while it is one row; a softer corner once the over-limit rows have grown under it.
+    Frosted(modifier, RoundedCornerShape(if (overRows != null) 34.dp else 50.dp)) {
+      Column {
         Row(
             Modifier.padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -121,6 +184,7 @@ fun DriveSpeedPill(
                     .size(SPEED_DISC_DP.dp * k)
                     .clip(CircleShape)
                     .background(if (over) c.dangerFill else c.inset)
+                    .drawBehind { speedArc(SpeedPill.arc(speed, limit, units), over, c.text, c.muted) }
                     .clearAndSetSemantics { contentDescription = SpeedPill.speedSpoken(speed, units.speedUnit, over) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -153,5 +217,51 @@ fun DriveSpeedPill(
                 }
             }
         }
+        // Over the limit: the rows grow under the speed (one eased move, a snap with reduced motion; no loop).
+        AnimatedVisibility(
+            visible = overRows != null,
+            enter = expandVertically(OrbitMotion.spec(still)) + fadeIn(OrbitMotion.spec(still)),
+            exit = shrinkVertically(OrbitMotion.spec(still)) + fadeOut(OrbitMotion.spec(still)),
+        ) {
+            // Kept while it eases away, so the rows do not empty before they have gone.
+            val rows = remember { arrayOfNulls<SpeedPill.OverRows>(1) }
+            if (overRows != null) rows[0] = overRows
+            rows[0]?.let { r ->
+                Row(
+                    Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp, top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    OverRowItem(r.average)
+                    OverRowItem(r.remaining)
+                }
+            }
+        }
+      }
     }
+}
+
+/** One value over its small label in the over-limit rows; its own TalkBack item. */
+@Composable
+private fun OverRowItem(row: SpeedPill.OverRow) {
+    val c = LocalOrbitColors.current
+    Column(Modifier.clearAndSetSemantics { contentDescription = row.spoken }) {
+        Text(row.value, color = c.text, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(row.label, color = c.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * The rim of the speed disc: a faint track and an arc from the top, clockwise,
+ * [fraction] of the way round, in a soft text ink (white on the red disc; green
+ * is kept for the minutes left). One static drawing per fix, nothing animates.
+ */
+private fun DrawScope.speedArc(fraction: Float, over: Boolean, ink: Color, muted: Color) {
+    val stroke = 3.dp.toPx()
+    val inset = stroke / 2 + 1.dp.toPx()
+    val topLeft = Offset(inset, inset)
+    val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
+    drawArc(if (over) Color.White.copy(alpha = 0.3f) else muted.copy(alpha = 0.25f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+    val sweep = 360f * fraction.coerceIn(0f, 1f)
+    if (sweep > 0f) drawArc(if (over) Color.White else ink.copy(alpha = 0.55f), -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
 }

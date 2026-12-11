@@ -56,7 +56,6 @@ import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.LimitChangeDetector
-import org.orbitmaps.app.nav.OverGlow
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.stops.StopHud
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -225,22 +224,25 @@ fun NavigationOverlay(
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
     // A mapped railway level crossing ahead (nav/RailCrossingWatch): a note above the speed pill.
     val railAheadM = hud?.let { h -> nav.nextRailCrossing?.let { it.at - h.travelled } }?.takeIf { it > 0 }
-    // The one note above the speed pill (ui/DriveNotes): the nearest of the camera, the start of an
-    // average-speed check, the railway crossing and the speed breakers ahead.
+    // The notes above the speed pill (ui/DriveNotes), nearest next to it: the camera within reach and the one
+    // further ahead, the start of an average-speed check, the railway crossing, the speed breakers, and a limit
+    // change while an average-speed check holds the pill's small text.
     val zones = remember(features) { org.orbitmaps.app.features.SpeedZones.along(features) }
     val zoneAhead = if (hud != null && nav.mode.motorised) DriveNotes.nextZoneStart(zones, hud.travelled) else null
-    val note = DriveNotes.pick(
-        cameraAlert?.let { DriveNotes.camera(it, units) } ?: DriveNotes.farCamera(nav.alerts.callout, units),
+    val notes = DriveNotes.ordered(
+        cameraAlert?.let { DriveNotes.camera(it, units) },
+        DriveNotes.farCamera(nav.alerts.callout, units),
         railAheadM?.let { DriveNotes.rail(it, units) },
         nav.speedBreakers?.let { DriveNotes.breaker(it, units) },
         if (zoneAhead != null && hud != null) DriveNotes.zoneStart(zoneAhead, hud.travelled, units) else null,
+        DriveNotes.limitChange(nav.alerts.callout, inZone = nav.alerts.zone != null, units),
     )
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
     // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
     // Well over an estimated limit: the softer amber edge, one sweep.
     val alerts = nav.alerts
-    if (alerts.glow != OverGlow.NONE) OverSpeedGlow(animate = !frost.saver && !LocalReduceMotion.current, estimated = alerts.glow == OverGlow.ESTIMATED)
+    DriveOverSpeedGlow(alerts, batterySaver = frost.saver, reduceMotion = LocalReduceMotion.current)
     // A new limit: the sign shows it large for a few seconds.
     var limitCue by remember { mutableStateOf(false) }
     LaunchedEffect(alerts.limitSeq) {
@@ -376,6 +378,9 @@ fun NavigationOverlay(
             )
         },
         pill = {
+          // The road being driven, in a small pill centred just above the trip bar (ui/RoadNamePill).
+          Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            RoadNamePill(hud?.road, Modifier.hudOrder(HudOrder.ROAD_LIMIT))
             if (overview) {
                 OverviewSheet(
                     hud = hud,
@@ -404,25 +409,28 @@ fun NavigationOverlay(
                     stopLine = stopLine,
                 )
             }
+          }
         },
         attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
-        // The trip's progress is the line along the trip bar's top edge now, so the right-edge rail is not drawn
-        // (HudLayout(rail = false)); the speed sits in the one speed pill, in the roadLimit slot.
-        rail = {},
+        // The trip's progress strip down the right edge (also the thin line on the trip bar), off while the
+        // satellite panel spans the screen; the speed sits in the one speed pill, in the roadLimit slot.
+        rail = { DriveRail(route, nav.progressBeforeM, hud?.remainingM, hidden = gpsDetails, Modifier.hudOrder(HudOrder.RAIL)) },
         speed = {},
         roadLimit = {
-            Column(Modifier.hudOrder(HudOrder.ROAD_LIMIT), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // One hazard note at a time, directly above the speed pill.
-                if (note != null) DriveNoteView(note)
+            NotesAbovePill(notes, Modifier.hudOrder(HudOrder.ROAD_LIMIT)) {
                 val limit = hud?.shownSpeedLimit
                 Box {
                     // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
                     val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
+                    val red = SpeedPill.redFill(alerts, live)
                     DriveSpeedPill(
                         nav.speed, units, limit, RoadSigns.speedSign(country),
-                        over = SpeedPill.redFill(alerts, live), live = live,
-                        secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units),
+                        over = red, live = live,
+                        // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
+                        secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(nav.drivenM, nav.tripTimeS), red),
                         limitCue = limitCue,
+                        // Over the limit: the average speed and the distance left grow under it, as before.
+                        overRows = SpeedPill.overRows(red, alerts.zone, nav.drivenM, nav.tripTimeS, SpeedCluster.remainingM(hud?.routeLength, hud?.travelled), units),
                     )
                     // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
                     SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
@@ -437,7 +445,7 @@ fun NavigationOverlay(
         },
         buttons = {
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
-                // Overview and sound always; the others only when the map is panned (ui/DriveButtons).
+                // As before the calmer redesign: overview, search, compass and sound; re-center once panned (ui/DriveButtons).
                 val shown = DriveButtons.of(following, overview, northUp)
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
@@ -547,7 +555,7 @@ private fun HudScaffold(
     wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density
-    val rules = remember(density) { HudLayout(density, rail = false) }
+    val rules = remember(density) { HudLayout(density) }
     val reserve = remember { IntArray(1) }
     val stackContent: @Composable () -> Unit = { stack { reserve[0] } }
     Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stackContent, roadLimit), modifier = modifier) { m, c ->

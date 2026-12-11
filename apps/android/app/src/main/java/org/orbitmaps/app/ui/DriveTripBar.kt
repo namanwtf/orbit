@@ -36,19 +36,21 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
 /**
  * Which round map buttons the drive screen shows, kept apart from Compose so
- * it is unit-tested. Overview and sound always; the rest only when they are
- * needed, so the map stays clear while the car is followed heading-up:
- * re-center, search along the route and the compass once the map has been
- * panned, search in the overview too, and the compass while the follow is
- * held north-up (the one way back to heading-up).
+ * it is unit-tested. As before the calmer redesign, nothing that was always
+ * there is hidden: overview, search along the route and sound always; the
+ * compass whenever the map is not in the route overview (following, and also
+ * once the map is panned, where it points the map north for the re-center);
+ * re-center once the map has been panned, the one time it has something to do.
+ * [northUp] no longer changes which buttons show, only the compass's words.
  */
 object DriveButtons {
     data class Shown(val locate: Boolean, val compass: Boolean, val search: Boolean)
 
+    @Suppress("UNUSED_PARAMETER")
     fun of(following: Boolean, overview: Boolean, northUp: Boolean): Shown = Shown(
         locate = !following && !overview,
-        compass = !overview && (!following || northUp),
-        search = overview || !following,
+        compass = !overview,
+        search = true,
     )
 
     /** While following north-up the compass goes back to heading-up; otherwise it points the map north. */
