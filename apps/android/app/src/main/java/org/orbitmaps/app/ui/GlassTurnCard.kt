@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +30,9 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -39,10 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.location.SatCount
+import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.ui.theme.LocalFrost
@@ -52,6 +58,8 @@ import org.orbitmaps.app.ui.theme.NightColors
 import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
 import org.orbitmaps.app.ui.theme.saver
+import org.orbitmaps.guidance.phrasing.EnglishPhrasebook
+import org.orbitmaps.guidance.phrasing.roadKindTail
 
 /**
  * The dark glass inks of the drive screen's turn card and satellite panel, as in
@@ -79,6 +87,27 @@ object GlassInk {
     val line = Color(0x2994A3B8)
 }
 
+/** The anchored turn card's own colours: one dark card by day and by night. */
+object TurnCardInk {
+    /** The card, opaque (the notification tile's dark, [NotificationTile.FILL]); also behind the status bar. */
+    val fill = Color(NotificationTile.FILL)
+
+    /** The well the junction picture sits in: a shade lighter than the card. */
+    val well = Color(0xFF162033)
+
+    /** The route's colour on the dark card (the map's night indigo): the junction picture's way to take and the reroute glyph. */
+    val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
+
+    /** The GPS line: amber, a caution, never the speeding red. */
+    val gps = Color(0xFFFBBF24)
+}
+
+/** The lane row's inks on the dark card. */
+object LaneOnCard {
+    /** The arrow on the lane to take, on its white chip. */
+    val recommendedInk = TurnCardInk.fill
+}
+
 /**
  * Dark glass in day and night: the content reads the night tokens (glass fill, rim,
  * inks), battery saver's more opaque fill included. The map under it keeps its theme.
@@ -89,7 +118,7 @@ fun DarkGlass(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalOrbitColors provides night, content = content)
 }
 
-/** Pure text of the satellite chip on the turn card, kept apart from Compose so it is unit-tested. */
+/** The satellite chip's words, kept apart from Compose so they are unit-tested. */
 object SatChipText {
     /** The count on the chip: satellites in the fix; a dash while simulating or before the first status. */
     fun count(satellites: SatCount?, simulating: Boolean): String =
@@ -114,28 +143,33 @@ object SatChipText {
 }
 
 /**
- * The turn card of the drive screen: a floating dark glass card, as in the web
- * prototype (apps/web/src/ui/TurnCard.tsx, docs/screenshots/nav-satellites.jpg). One
- * large white maneuver glyph on the left; beside it, stacked, the distance huge and
- * bold with a small unit, the instruction bold below it, the road on its own line and
- * the landmark ("After the HDFC Bank") or walk note under it; the satellite chip at the
- * top right.
- * Below: the countdown bar to the maneuver, the lane strip, and a "Then" pill, and a
- * service-area notice when there is one.
+ * The turn card of the drive screen, anchored to the top edge: one dark card, full width in
+ * portrait, square at the top and rounded at the bottom, its colour carried up behind the status
+ * bar. Day and night alike.
+ *
+ * - The maneuver's own glyph ([ManeuverIcon], about as tall as the distance): forks, slip roads,
+ *   U-turns and roundabouts drawn to their shape, a roundabout's exit number inside its ring.
+ * - Beside it the distance, big with tabular figures, and the road to take, the second-biggest
+ *   text ("Mauritskade"; an unnamed road keeps its words: "onto the service road"). The verb
+ *   ("Turn right") is a small line between them: the arrow and the voice say it already. TalkBack
+ *   reads the full instruction ([TurnCardText.description]).
+ * - The landmark or walk note, the countdown bar, then the lanes ([TurnCardLanes]:
+ *   whenever the step has two or more, the lane to take bright), the "Then" line and a service-area notice.
+ * - The satellite chip at the top right, as before but smaller and quieter: the satellites in the
+ *   fix, and a tap opens or closes the satellite panel. Under it all, the GPS line ([GpsNote]) only
+ *   when the fix is lost, estimated, poor or location is off; a tap on it opens the panel too.
+ * - The junction picture ([JunctionPicture]) at the bottom, when [junction] is given
+ *   ([TurnCardJunction]).
  *
  * While rerouting ([TurnCardMode]) the card shows only "Rerouting…" (or that no route was found)
- * beside a still route glyph, and where to: the old maneuver is for a turn already left behind.
- * Nothing moves meanwhile (battery); the card is the turn card again on the new route's first fix.
+ * beside a still route glyph in the route colour, and where to: the old maneuver is for a turn
+ * already left behind. Nothing moves meanwhile (battery); the card is the turn card again on the
+ * new route's first fix.
  *
- * TalkBack reads the maneuver as one item ("In 300 m, Turn left Main Street"), the
- * lanes, the "Then" pill, and the chip as its own button. [announcement] (see
- * [HudAnnouncer]) sits on the arrow as a polite live region: it changes once per
- * maneuver, so the countdown of the distance is never spoken by itself. The huge
- * distance stops growing at [GlassTurnLayout.DISTANCE_CAP] so the road name keeps its room.
- *
- * The chip is the one way into the satellite panel. [satellites] (the count in the fix,
- * which changes only when the count does) is read only by the chip, so a new count
- * recomposes the chip alone.
+ * [announcement] (see [HudAnnouncer]) sits on the arrow as a polite live region: it changes once per
+ * maneuver, so the countdown of the distance is never spoken by itself. The distance stops growing
+ * at [GlassTurnLayout.DISTANCE_CAP] so the road name keeps its room. [satellites] (a count which
+ * changes only when the count does) is read only by the chip and the GPS line's poor-fix rule.
  */
 @Composable
 fun GlassTurnCard(
@@ -153,19 +187,37 @@ fun GlassTurnCard(
     announcement: String? = null,
     notice: String? = null,
     noticeAnnounced: Boolean = false,
-    /** The junction card is up with its own lane strip: the lanes show there only, not here too. */
-    lanesInJunction: Boolean = false,
     /** A short note about the way ahead on a walk ("Steps ahead"); shown in place of a landmark line. */
     walkNote: String? = null,
     /** While [rerouting]: the last reroute found no route (nav/RerouteStatus). */
     rerouteFailed: Boolean = false,
+    /** The drive's GPS state ([GpsSignal.line]) for the GPS line. */
+    gpsLine: GpsSignal.Line = GpsSignal.Line.NONE,
+    /** The junction picture to hang under the card, when [TurnCardJunction.attached]. */
+    junction: Schematic? = null,
 ) {
     val mode = TurnCardMode.of(hasHud = hud != null, arrived = arrived, rerouting = rerouting, rerouteFailed = rerouteFailed)
+    // The poor-fix rule keeps its state, so a wavering accuracy does not make the line blink.
+    var wasWeak by remember { mutableStateOf(false) }
+    val weak = !simulating && GpsNote.weak(accuracyM, satellites(), wasWeak)
+    SideEffect { wasWeak = weak }
+    val gps = GpsNote.of(gpsLine, simulating, weak, accuracyM) { units.distance(it).toString() }
+        .takeIf { GpsNote.shownWith(it, satellitesOpen) }
+    val barTop = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val shape = RoundedCornerShape(bottomStart = GlassTurnLayout.CORNER_DP.dp, bottomEnd = GlassTurnLayout.CORNER_DP.dp)
     DarkGlass {
-        BoxWithConstraints(modifier.fillMaxWidth()) {
-            // Short of room with large text: leave out the "Then" pill first, then the lanes (TurnCardFit).
+        BoxWithConstraints(
+            modifier
+                .fillMaxWidth()
+                // The card's colour goes on up behind the status bar: the card hangs from the top edge.
+                .drawBehind { if (barTop > 0) drawRect(TurnCardInk.fill, Offset(0f, -barTop.toFloat()), Size(size.width, barTop + 1f)) }
+                .clip(shape)
+                .background(TurnCardInk.fill),
+        ) {
+            // Short of room with large text: leave out the "Then" line first, then the lanes (TurnCardFit).
             val guiding = mode == TurnCardMode.GUIDING
-            val lanesWanted = guiding && hud != null && TurnCardLanes.shown(hud.lanes, lanesInJunction)
+            val lanesWanted = guiding && hud != null &&
+                TurnCardLanes.shown(hud.lanes)
             val fit = TurnCardFit.shown(
                 maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
                 fontScale = LocalDensity.current.fontScale,
@@ -174,54 +226,44 @@ fun GlassTurnCard(
                 lanes = lanesWanted,
                 then = guiding && hud?.then != null,
                 notice = notice != null,
+                junction = guiding && junction != null,
+                gps = gps != null,
             )
-            Frosted(Modifier.fillMaxWidth(), RoundedCornerShape(26.dp)) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        // What is shown may not fit: scroll rather than cut it.
-                        .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                        .padding(start = 10.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
-                ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    // What is shown may not fit: scroll rather than cut it.
+                    .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
                     val chip: @Composable () -> Unit = {
                         SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
                     }
-                    if (mode.rerouting) {
-                        RerouteRow(mode, destination, announcement, chip)
-                        if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
-                        return@Column
-                    }
-                    if (arrived || hud == null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-                                ManeuverIcon(Maneuver("arrive"), GlassInk.ink, 52.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        if (arrived) "You have arrived" else "Starting…", color = GlassInk.ink, fontSize = cappedSp(24f, FontScaleCap.HUD_WORDS),
-                                        fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                    )
-                                    if (!destination.isNullOrBlank()) {
-                                        Text(destination, color = GlassInk.ink2, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                    when {
+                        mode.rerouting -> RerouteRow(mode, destination, announcement, chip)
+                        arrived || hud == null -> StartRow(arrived, destination, chip)
+                        else -> {
+                            TurnRow(hud, units, announcement, walkNote, fit.sub, chip)
+                            Countdown(hud)
+                            if (fit.lanes) {
+                                Spacer(Modifier.height(10.dp))
+                                CardLanes(hud)
                             }
-                            chip()
+                            val then = hud.then
+                            if (fit.then && then != null) {
+                                Spacer(Modifier.height(8.dp))
+                                ThenLine(then)
+                            }
                         }
-                        return@Column
-                    }
-                    TurnRow(hud, units, announcement, walkNote, fit.sub, chip)
-                    Countdown(hud)
-                    if (fit.lanes) {
-                        Spacer(Modifier.height(8.dp))
-                        LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true, estimated = hud.lanesEstimated)
-                    }
-                    val then = hud.then
-                    if (fit.then && then != null) {
-                        Spacer(Modifier.height(8.dp))
-                        ThenPill(then)
                     }
                     if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
+                    if (gps != null) GpsRow(gps, opensPanel = !simulating && !satellitesOpen, onSatellites)
+                }
+                if (fit.junction && junction != null && hud != null) {
+                    JunctionPicture(
+                        junction, JunctionText.description(hud.verb, hud.target, hud.lanes, hud.lanesEstimated),
+                        Modifier.fillMaxWidth().height(TurnCardJunction.HEIGHT_DP.dp).background(TurnCardInk.well),
+                    )
                 }
             }
         }
@@ -229,65 +271,83 @@ fun GlassTurnCard(
 }
 
 /**
- * Arrow, then the stack of the prototype's card: the distance on its own line, huge,
- * with a small unit; the instruction below it; the road below that; the landmark or
- * walk note last. The arrow is one clean glyph, centred against the stack; the chip
- * sits at the top right.
+ * Arrow, then the stack: the distance big with a small unit, the verb small, the road to take
+ * second-biggest, and the landmark or walk note last. The arrow is centred against the stack.
  */
 @Composable
 private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote: String?, showSub: Boolean, chip: @Composable () -> Unit) {
     val d = units.distance(hud.distanceToNext)
     // "After the HDFC Bank" (a landmark near the turn) or the walk note ("Steps in 80 m").
     val sub = walkNote ?: hud.instruction?.landmark
+    val lines = TurnCardText.lines(hud.verb, hud.target, hud.maneuver.roadKind?.let { EnglishPhrasebook.roadKindTail(it) })
     Row(verticalAlignment = Alignment.Top) {
-        Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TurnCardText.description(d.toString(), hud.verb, hud.target, sub) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // No ghost junction branches here: the junction card shows the whole junction.
-            ManeuverIcon(
-                hud.maneuver, GlassInk.ink, GlassTurnLayout.ARROW_DP.dp, junction = false,
-                modifier = Modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    if (announcement != null) contentDescription = announcement
-                },
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                val big = cappedSp(GlassTurnLayout.DISTANCE_SP, GlassTurnLayout.DISTANCE_CAP)
-                Row {
-                    Text(
-                        d.value, color = GlassInk.ink, fontSize = big, fontWeight = FontWeight.ExtraBold, lineHeight = big, maxLines = 1,
-                        style = TightNumbers, modifier = Modifier.alignByBaseline(),
-                    )
-                    Text(
-                        d.unit, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.UNIT_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, modifier = Modifier.padding(start = 4.dp).alignByBaseline(),
-                    )
-                }
+    Row(
+        Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = TurnCardText.description(d.toString(), hud.verb, hud.target, sub) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ManeuverIcon(
+            hud.maneuver, GlassInk.ink, GlassTurnLayout.ARROW_DP.dp, numbered = true,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (announcement != null) contentDescription = announcement
+            },
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            val big = cappedSp(GlassTurnLayout.DISTANCE_SP, GlassTurnLayout.DISTANCE_CAP)
+            Row {
                 Text(
-                    hud.verb, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.INSTRUCTION_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
-                    lineHeight = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 4f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    d.value, color = GlassInk.ink, fontSize = big, fontWeight = FontWeight.ExtraBold, lineHeight = big, maxLines = 1,
+                    style = TightNumbers, modifier = Modifier.alignByBaseline(),
                 )
-                if (hud.target.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        hud.target, color = GlassInk.ink2, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
-                        lineHeight = cappedSp(21f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                // The landmark or walk note, as a small sub-line.
-                if (showSub && !sub.isNullOrBlank()) {
-                    Text(sub, color = GlassInk.muted, fontSize = cappedSp(14f, FontScaleCap.HUD_WORDS), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(
+                    d.unit, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, modifier = Modifier.padding(start = 4.dp).alignByBaseline(),
+                )
+            }
+            lines.small?.let {
+                Spacer(Modifier.height(2.dp))
+                Text(it, color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
+            }
+            lines.big?.let {
+                Text(
+                    it, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+                    lineHeight = cappedSp(GlassTurnLayout.ROAD_SP + 4f, FontScaleCap.HUD_WORDS), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // The landmark or walk note, as a small sub-line.
+            if (showSub && !sub.isNullOrBlank()) {
+                Text(sub, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), maxLines = 2)
             }
         }
-        chip()
+    }
+    chip()
+    }
+}
+
+/** "Starting…" before the first maneuver (or "You have arrived"), with where to. */
+@Composable
+private fun StartRow(arrived: Boolean, destination: String?, chip: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.Top) {
+    Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        ManeuverIcon(Maneuver("arrive"), GlassInk.ink, GlassTurnLayout.REROUTE_GLYPH_DP.dp)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(
+                if (arrived) "You have arrived" else "Starting…", color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
+                fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (!destination.isNullOrBlank()) {
+                Text(destination, color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    chip()
     }
 }
 
 /**
- * The card while rerouting: a still route glyph in the arrow's place, quieter than an arrow, and
+ * The card while rerouting: a still route glyph in the route colour in the arrow's place, and
  * beside it "Rerouting…" (or "Can't find a new route here") with where to under it. No distance,
  * no instruction: those were for the route the car has left. [announcement] (HudAnnouncer: it says
  * "Rerouting" once) stays a polite live region on the glyph, as on the arrow.
@@ -296,79 +356,112 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
 private fun RerouteRow(mode: TurnCardMode, destination: String?, announcement: String?, chip: @Composable () -> Unit) {
     val sub = RerouteCardText.sub(destination)
     Row(verticalAlignment = Alignment.Top) {
-        Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = RerouteCardText.description(mode, destination) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlyphIcon(
-                Glyph.UPDATE, GlassInk.ink2, GlassTurnLayout.REROUTE_GLYPH_DP.dp,
-                modifier = Modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    if (announcement != null) contentDescription = announcement
-                },
+    Row(
+        Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = RerouteCardText.description(mode, destination) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(
+            Glyph.UPDATE, TurnCardInk.route, GlassTurnLayout.REROUTE_GLYPH_DP.dp,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (announcement != null) contentDescription = announcement
+            },
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                RerouteCardText.line(mode), color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
+                fontWeight = FontWeight.ExtraBold, lineHeight = cappedSp(GlassTurnLayout.ROAD_SP + 4f, FontScaleCap.HUD_WORDS),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+            if (sub != null) {
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    RerouteCardText.line(mode), color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 2f, FontScaleCap.HUD_WORDS),
-                    fontWeight = FontWeight.ExtraBold, lineHeight = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 6f, FontScaleCap.HUD_WORDS),
+                    sub, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                if (sub != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        sub, color = GlassInk.muted, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
-                        lineHeight = cappedSp(21f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
-        chip()
+    }
+    chip()
     }
 }
 
-/** What TalkBack says for the turn card's maneuver, kept apart from Compose so it is unit-tested. */
+/** The turn card's words, kept apart from Compose so they are unit-tested. */
 object TurnCardText {
     /**
-     * "In 300 m, Turn left Main Street. After the HDFC Bank": the distance, the instruction,
-     * the road, then the card's sub-line [sub] (a landmark, or a walk note such as "Steps in 80 m"),
-     * which is otherwise not read, since this description replaces the card's own text.
+     * What TalkBack says for the maneuver, "In 300 m, Turn left onto Main Street. After the HDFC Bank":
+     * the distance, the full instruction, then the card's sub-line [sub] (a landmark, or a walk note
+     * such as "Steps in 80 m"), which is otherwise not read, since this description replaces the card's own text.
      */
     fun description(distance: String, verb: String, target: String, sub: String?): String = buildString {
         append("In ").append(distance).append(", ").append(verb)
         if (target.isNotBlank()) append(' ').append(target)
         if (!sub.isNullOrBlank()) append(". ").append(sub)
     }
+
+    /** The card's two word lines: [small] (the verb) and [big] (the road to take, the second-biggest text). */
+    data class Lines(val small: String?, val big: String?)
+
+    /**
+     * The road to take is the big line: a named road without its "onto" ("Mauritskade"), "towards"
+     * kept for a sign's destination, and an unnamed road's whole words ([unnamedTail], the voice's
+     * "onto the service road", "up the flyover"). The verb goes small above it; with no road at all
+     * the verb is the big line.
+     */
+    fun lines(verb: String, target: String, unnamedTail: String?): Lines {
+        val t = target.trim()
+        val v = verb.trim().ifEmpty { null }
+        if (t.isEmpty()) return Lines(null, v)
+        val road = if (unnamedTail != null && t == unnamedTail.trim()) t else t.removePrefix("onto ").trim().ifEmpty { t }
+        return Lines(v, road)
+    }
+
+    /** The "Then" line: "Then turn left", "Then take the 2nd exit". */
+    fun then(verb: String): String {
+        val v = verb.trim()
+        if (v.isEmpty()) return "Then"
+        // "U-turn" keeps its capital; a verb's first word goes lower case after "Then".
+        return "Then " + v.replaceFirstChar { it.lowercaseChar() }
+    }
 }
 
 /**
- * Sizes of the glass turn card, from the prototype screenshot (docs/screenshots/nav-satellites.jpg):
- * the distance about twice the instruction's height, the arrow about as tall as the
- * distance and instruction together.
+ * Sizes of the anchored turn card. Three text sizes: the distance, the road (and the unit), and the
+ * small lines (verb, "Then", notes), none below 13 sp. The arrow is about as tall as the distance.
  */
 object GlassTurnLayout {
-    const val DISTANCE_SP = 54f
-    const val UNIT_SP = 20f
-    const val INSTRUCTION_SP = 22f
-    const val ARROW_DP = 76
+    const val DISTANCE_SP = 48f
+    /** The road to take and the distance's unit: the second-biggest text. */
+    const val ROAD_SP = 22f
+    /** The verb, the "Then" line, the landmark and the notes. */
+    const val SMALL_SP = 15f
+    /** The satellite chip: quieter than before (20 dp glyph, 15 sp count). */
+    const val CHIP_GLYPH_DP = 16
+    const val CHIP_SP = 13f
+    const val ARROW_DP = 64
 
     /** The route glyph in the arrow's place while rerouting: smaller and quieter than an arrow. */
     const val REROUTE_GLYPH_DP = 52
 
-    /** The distance is already huge: it stops growing at 1.2 times its size so the road keeps its room. */
+    /** The distance is already big: it stops growing at 1.2 times its size so the road keeps its room. */
     const val DISTANCE_CAP = 1.2f
 
-    /** Lane cells on the card: a little shorter than the default strip, so the card stays clear of the map. */
+    /** Lane cells on the card. */
     const val LANE_CELL_HEIGHT_DP = 40
+
+    /** The card's rounded bottom corners. */
+    const val CORNER_DP = 22
 }
 
-private val TabularNumbers = TextStyle(fontFeatureSettings = "tnum")
-
-/** The huge distance: tabular figures, the line trimmed to the glyphs so the stack stays compact. */
+/** The big distance: tabular figures, the line trimmed to the glyphs so the stack stays compact. */
 private val TightNumbers = TextStyle(
     fontFeatureSettings = "tnum",
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
 )
+
+/** The chip's count: tabular figures, so the chip keeps its width as the count changes. */
+private val ChipNumbers = TextStyle(fontFeatureSettings = "tnum")
 
 /**
  * The countdown to the maneuver: a bar that depletes as the car nears the turn
@@ -398,24 +491,28 @@ private fun Countdown(hud: HudState) {
     }
 }
 
-/** `.turn-then`: "Then ↱ Turn right" in a quiet pill. */
+/** The lanes across the card, the lane to take bright ([LaneStrip] on the dark card). */
 @Composable
-private fun ThenPill(then: Maneuver) {
-    Row(
-        Modifier
-            .padding(start = 4.dp)
-            .clip(RoundedCornerShape(50))
-            .background(GlassInk.pill)
-            .padding(start = 10.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val size = cappedSp(14f, FontScaleCap.HUD_WORDS)
-        Text("Then", color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(6.dp))
-        ManeuverIcon(then, GlassInk.ink2, 20.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(then.verb(), color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun CardLanes(hud: HudState) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val cell = TurnCardLanes.cellDp(hud.lanes.size, maxWidth.value, hud.lanesEstimated).dp
+        LaneStrip(
+            hud.lanes, hud.maneuver.leftHandTraffic, cellWidth = cell, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp,
+            onGlass = true, estimated = hud.lanesEstimated,
+        )
+    }
+}
+
+/** "Then ↰ turn left": the maneuver right after this one, a small line. */
+@Composable
+private fun ThenLine(then: Maneuver) {
+    Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        ManeuverIcon(then, GlassInk.ink2, 22.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            TurnCardText.then(then.verb()), color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS),
+            fontWeight = FontWeight.SemiBold, maxLines = 2,
+        )
     }
 }
 
@@ -433,20 +530,59 @@ private fun NoticeRow(notice: String, announced: Boolean) {
     ) {
         GlyphIcon(Glyph.SERVICES, GlassInk.ink, 18.dp)
         Spacer(Modifier.width(6.dp))
-        Text(notice, color = GlassInk.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(notice, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /**
- * `.sat-btn`: the satellite icon and the count of satellites in the fix on a rounded
- * brown/orange pill, a little stronger while the panel is open; a tap opens or closes
- * the satellite panel. Reads
- * [satellites] here only, so a new count recomposes the chip and nothing else.
+ * The GPS line ([GpsNote]): shown only while the fix is lost, estimated, poor or location is off.
+ * A polite live region, so TalkBack says it once when it comes; with [opensPanel] a tap opens the
+ * satellite panel.
+ */
+@Composable
+private fun GpsRow(note: GpsNote.Note, opensPanel: Boolean, onSatellites: () -> Unit) {
+    Spacer(Modifier.height(8.dp))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (opensPanel) Modifier.clickable(role = Role.Button, onClick = onSatellites) else Modifier)
+            .minTouchHeight()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = GpsNote.description(note, opensPanel)
+            },
+    ) {
+        GlyphIcon(Glyph.SATELLITE, TurnCardInk.gps, 20.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(note.text, color = TurnCardInk.gps, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
+    }
+}
+
+/**
+ * The status bar over the turn card, kept apart from Compose so it is unit-tested: while the card
+ * hangs from the top edge its dark colour is behind the status bar, so the bar's icons are light,
+ * by day too.
+ */
+object TurnCardBar {
+    /** The turn card is on screen under the status bar: guiding, not arrived, on the map, not shrunk into the mini window. */
+    fun underStatusBar(navigating: Boolean, arrived: Boolean, onMap: Boolean, inPip: Boolean): Boolean =
+        navigating && !arrived && onMap && !inPip
+
+    /** Dark status bar icons (the system's "light status bar"): over the day map only, never over the card. */
+    fun darkIcons(night: Boolean, cardUnderBar: Boolean): Boolean = !night && !cardUnderBar
+}
+
+/**
+ * The satellite chip, smaller and quieter than before: the satellite glyph and the count of
+ * satellites in the fix on a faint amber pill, a little stronger while the panel is open; a tap
+ * opens or closes the satellite panel. Reads [satellites] here, so a new count recomposes the chip.
  */
 @Composable
 private fun SatelliteChip(satellites: () -> SatCount?, simulating: Boolean, accuracyM: Double?, open: Boolean, onClick: () -> Unit) {
     val s = if (simulating) null else satellites()
-    val ink = GlassInk.chipOnInk
     val desc = SatChipText.description(simulating, accuracyM, s, open)
     Row(
         Modifier
@@ -454,15 +590,15 @@ private fun SatelliteChip(satellites: () -> SatCount?, simulating: Boolean, accu
             .clip(RoundedCornerShape(50))
             .background(if (open) GlassInk.chipOn else GlassInk.chip)
             .clickable(onClick = onClick, role = Role.Button)
-            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
             .semantics(mergeDescendants = true) { contentDescription = desc },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(Glyph.SATELLITE, ink, 20.dp)
-        Spacer(Modifier.width(5.dp))
+        GlyphIcon(Glyph.SATELLITE, GlassInk.chipOnInk, GlassTurnLayout.CHIP_GLYPH_DP.dp)
+        Spacer(Modifier.width(4.dp))
         Text(
-            SatChipText.count(s, simulating), color = ink, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
-            maxLines = 1, style = TabularNumbers,
+            SatChipText.count(s, simulating), color = GlassInk.chipOnInk, fontSize = cappedSp(GlassTurnLayout.CHIP_SP, FontScaleCap.HUD_WORDS),
+            fontWeight = FontWeight.Bold, maxLines = 1, style = ChipNumbers,
         )
     }
 }

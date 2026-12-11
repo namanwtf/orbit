@@ -295,11 +295,20 @@ class HudLayoutTest {
     }
 
     @Test
-    fun turnCardAndJunctionSlotSpanTheFullWidthInPortrait() {
+    fun theTurnCardIsAnchoredEdgeToEdgeAtTheTopInPortrait() {
         val f = layout.frame(393f, 803f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
-        assertEquals(393f - 2 * layout.margin, f.turn.w, 0.01f)
-        assertEquals(f.turn.w, f.stack.w, 0.01f)
-        assertEquals(f.turn.x, f.stack.x, 0.01f)
+        // The card runs the full width from the top edge (it draws behind the status bar itself).
+        assertEquals(0f, f.turn.x, 0.01f)
+        assertEquals(0f, f.turn.y, 0.01f)
+        assertEquals(393f, f.turn.w, 0.01f)
+        // The stack under it keeps the screen margins.
+        assertEquals(393f - 2 * layout.margin, f.stack.w, 0.01f)
+        assertEquals(layout.margin, f.stack.x, 0.01f)
+        // In landscape the card stays in its column at the left.
+        val land = layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH)
+        assertEquals(layout.margin, land.turn.x, 0.01f)
+        assertEquals(0f, land.turn.y, 0.01f)
+        assertEquals(layout.turnWidth(803f, 393f), land.turn.w, 0.01f)
     }
 
     /** The turn card's room as NavigationOverlay measures it: the pill first (at most a third of the height), then the card. */
@@ -375,5 +384,24 @@ class HudLayoutTest {
         assertTrue(large > normal)
         // Past the caps only the uncapped sub-line keeps growing.
         assertEquals(TurnCardFit.coreDp(3f, road = true, sub = false), TurnCardFit.coreDp(2f, road = true, sub = false), 0.01f)
+    }
+
+    @Test
+    fun theJunctionPictureGetsTheRoomTheJunctionCardHadBelowTheCard() {
+        val plain = layout.turnMaxHeight(393f, 803f, pillH)
+        val withPicture = layout.turnMaxHeight(393f, 803f, pillH, junction = true)
+        assertEquals(plain + TurnCardFit.JUNCTION_DP, withPicture, 0.01f)
+        // A full card on a common phone keeps everything with the picture: landmark, lanes, "Then",
+        // a notice and the GPS line; nothing is left out.
+        val all = TurnCardFit.shown(withPicture, 1f, road = true, sub = true, lanes = true, then = true, notice = true, junction = true, gps = true)
+        assertEquals(TurnCardFit.Shown(then = true, notice = true, lanes = true, sub = true, scroll = all.scroll, junction = true, gps = true), all)
+        // Without the few-second notice it fits outright, nothing to scroll.
+        val usual = TurnCardFit.shown(withPicture, 1f, road = true, sub = true, lanes = true, then = true, notice = false, junction = true, gps = true)
+        assertEquals(TurnCardFit.Shown(then = true, notice = false, lanes = true, sub = true, scroll = false, junction = true, gps = true), usual)
+        // Never past the room the screen has.
+        val room = 500f - 2 * layout.margin - pillH
+        assertTrue(layout.turnMaxHeight(393f, 500f, pillH, junction = true) <= room)
+        // Landscape: the column's whole height, with or without it.
+        assertEquals(layout.turnMaxHeight(803f, 393f, pillH), layout.turnMaxHeight(803f, 393f, pillH, junction = true), 0.01f)
     }
 }

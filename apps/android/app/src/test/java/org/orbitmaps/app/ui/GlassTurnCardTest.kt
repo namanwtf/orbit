@@ -1,13 +1,16 @@
 package org.orbitmaps.app.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.format.UnitSystem
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.location.SatCount
+import org.orbitmaps.app.nav.GpsSignal
 
-/** The pure parts of the glass turn card: the distance split and the satellite chip. */
+/** The pure parts of the anchored turn card: the distance split, its word lines, the status bar and the GPS line. */
 class GlassTurnCardTest {
     private val metric = Units(UnitSystem.METRIC, "IN")
     private val us = Units(UnitSystem.IMPERIAL, "US")
@@ -35,17 +38,112 @@ class GlassTurnCardTest {
     }
 
     @Test
-    fun cardSizesFollowThePrototype() {
-        // The distance is about twice the instruction's height, the arrow 72–80 dp.
-        val ratio = GlassTurnLayout.DISTANCE_SP / GlassTurnLayout.INSTRUCTION_SP
-        assertTrue("distance/instruction $ratio", ratio in 2.2f..2.6f)
-        assertTrue(GlassTurnLayout.DISTANCE_SP in 52f..56f)
-        assertTrue(GlassTurnLayout.INSTRUCTION_SP in 22f..24f)
-        assertTrue(GlassTurnLayout.ARROW_DP in 72..80)
-        // The unit stays small beside the number.
-        assertTrue(GlassTurnLayout.UNIT_SP < GlassTurnLayout.DISTANCE_SP / 2)
-        // Large text: the huge number grows less than the words do.
+    fun cardSizesFollowTheRedesign() {
+        // The arrow is about as tall as the distance figure (and the line under it); the road is the second-biggest text.
+        assertTrue(GlassTurnLayout.ARROW_DP in 60..68)
+        assertTrue(GlassTurnLayout.ARROW_DP >= GlassTurnLayout.DISTANCE_SP)
+        assertTrue(GlassTurnLayout.ROAD_SP < GlassTurnLayout.DISTANCE_SP / 2 + 1f)
+        assertTrue(GlassTurnLayout.SMALL_SP < GlassTurnLayout.ROAD_SP)
+        // Readable at arm's length: nothing on the card below 13 sp.
+        assertTrue(GlassTurnLayout.SMALL_SP >= 13f)
+        // Large text: the big number grows less than the words do.
         assertTrue(GlassTurnLayout.DISTANCE_CAP < FontScaleCap.HUD_WORDS)
+    }
+
+    @Test
+    fun theRoadToTakeIsTheBigLineAndTheVerbGoesSmall() {
+        // A named road without its "onto"; the verb small above it.
+        assertEquals(TurnCardText.Lines("Turn right", "Mauritskade"), TurnCardText.lines("Turn right", "onto Mauritskade", null))
+        // A sign's destination keeps "towards".
+        assertEquals(TurnCardText.Lines("Keep left", "towards A10 Ring"), TurnCardText.lines("Keep left", "towards A10 Ring", null))
+        // An unnamed road keeps its words, as the voice says them.
+        assertEquals(
+            TurnCardText.Lines("Turn left", "onto the service road"),
+            TurnCardText.lines("Turn left", "onto the service road", "onto the service road"),
+        )
+        assertEquals(TurnCardText.Lines("Keep right", "up the flyover"), TurnCardText.lines("Keep right", "up the flyover", "up the flyover"))
+        // No road at all: the verb is the big line.
+        assertEquals(TurnCardText.Lines(null, "Turn right"), TurnCardText.lines("Turn right", " ", null))
+        // Arriving: the destination is the big line.
+        assertEquals(TurnCardText.Lines("Arrive", "Rijksmuseum"), TurnCardText.lines("Arrive", "Rijksmuseum", null))
+    }
+
+    @Test
+    fun theThenLineReadsAsOneSentence() {
+        assertEquals("Then turn left", TurnCardText.then("Turn left"))
+        assertEquals("Then take the 2nd exit", TurnCardText.then("Take the 2nd exit"))
+        assertEquals("Then make a U-turn", TurnCardText.then("Make a U-turn"))
+        assertEquals("Then", TurnCardText.then(" "))
+    }
+
+    @Test
+    fun theStatusBarIconsAreLightWhileTheCardIsUnderThem() {
+        assertTrue(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = true, inPip = false))
+        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = true, onMap = true, inPip = false))
+        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = false, inPip = false))
+        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = true, inPip = true))
+        assertFalse(TurnCardBar.underStatusBar(navigating = false, arrived = false, onMap = true, inPip = false))
+        // Dark icons only over the day map; over the dark card, light ones by day too.
+        assertTrue(TurnCardBar.darkIcons(night = false, cardUnderBar = false))
+        assertFalse(TurnCardBar.darkIcons(night = false, cardUnderBar = true))
+        assertFalse(TurnCardBar.darkIcons(night = true, cardUnderBar = false))
+    }
+
+    // ---- The GPS line (no satellite chip) ---------------------------------------------------
+
+    private fun note(line: GpsSignal.Line, simulating: Boolean = false, weak: Boolean = false, accuracy: Double? = null) =
+        GpsNote.of(line, simulating, weak, accuracy) { metric.distance(it).toString() }
+
+    @Test
+    fun aGoodFixShowsNoGpsLine() {
+        assertNull(note(GpsSignal.Line.NONE, accuracy = 6.0))
+        assertNull(note(GpsSignal.Line.NONE))
+        assertFalse(GpsNote.weak(6.0, snap(14, 10), wasWeak = false))
+        // Nothing known is not poor.
+        assertFalse(GpsNote.weak(null, null, wasWeak = false))
+    }
+
+    @Test
+    fun aLostOrPoorFixIsSaidOnTheCard() {
+        assertEquals(GpsNote.Note(GpsNote.Kind.LOST, "GPS signal lost"), note(GpsSignal.Line.LOST))
+        assertEquals(GpsNote.Kind.ESTIMATING, note(GpsSignal.Line.ESTIMATING)?.kind)
+        assertEquals(GpsNote.Note(GpsNote.Kind.LOCATION_OFF, GpsSignal.LOCATION_OFF_TEXT), note(GpsSignal.Line.LOCATION_OFF))
+        // Poor: the accuracy, rounded up to 10 m so the line does not change at every fix.
+        assertEquals(GpsNote.Note(GpsNote.Kind.WEAK, "Weak GPS signal, ±50 m"), note(GpsSignal.Line.NONE, weak = true, accuracy = 41.2))
+        assertEquals("Weak GPS signal, ±40 m", note(GpsSignal.Line.NONE, weak = true, accuracy = 31.0)?.text)
+        assertEquals(GpsNote.Note(GpsNote.Kind.WEAK, "Weak GPS signal"), note(GpsSignal.Line.NONE, weak = true))
+        // Lost outranks poor.
+        assertEquals(GpsNote.Kind.LOST, note(GpsSignal.Line.LOST, weak = true, accuracy = 80.0)?.kind)
+        // A simulated drive has no GPS to speak of.
+        for (l in GpsSignal.Line.values()) assertNull(note(l, simulating = true, weak = true, accuracy = 80.0))
+    }
+
+    @Test
+    fun thePoorFixRuleHoldsUntilTheFixIsClearlyBetter() {
+        assertTrue(GpsNote.weak(GpsNote.WEAK_ABOVE_M + 1, null, wasWeak = false))
+        assertFalse(GpsNote.weak(GpsNote.WEAK_ABOVE_M - 1, null, wasWeak = false))
+        // Once shown, it stays until the accuracy is under the lower limit.
+        assertTrue(GpsNote.weak(GpsNote.WEAK_ABOVE_M - 1, null, wasWeak = true))
+        assertFalse(GpsNote.weak(GpsNote.CLEAR_BELOW_M - 1, null, wasWeak = true))
+        // Too few satellites in the fix (location/SatelliteFeed's count), even with a good-looking accuracy.
+        assertTrue(GpsNote.weak(8.0, snap(3, 9), wasWeak = false))
+        assertFalse(GpsNote.weak(8.0, snap(GpsNote.MIN_SATELLITES, 2), wasWeak = false))
+        // No count in the fix yet is not "few".
+        assertFalse(GpsNote.weak(8.0, snap(0, 5), wasWeak = false))
+    }
+
+    @Test
+    fun theGpsLineOpensTheSatellitePanelAndStepsAsideWhileItIsOpen() {
+        val lost = note(GpsSignal.Line.LOST)!!
+        assertEquals("GPS signal lost. Show satellite positioning", GpsNote.description(lost, opensPanel = true))
+        assertEquals("GPS signal lost", GpsNote.description(lost, opensPanel = false))
+        // A weak fix is said without its changing figure, so the live region speaks once.
+        assertEquals("Weak GPS signal. Show satellite positioning", GpsNote.description(note(GpsSignal.Line.NONE, weak = true, accuracy = 55.0)!!, opensPanel = true))
+        // The panel says it already; only "Location is off" (what to do) stays.
+        assertFalse(GpsNote.shownWith(lost, panelOpen = true))
+        assertTrue(GpsNote.shownWith(lost, panelOpen = false))
+        assertTrue(GpsNote.shownWith(note(GpsSignal.Line.LOCATION_OFF), panelOpen = true))
+        assertFalse(GpsNote.shownWith(null, panelOpen = false))
     }
 
     @Test
@@ -69,5 +167,17 @@ class GlassTurnCardTest {
         assertEquals("Finding GPS. Show satellite positioning", SatChipText.description(false, null, null, open = false))
         // Open: a tap closes the panel, and the chip says so.
         assertEquals("Finding GPS. Hide satellite positioning", SatChipText.description(false, null, null, open = true))
+    }
+
+    @Test
+    fun theChipIsSmallerAndQuieterButStillReadable() {
+        assertTrue(GlassTurnLayout.CHIP_GLYPH_DP < 20)
+        assertTrue(GlassTurnLayout.CHIP_SP < 15f)
+        assertTrue(GlassTurnLayout.CHIP_SP >= 13f)
+    }
+
+    @Test
+    fun theCardUsesTheMapsNightRouteColour() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF8F86FF), TurnCardInk.route)
     }
 }
