@@ -498,8 +498,10 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
   for every build job; see [Sources and fallback](#sources-and-fallback).
   **allow_shrink** (region ids, or `all`; default empty) lets those regions
   be published smaller than now ([Pack data checks](#pack-data-checks)).
-  **keep_transit** (region ids; default empty, and empty for scheduled and
-  push runs) rebuilds those regions with their published transit file kept
+  **keep_transit** (region ids; when empty, and for scheduled and push runs,
+  the `PACKS_KEEP_TRANSIT` repository variable, else `delhi-ncr`, whose
+  published timetables come from a feed whose licence is not on the
+  open-licence list) rebuilds those regions with their published transit file kept
   exactly as it is: no transit is built and no feed downloaded for them, and
   the file and its manifest entry stay as published (`PACK_KEEP_TRANSIT`,
   see [Transit timetables](#transit-timetables)). The plan warns about an id

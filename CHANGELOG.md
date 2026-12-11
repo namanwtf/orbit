@@ -21,6 +21,9 @@ Dates are UTC.
 - Route preview: each other route option on the map now carries a small badge with its time against the chosen route ("+3 min"); tap the line or its badge to pick it. (2026-12-11)
 - Navigation: a new turn card. It now sits at the top edge of the screen, full width, and stays dark by day and at night. The turn arrow is bigger and drawn in the shape of the junction: a fork shows both ways with the one to take bold, a motorway exit leaves the road it is on, a roundabout shows its exit number and the exit at its real angle, and a U-turn turns the way the route does. The distance is the biggest text, the road to take comes next and the instruction ("Turn left", "Keep right") is smaller above it. Lanes are shown at the bottom of the card, followed by the next turn ("Then turn left onto ..."), and the junction picture hangs right under the card instead of in a separate card. The satellite count stays at the top right of the card, smaller, and a tap still opens the satellite panel. When the GPS signal is weak, lost or switched off, the card now says so in a line at its bottom, and tapping that line opens the panel too. The panel can also be opened from Satellites in the route overview. (2026-12-11)
 
+### Fixed
+- Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

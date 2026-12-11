@@ -164,12 +164,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("gh release download", json.dumps(build))
         on = self.wf.get("on", self.wf.get(True))
         self.assertEqual(on["workflow_dispatch"]["inputs"]["allow_shrink"]["default"], "")
-        # Regions rebuilt with their published transit file kept as it is: none unless named
-        # (scheduled and push runs have no inputs, so none).
+        # Regions rebuilt with their published transit file kept as it is: the input, else the
+        # PACKS_KEEP_TRANSIT variable, else delhi-ncr (its published timetables come from a feed
+        # whose licence is not on the open-licence list, so no run may drop them).
         keep = on["workflow_dispatch"]["inputs"]["keep_transit"]
         self.assertEqual((keep["type"], keep["default"]), ("string", ""))
         self.assertFalse(keep.get("required", False))
-        self.assertEqual(build["env"]["PACK_KEEP_TRANSIT"], "${{ inputs.keep_transit }}")
+        self.assertEqual(build["env"]["PACK_KEEP_TRANSIT"],
+                         "${{ inputs.keep_transit || vars.PACKS_KEEP_TRANSIT || 'delhi-ncr' }}")
         self.assertEqual(self.step("plan", "Plan")["env"]["KEEP_TRANSIT"], "${{ inputs.keep_transit }}")
         self.assertIn(".carried_over", self.step("build", "Build and package")["run"])
         self.assertIn("test_region_checks.py", self.step("plan", "Test the manifest tool and the world catalog")["run"])
