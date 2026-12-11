@@ -131,7 +131,8 @@ class PublishPacksTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def artifact(self, aid, name, regions, expired=False, zipped=True, tamper=None, built_at="2026-12-05T10:00:00Z"):
+    def artifact(self, aid, name, regions, expired=False, zipped=True, tamper=None, built_at="2026-12-05T10:00:00Z",
+                 entry_args=()):
         """An artifact of the run: regions are (id, release or None for packs-latest)."""
         d = os.path.join(self.d, "artifacts", name)
         os.makedirs(d)
@@ -144,7 +145,7 @@ class PublishPacksTest(unittest.TestCase):
                     dst.write(gzip.compress(src.read()))
                 extra = ["--base-url", BASE + release, "--gzip", "routing"]
             p = subprocess.run([sys.executable, "-I", MANIFEST, "entry", "--id", rid, "--name", rid.title(),
-                                "--bbox=1,2,3,4", "--version", "20261205", "--built-at", built_at, *extra,
+                                "--bbox=1,2,3,4", "--version", "20261205", "--built-at", built_at, *extra, *entry_args,
                                 "--packs-dir", d, "--out", os.path.join(d, f"{rid}.region.json")],
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -301,6 +302,59 @@ class PublishPacksTest(unittest.TestCase):
         self.assertIn("kenya: skipped", log)
         self.assertIn("::notice::not published, the published packs.json has a newer build: kenya", log)
         self.assertNotIn("packs-africa", self.read("uploads"))
+
+    def published_with_transit(self, rid):
+        """The live packs.json: `rid` built 2026-12-01 with transit, its files at plain names in
+        packs-latest (as Delhi NCR is published). Returns its entry."""
+        pub = os.path.join(self.d, "pub")
+        os.makedirs(pub)
+        tpm.write_pack(pub, rid, transit=True)
+        old = os.path.join(pub, f"{rid}.region.json")
+        p = subprocess.run([sys.executable, "-I", MANIFEST, "entry", "--id", rid, "--name", rid.title(),
+                            "--bbox=1,2,3,4", "--version", "20261201", "--built-at", "2026-12-01T00:00:00Z",
+                            "--transit", "--base-url", BASE + "packs-latest", "--packs-dir", pub, "--out", old],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.published_manifest(old)
+        entry = tpm.read_json(old)
+        with open(os.path.join(self.d, "published.tsv"), "w", encoding="utf-8") as f:
+            f.write("".join(f"packs-latest\t{g['name']}\tsha256:{g['sha256']}\n" for g in entry["files"].values()))
+        return entry
+
+    def test_a_kept_transit_is_neither_checked_nor_uploaded(self):
+        """A region built with PACK_KEEP_TRANSIT: its other files go up, its entry keeps the published
+        transit file (same url, same asset) and the transit asset is not sent again."""
+        old = self.published_with_transit("delhi-ncr")
+        keep = ["--keep-published", "transit", "--published", os.path.join(self.d, "published-packs.json")]
+        a = self.artifact(11, "pack-a", [("delhi-ncr", None)], entry_args=keep)
+        self.assertFalse(os.path.exists(os.path.join(a, "delhi-ncr-transit.bin")))
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertIn("delhi-ncr: transit kept as published (delhi-ncr-transit.bin", log)
+        built = self.assets_of(a, "delhi-ncr")
+        del built["delhi-ncr-transit.bin"]
+        self.assertEqual(self.uploaded(), {"packs-latest": sorted(built.values())})
+        self.assertNotIn("transit", self.read("uploads"))
+        entry = tpm.read_json(os.path.join(self.cwd, "packs", "delhi-ncr.region.json"))
+        self.assertNotIn("carried_over", entry)
+        self.assertEqual(entry["files"]["transit"], old["files"]["transit"])
+        self.assertEqual(entry["files"]["transit"]["url"], BASE + "packs-latest/delhi-ncr-transit.bin")
+        self.assertEqual(entry["files"]["map"]["url"], BASE + "packs-latest/" + built["delhi-ncr.pmtiles"])
+
+    def test_a_kept_transit_that_changed_since_the_build_leaves_the_region_out(self):
+        old = self.published_with_transit("delhi-ncr")
+        keep = ["--keep-published", "transit", "--published", os.path.join(self.d, "published-packs.json")]
+        self.artifact(11, "pack-a", [("delhi-ncr", None)], entry_args=keep)
+        # Another run published other timetables for the region after this build.
+        now = json.loads(json.dumps(old))
+        now["files"]["transit"]["sha256"] = "ab" * 32
+        with open(os.path.join(self.d, "published-packs.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-12-06T00:00:00Z", "regions": [now]}, f)
+        rc, log = self.publish()
+        self.assertEqual(rc, 1, log)  # nothing left to publish
+        self.assertIn("transit is kept as published, but it is not the published one", log)
+        self.assertIn("::error title=delhi-ncr::delhi-ncr was left out", log)
+        self.assertEqual(self.read("uploads"), "")
 
     def test_release_that_cannot_be_created(self):
         self.artifact(11, "pack-a", [("amsterdam", None), ("kenya", "packs-africa"), ("ghana", "packs-africa")])

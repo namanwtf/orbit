@@ -1258,5 +1258,179 @@ class PacksManifestTest(unittest.TestCase):
                 self.assertTrue(pm.readable_errors(bad))
 
 
+    # --- transit kept as published (entry --keep-published, "carried_over") -----------
+
+    def published_with_transit(self, rid="delhi-ncr", bbox="76.8,28.3,77.6,28.9", xz=False):
+        """A published packs.json whose region `rid` has transit at plain-named urls in packs-latest (as
+        Delhi NCR is published), from files in a folder of its own. Returns (manifest path, its region)."""
+        pub = self.p("published")
+        os.makedirs(pub)
+        write_pack(pub, rid, transit=True)
+        extra = []
+        if xz:
+            with open(os.path.join(pub, f"{rid}-transit.bin"), "rb") as src, \
+                    open(os.path.join(pub, f"{rid}-transit.bin.xz"), "wb") as dst:
+                dst.write(lzma.compress(src.read(), format=lzma.FORMAT_XZ))
+            extra = ["--xz", "transit"]
+        rc, err = run("entry", "--id", rid, "--name", "Delhi NCR", f"--bbox={bbox}", "--version", "20261207",
+                      "--built-at", "2026-12-07T03:02:03Z", "--transit", *extra, "--base-url",
+                      self.BASE + "packs-latest", "--packs-dir", pub, "--out", os.path.join(pub, "r.json"))
+        self.assertEqual(rc, 0, err)
+        region = self.load_entry(os.path.join(pub, "r.json"))
+        path = self.p("published.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-12-11T07:51:26Z", "regions": [region]}, f)
+        return path, region
+
+    def kept_entry(self, published, rid="delhi-ncr", *extra):
+        """A new build of `rid` (no transit file on disk) that keeps the published transit."""
+        write_pack(self.d, rid)
+        with open(self.p(f"{rid}-search.json"), "a", encoding="utf-8") as f:
+            f.write("  ")  # this build's search file differs from the published one
+        out = self.p(f"{rid}.region.json")
+        rc, err = run("entry", "--id", rid, "--name", "Delhi NCR", "--bbox=76.8,28.3,77.6,28.9", "--version",
+                      "20261211", "--built-at", "2026-12-11T10:00:00Z", "--base-url", self.BASE + "packs-latest",
+                      "--keep-published", "transit", "--published", published, *extra,
+                      "--packs-dir", self.d, "--out", out)
+        return rc, err, out
+
+    def test_entry_keeps_the_published_transit_as_it_is(self):
+        published, old = self.published_with_transit(xz=True)
+        self.assertFalse(os.path.exists(self.p("delhi-ncr-transit.bin")))
+        rc, err, out = self.kept_entry(published)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("transit kept as published: delhi-ncr-transit.bin", err)
+        e = self.load_entry(out)
+        self.assertEqual(e["carried_over"], ["transit"])
+        # Byte for byte the published entry: same file, same (plain-named) url, same xz copy.
+        self.assertEqual(e["files"]["transit"], old["files"]["transit"])
+        self.assertEqual(e["files"]["transit"]["url"], self.BASE + "packs-latest/delhi-ncr-transit.bin")
+        self.assertIn("xz", e["files"]["transit"])
+        # The other files are this build's.
+        self.assertNotEqual(e["files"]["search"]["sha256"], old["files"]["search"]["sha256"])
+        self.assertEqual(e["version"], "20261211")
+        # merge drops the build note; the merged manifest is valid and has the published transit.
+        rc, err = run("merge", "--base", published, "--out", self.p("packs.json"), out)
+        self.assertEqual(rc, 0, err)
+        merged = self.load()["regions"][0]
+        self.assertNotIn("carried_over", merged)
+        self.assertEqual(merged["files"]["transit"], old["files"]["transit"])
+        self.assertEqual(merged["files"]["search"], e["files"]["search"])
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # A manifest never lists the note.
+        self.assertIn("carried_over is a build note", self.errors_of(e))
+
+    def test_keep_published_fails_without_a_published_transit(self):
+        published, old = self.published_with_transit()
+        # The published region has no transit file: nothing to keep.
+        no_transit = json.loads(json.dumps(old))
+        del no_transit["files"]["transit"]
+        with open(published, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-12-11T07:51:26Z", "regions": [no_transit]}, f)
+        rc, err, out = self.kept_entry(published)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("has no transit file for delhi-ncr, so there is none to keep", err)
+        self.assertFalse(os.path.exists(out))
+        # Not published at all.
+        with open(published, "w", encoding="utf-8") as f:
+            json.dump({"v": 2, "generated": "2026-12-11T07:51:26Z", "regions": []}, f)
+        rc, err, out = self.kept_entry(published)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("there is none to keep", err)
+        # No published manifest, or an unreadable one.
+        rc, err, out = self.kept_entry(self.p("missing.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("cannot read the published manifest", err)
+        write_pack(self.d, "delhi-ncr")
+        rc, err = run("entry", "--id", "delhi-ncr", "--name", "Delhi NCR", "--bbox=76.8,28.3,77.6,28.9",
+                      "--version", "20261211", "--keep-published", "transit", "--packs-dir", self.d,
+                      "--out", self.p("x.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--keep-published needs --published", err)
+
+    def test_keep_published_is_only_for_transit_and_not_with_a_built_one(self):
+        published, _ = self.published_with_transit()
+        # Only transit can be kept.
+        rc, err, _ = self.kept_entry(published, "delhi-ncr", "--keep-published", "map")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("invalid choice: 'map'", err)
+        # A transit file built now and the published one: one or the other.
+        write_pack(self.d, "delhi-ncr", transit=True)
+        rc, err, _ = self.kept_entry(published, "delhi-ncr", "--transit")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the transit file is also built now", err)
+        # The kept file has no local copy to compress.
+        os.remove(self.p("delhi-ncr-transit.bin"))
+        rc, err, _ = self.kept_entry(published, "delhi-ncr", "--xz", "transit")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--xz transit: the region has no transit file", err)
+
+    def test_carried_over_contract(self):
+        published, _ = self.published_with_transit()
+        rc, err, out = self.kept_entry(published)
+        self.assertEqual(rc, 0, err)
+        e = self.load_entry(out)
+        self.assertEqual(pm.check_region(e), [])
+        for bad in ([], ["map"], ["transit", "transit"], "transit", ["terrain"]):
+            with self.subTest(bad=bad):
+                self.assertTrue(pm.check_region(dict(e, carried_over=bad)))
+        no_transit = json.loads(json.dumps(e))
+        del no_transit["files"]["transit"]
+        self.assertTrue(pm.check_region(no_transit))
+
+    def test_assets_neither_checks_nor_uploads_a_kept_transit(self):
+        published, old = self.published_with_transit()
+        rc, err, out = self.kept_entry(published)
+        self.assertEqual(rc, 0, err)
+        args = ["assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                "--content-names", "--download-base", self.BASE, "--entries-out-dir", self.p("out"),
+                "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt")]
+        rc, err = run(*args, "--published", published, out)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("transit kept as published (delhi-ncr-transit.bin", err)
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f]
+        # This build's map, search, features and routing go up; the transit file does not.
+        self.assertEqual(sorted(os.path.basename(r[1]) for r in rows),
+                         ["delhi-ncr-features.json", "delhi-ncr-search.json", "delhi-ncr-valhalla.tar",
+                          "delhi-ncr.pmtiles"])
+        written = self.load_entry(self.p("out/delhi-ncr.region.json"))
+        self.assertNotIn("carried_over", written)
+        self.assertEqual(written["files"]["transit"], old["files"]["transit"])  # its url is not rewritten
+        self.assertRegex(written["files"]["map"]["url"], r"/packs-latest/delhi-ncr-[0-9a-f]{12}\.pmtiles$")
+        # Without a published manifest to compare with (the manifest step checks the release asset).
+        rc, err = run(*args, out)
+        self.assertEqual(rc, 0, err)
+
+    def test_assets_leaves_out_a_kept_transit_that_is_not_the_published_one(self):
+        published, old = self.published_with_transit()
+        rc, err, out = self.kept_entry(published)
+        self.assertEqual(rc, 0, err)
+        args = ["assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                "--content-names", "--download-base", self.BASE, "--entries-out-dir", self.p("out"),
+                "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt")]
+        for label, change in {
+            "another transit published since": lambda r: r["files"]["transit"].update(sha256="ab" * 32),
+            "transit gone from the published entry": lambda r: r["files"].pop("transit"),
+        }.items():
+            with self.subTest(label):
+                now = json.loads(json.dumps(old))
+                change(now)
+                with open(self.p("now.json"), "w", encoding="utf-8") as f:
+                    json.dump({"v": 2, "generated": "2026-12-11T09:00:00Z", "regions": [now]}, f)
+                rc, err = run(*args, "--published", self.p("now.json"), out)
+                self.assertEqual(rc, 1, err)
+                self.assertIn("delhi-ncr: left out, keeps its published files", err)
+                self.assertIn("transit is kept as published, but", err)
+                with open(self.p("ok.txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "")
+        with open(self.p("now.json"), "w", encoding="utf-8") as f:
+            f.write("{")
+        rc, err = run(*args, "--published", self.p("now.json"), out)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("could not be read to check it", err)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
