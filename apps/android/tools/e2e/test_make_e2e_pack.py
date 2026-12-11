@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import io
 import json
+import lzma
 import os
 import sys
 import tempfile
@@ -105,6 +106,14 @@ class MakeE2EPackTest(unittest.TestCase):
         self.assertEqual(f["gzip"]["name"], "amsterdam-search-v2.bin.gz")
         with open(os.path.join(pack, f["gzip"]["name"]), "rb") as gz:
             self.assertEqual(gzip.decompress(gz.read()), b"search-index-v2")
+        # and an xz copy, which the app downloads first; nothing else gets one
+        copy = f["xz"]
+        self.assertEqual(copy["name"], "amsterdam-search-v2.bin.xz")
+        with open(os.path.join(pack, copy["name"]), "rb") as xz:
+            data = xz.read()
+        self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (copy["bytes"], copy["sha256"]))
+        self.assertEqual(lzma.LZMADecompressor(memlimit=16 << 20).decompress(data), b"search-index-v2")
+        self.assertEqual([k for k, v in region["files"].items() if "xz" in v], ["search-index-v2"])
         # the search file stays listed, as in the published manifest, for apps that do not read the binary index
         self.assertIn("search", region["files"])
         # a pack published before the binary index, or with only its first layout: the test pack has none
