@@ -10,6 +10,9 @@ Dates are UTC.
 ### Added
 - Navigation: when driving with a route, a small sign and a spoken "Railway crossing ahead" warn you about 400 m before a railway level crossing on your route, once per crossing. It is a safety warning, so Alerts only still says it and Mute stays silent. Only crossings marked on the map are shown, so an unmarked one gets no warning; it works with the region maps you already have. (2026-12-11)
 
+### Changed
+- Navigation: the junction picture now shows the roads that really meet at a junction, at their real angles (the flyover going straight on beside the service road you take, the side road to the right), instead of a guessed branch. A turn where the downloaded map shows no other road you could take no longer gets a picture that only repeated the shape of your own turn. Motorway exits, forks and roundabouts keep theirs. Works on routes planned on your phone with a downloaded map; other routes show the picture as before. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

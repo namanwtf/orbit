@@ -135,8 +135,30 @@ data class RoadRuns(val runs: List<RoadRun>, val lastIndex: Int) {
  * @property others lanes on each other way a car can leave the node by
  *   (`node.intersecting_edge`, drivable away from the node), minor service
  *   ways (driveways, parking aisles, alleys) left out.
+ * @property branches the same ways out, with the direction each leaves the
+ *   node in, for the junction card; only those the answer gives a heading for.
  */
-data class JunctionLanes(val index: Int, val approach: Int, val taken: Int, val others: List<Int>)
+data class JunctionLanes(
+    val index: Int,
+    val approach: Int,
+    val taken: Int,
+    val others: List<Int>,
+    val branches: List<JunctionBranch> = emptyList(),
+)
+
+/**
+ * One other road a car can leave a junction by, as the map has it
+ * (Valhalla `node.intersecting_edge`).
+ *
+ * @property headingDeg compass direction the road leaves the node in (0 north, clockwise).
+ * @property roadClass Valhalla's `road_class` ("motorway", "residential", …), null when not given.
+ * @property use Valhalla's `use` ("road", "ramp", …), null when not given.
+ * @property lanes lanes away from the node (1 also when not tagged), 0 when not given.
+ */
+data class JunctionBranch(val headingDeg: Double, val roadClass: String?, val use: String?, val lanes: Int) {
+    /** A slip road or turn lane rather than a road of its own. */
+    val isLink: Boolean get() = use == "ramp" || use == "turn_channel"
+}
 
 /**
  * The route's junctions with other ways out ([nodes], by geometry index),
@@ -251,8 +273,9 @@ class RouteExtras(
          * The `trace_attributes` request for a route's own [polyline6] shape:
          * the edges it drives, with their lane count, road class, use,
          * traversability, road density and whether each is a bridge or a
-         * tunnel, and the lane count, driveability and use of the other ways
-         * out of each node (estimated lanes at a split), nothing else.
+         * tunnel, and the lane count, driveability, use, road class and
+         * heading of the other ways out of each node (estimated lanes at a
+         * split, the roads drawn on the junction card), nothing else.
          * `edge_walk` follows the shape edge by
          * edge (no map matching search), the cheapest mode.
          */
@@ -270,7 +293,8 @@ class RouteExtras(
                             "edge.begin_shape_index", "edge.end_shape_index",
                             "edge.bridge", "edge.tunnel", "edge.density",
                             "node.intersecting_edge.lane_count", "node.intersecting_edge.driveability",
-                            "node.intersecting_edge.use",
+                            "node.intersecting_edge.use", "node.intersecting_edge.begin_heading",
+                            "node.intersecting_edge.road_class",
                         ),
                     ),
                 ),
@@ -400,7 +424,7 @@ class RouteExtras(
          * The junctions along the route from a `trace_attributes` answer: at
          * the node between two consecutive edges, the lanes in and out on the
          * route and on every other way a car can leave by (the first edge's
-         * `end_node.intersecting_edges`). Null when the answer has no edges or
+         * `end_node.intersecting_edges`), with the direction each leaves in. Null when the answer has no edges or
          * they do not run one after another from index 0, as for [parseRoads].
          * Nodes with no other way out are left out.
          */
@@ -419,9 +443,12 @@ class RouteExtras(
                 val p = prev
                 prev = e
                 if (p == null) continue
-                val others = outWays(p.optJSONObject("end_node")?.optJSONArray("intersecting_edges"))
-                if (others.isEmpty()) continue
-                nodes.add(JunctionLanes(b, p.optInt("lane_count", 0), e.optInt("lane_count", 0), others))
+                val ways = outWays(p.optJSONObject("end_node")?.optJSONArray("intersecting_edges"))
+                if (ways.isEmpty()) continue
+                val branches = ways.mapNotNull { x ->
+                    x.heading?.let { h -> JunctionBranch(h, x.roadClass, x.use, x.lanes) }
+                }
+                nodes.add(JunctionLanes(b, p.optInt("lane_count", 0), e.optInt("lane_count", 0), ways.map { it.lanes }, branches))
             }
             return JunctionLaneCounts(nodes, at)
         }
@@ -429,16 +456,20 @@ class RouteExtras(
         /** Valhalla uses that are no branch of the road: a driveway at a split is not its other branch. */
         private val MINOR_USES = setOf("driveway", "parking_aisle", "alley", "drive_through", "emergency_access")
 
-        /** Lane counts of the ways a car can leave a node by (driveability "forward" or "both"). */
-        private fun outWays(xs: JSONArray?): List<Int> {
+        private class OutWay(val lanes: Int, val heading: Double?, val roadClass: String?, val use: String?)
+
+        /** The ways a car can leave a node by (driveability "forward" or "both"), minor service ways left out. */
+        private fun outWays(xs: JSONArray?): List<OutWay> {
             if (xs == null) return emptyList()
-            val out = ArrayList<Int>()
+            val out = ArrayList<OutWay>()
             for (j in 0 until xs.length()) {
                 val x = xs.optJSONObject(j) ?: continue
                 val drive = x.optString("driveability")
                 if (drive != "forward" && drive != "both") continue
-                if (x.optString("use") in MINOR_USES) continue
-                out.add(x.optInt("lane_count", 0))
+                val use = x.optString("use").takeIf { it.isNotEmpty() }
+                if (use != null && use in MINOR_USES) continue
+                val heading = if (x.has("begin_heading")) x.optDouble("begin_heading").takeIf { it.isFinite() && it >= 0 && it <= 360 } else null
+                out.add(OutWay(x.optInt("lane_count", 0), heading, x.optString("road_class").takeIf { it.isNotEmpty() }, use))
             }
             return out
         }
