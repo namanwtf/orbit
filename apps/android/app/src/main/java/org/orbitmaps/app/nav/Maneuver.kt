@@ -1,5 +1,8 @@
 package org.orbitmaps.app.nav
 
+import org.orbitmaps.guidance.phrasing.EnglishPhrasebook
+import org.orbitmaps.guidance.phrasing.RoadKind
+import org.orbitmaps.guidance.phrasing.roadKindTail
 import uniffi.ferrostar.DrivingSide
 import uniffi.ferrostar.ManeuverModifier
 import uniffi.ferrostar.ManeuverType
@@ -20,6 +23,11 @@ data class Maneuver(
     val exit: Int? = null,
     /** Which way a U-turn turns, from the route's own line ([UTurnSide]); null when it does not say. */
     val uturnLeft: Boolean? = null,
+    /**
+     * The kind of road the maneuver leads onto ([org.orbitmaps.app.guidance.RoadKinds]), named in
+     * [target] when the road has no name: "onto the service road", "up the flyover".
+     */
+    val roadKind: RoadKind? = null,
 ) {
     /** A U-turn turns to the left: the route's own bend when known, else towards the centre of the road. */
     val uturnToLeft: Boolean get() = uturnLeft ?: !leftHandTraffic
@@ -59,10 +67,13 @@ data class Maneuver(
         }
     }
 
-    /** "onto X" / "towards X" tail for the second line of the turn card. */
+    /**
+     * "onto X" / "towards X" tail for the second line of the turn card; for a road with no name,
+     * its kind when known ("onto the service road", the voice's words: [roadKindTail]).
+     */
     fun target(road: String?, destination: String?): String {
         if (type == "arrive") return destination.orEmpty()
-        if (road.isNullOrBlank()) return ""
+        if (road.isNullOrBlank()) return roadKind?.let { EnglishPhrasebook.roadKindTail(it) }.orEmpty()
         return if (type == "off ramp" || type == "fork") "towards $road" else "onto $road"
     }
 

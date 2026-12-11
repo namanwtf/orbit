@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Navigation: when the next road has no name, the turn card, voice, notification and car screen now say which road to take: "Keep left onto the service road", "Bear left onto the slip road", "Bear right up the flyover", "Keep left into the underpass", "Keep right to stay on the expressway". Roads with a name are announced as before. Works on routes planned on your phone with a downloaded map. (2026-12-11)
 - Navigation: the satellite panel opens by itself once when you start a trip on your phone's GPS, under the turn card, and closes itself after 10 seconds (a touch starts the count again; with TalkBack on it waits for you). It does not open again on a reroute, when you come back to the app or after you close it, nor on a simulated drive; the satellite chip still opens and closes it. (2026-12-11)
 - Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
 

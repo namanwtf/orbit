@@ -52,10 +52,7 @@ public class InstructionBuilder(
     }
 
     /** Second line of the turn card. */
-    public fun detail(m: Maneuver): String? {
-        val key = detailKey(m) ?: return null
-        return fill(pb.template(key), mapOf("road" to displayRoad(m), "towards" to m.towards))
-    }
+    public fun detail(m: Maneuver): String? = tail(m, displayRoad(m))
 
     /**
      * The voice prompt. [distanceMeters] null or within [nowDistanceMeters]
@@ -66,9 +63,7 @@ public class InstructionBuilder(
         val atManeuver = distanceMeters == null || distanceMeters <= nowDistanceMeters
         var text = action(m, arrived = atManeuver)
         if (m.kind != ManeuverKind.ARRIVE) {
-            detailKey(m)?.let { key ->
-                text += " " + fill(pb.template(key), mapOf("road" to spokenRoad(m), "towards" to m.towards))
-            }
+            tail(m, spokenRoad(m))?.let { text += " $it" }
             m.landmark?.let { lm ->
                 text = fill(pb.template(PhraseKey.WITH_LANDMARK), mapOf("instruction" to text, "landmark" to landmark(lm)))
             }
@@ -222,6 +217,23 @@ public class InstructionBuilder(
         )
     }
 
+    /**
+     * "onto X" / "towards Y" after the verb, [road] being the name as shown or said; for a road with
+     * no name or number, its kind when known ("onto the service road", "up the flyover").
+     */
+    private fun tail(m: Maneuver, road: String?): String? {
+        kindTail(m)?.let { return it }
+        val key = detailKey(m) ?: return null
+        return fill(pb.template(key), mapOf("road" to road, "towards" to m.towards))
+    }
+
+    /** The [RoadKind] tail for a maneuver onto a road with no name or number, null otherwise. */
+    private fun kindTail(m: Maneuver): String? {
+        val kind = m.roadKind ?: return null
+        if (m.roadName != null || m.roadRef != null || m.kind in NO_KIND_TAIL) return null
+        return pb.roadKindTail(kind, m.towards)
+    }
+
     private fun detailKey(m: Maneuver): PhraseKey? {
         val road = m.roadName ?: m.roadRef
         val towards = m.towards
@@ -255,6 +267,12 @@ public class InstructionBuilder(
     /** One of them when speaking: the name if there is one. */
     private fun spokenRoad(m: Maneuver): String? = m.roadName ?: m.roadRef
 }
+
+/** Maneuvers that never name the road they lead onto by its kind: nothing to tell apart there. */
+private val NO_KIND_TAIL = setOf(
+    ManeuverKind.ARRIVE, ManeuverKind.DEPART, ManeuverKind.UTURN, ManeuverKind.FERRY, ManeuverKind.MERGE,
+    ManeuverKind.ROUNDABOUT, ManeuverKind.ROUNDABOUT_EXIT, ManeuverKind.CONTINUE,
+)
 
 private const val EVERYDAY_NAME_MAX = 28
 private const val EVERYDAY_WORDS_MAX = 4

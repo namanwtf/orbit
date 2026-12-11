@@ -114,12 +114,13 @@ data class HudState(
             val current: RouteStep? = steps.firstOrNull()
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
             val primary = visual?.primaryContent
+            val i = guidance?.stepIndex(steps.size)
             val maneuver = if (primary != null) {
                 Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), Maneuver.roundaboutExit(primary, steps.getOrNull(1)), current, steps.getOrNull(1))
+                    .copy(roadKind = if (guidance != null && i != null) guidance.roadKind(i) else null)
             } else {
                 Maneuver("arrive")
             }
-            val i = guidance?.stepIndex(steps.size)
             val banner = (visual?.subContent?.laneInfo ?: primary?.laneInfo).orEmpty().map {
                 Lane(it.directions, it.active, it.activeDirection)
             }
