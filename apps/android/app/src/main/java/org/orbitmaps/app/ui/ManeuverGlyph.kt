@@ -31,6 +31,23 @@ sealed interface GlyphPart {
     data class Fill(val ops: List<PathOp>) : GlyphPart
     data class Dot(val cx: Float, val cy: Float, val r: Float) : GlyphPart
     data class Ring(val cx: Float, val cy: Float, val r: Float, val width: Float, val alpha: Int? = null) : GlyphPart
+    /** A short bold label centred on (cx, cy), [size] grid units tall: a roundabout's exit number. */
+    data class Label(val text: String, val cx: Float, val cy: Float, val size: Float) : GlyphPart
+}
+
+/** Which drawing a maneuver gets ([ManeuverGlyph.shape]). */
+enum class GlyphShape {
+    ARRIVE,
+    DEPART,
+    /** The ring, the way round it and the exit at its angle; the exit number inside when asked for. */
+    ROUNDABOUT,
+    UTURN,
+    /** A road that splits in two: the branch to take bold, the other faint ("Keep left"). */
+    FORK,
+    /** A slip road leaving the carriageway, which carries on faint ("Exit right", "Take the ramp"). */
+    EXIT,
+    /** A bent arrow at the turn's angle (turns, merges, bends, straight on). */
+    TURN,
 }
 
 /** Ink extent of a glyph on the 48-unit grid, stroke widths included. */
@@ -62,11 +79,27 @@ object ManeuverGlyph {
 
     fun isRoundabout(type: String): Boolean = type.contains("rotary") || type.contains("roundabout")
 
-    /** The parts of [m]'s glyph, back to front. [junction] adds the faint crossroads behind turns. */
-    fun parts(m: Maneuver, junction: Boolean = false): List<GlyphPart> {
+    /** The drawing for [m]: the maneuver's real shape where its type says it (fork, slip road, roundabout, U-turn). */
+    fun shape(m: Maneuver): GlyphShape = when {
+        m.type == "arrive" -> GlyphShape.ARRIVE
+        m.type == "depart" -> GlyphShape.DEPART
+        isRoundabout(m.type) -> GlyphShape.ROUNDABOUT
+        m.modifier == "uturn" -> GlyphShape.UTURN
+        m.type == "fork" -> GlyphShape.FORK
+        m.type == "off ramp" || m.type == "on ramp" -> GlyphShape.EXIT
+        else -> GlyphShape.TURN
+    }
+
+    /**
+     * The parts of [m]'s glyph, back to front. [junction] adds the faint crossroads behind turns.
+     * [numbered] writes a roundabout's exit number inside its ring (the turn card; too small to read
+     * on the lane cells, the "Then" line and the notification, whose text says the number).
+     */
+    fun parts(m: Maneuver, junction: Boolean = false, numbered: Boolean = false): List<GlyphPart> {
         val out = ArrayList<GlyphPart>()
         val type = m.type
-        val roundabout = isRoundabout(type)
+        val shape = shape(m)
+        val roundabout = shape == GlyphShape.ROUNDABOUT
         if (junction && type != "arrive" && type != "depart" && !roundabout) {
             out += GlyphPart.Stroke(listOf(PathOp.Move(24f, 47f), PathOp.Line(24f, 1f)), 10f, alpha = 41, roundCap = false)
             out += GlyphPart.Stroke(listOf(PathOp.Move(1f, 24f), PathOp.Line(47f, 24f)), 10f, alpha = 41, roundCap = false)
@@ -91,20 +124,74 @@ object ManeuverGlyph {
                     STROKE,
                 )
             }
-            roundabout -> roundabout(m, out)
-            m.modifier == "uturn" -> out += uturn(m.uturnToLeft)
+            roundabout -> roundabout(m, out, numbered)
+            shape == GlyphShape.UTURN -> out += uturn(m.uturnToLeft)
+            shape == GlyphShape.FORK -> fork(sideOf(m.modifier), out)
+            shape == GlyphShape.EXIT -> slipRoad(sideOf(m.modifier).takeIf { it != 0 } ?: if (m.leftHandTraffic) -1 else 1, out)
             else -> {
                 var angle = angleFor(m.modifier)
-                if (type == "fork" || type == "off ramp" || type == "on ramp" || type == "merge") {
-                    angle = sign(angle) * min(abs(angle), 40.0)
-                }
-                if (type == "fork") {
-                    out += GlyphPart.Stroke(listOf(PathOp.Move(24f, 24f), PathOp.Line(24f, 8f)), STROKE, alpha = 89)
-                }
+                if (type == "merge") angle = sign(angle) * min(abs(angle), 40.0)
                 bentArrow(angle, out)
             }
         }
         return out
+    }
+
+    /** -1 for a left modifier, 1 for a right one, 0 otherwise. */
+    private fun sideOf(modifier: String?): Int = when {
+        modifier == null -> 0
+        modifier.contains("left") -> -1
+        modifier.contains("right") -> 1
+        else -> 0
+    }
+
+    /** Faint branches, as the fork's other way and the carriageway a slip road leaves. */
+    const val GHOST_ALPHA = 89
+
+    /**
+     * A fork: one stem splitting into two parallel branches, the one to take ([side]: -1 left, 1 right)
+     * bold with its head, the other faint; keeping straight on ([side] 0) faint branches on both sides.
+     */
+    private fun fork(side: Int, out: MutableList<GlyphPart>) {
+        val split = 28f
+        val bx = 10f
+        val ghostSides = if (side == 0) listOf(-1, 1) else listOf(-side)
+        for (g in ghostSides) {
+            out += GlyphPart.Stroke(listOf(PathOp.Move(24f, split), PathOp.Line(24f + g * bx, 19f), PathOp.Line(24f + g * bx, 12f)), STROKE, alpha = GHOST_ALPHA)
+        }
+        val x = 24f + side * bx
+        out += GlyphPart.Stroke(
+            if (side == 0) {
+                listOf(PathOp.Move(24f, 42f), PathOp.Line(24f, 9f))
+            } else {
+                listOf(PathOp.Move(24f, 42f), PathOp.Line(24f, split), PathOp.Line(x, 19f), PathOp.Line(x, 9f))
+            },
+            STROKE,
+        )
+        out += GlyphPart.Stroke(listOf(PathOp.Move(x - 6f, 15f), PathOp.Line(x, 9f), PathOp.Line(x + 6f, 15f)), STROKE)
+    }
+
+    /**
+     * A slip road ([side]: -1 left, 1 right): the carriageway goes on straight and faint, the way to
+     * take leaves it at 45° with its head. The carriageway sits a little to the other side, so the
+     * drawing stays centred.
+     */
+    private fun slipRoad(side: Int, out: MutableList<GlyphPart>) {
+        val xm = 24f - side * 4f
+        out += GlyphPart.Stroke(listOf(PathOp.Move(xm, 42f), PathOp.Line(xm, 6f)), STROKE, alpha = GHOST_ALPHA)
+        val ex = xm + side * 15f
+        val ey = 15f
+        out += GlyphPart.Stroke(listOf(PathOp.Move(xm, 42f), PathOp.Line(xm, 30f), PathOp.Line(ex, ey)), STROKE)
+        val rad = side * PI / 4
+        val h = 7.0
+        out += GlyphPart.Stroke(
+            listOf(
+                PathOp.Move((ex + sin(rad + PI * 0.8) * h).toFloat(), (ey - cos(rad + PI * 0.8) * h).toFloat()),
+                PathOp.Line(ex, ey),
+                PathOp.Line((ex + sin(rad - PI * 0.8) * h).toFloat(), (ey - cos(rad - PI * 0.8) * h).toFloat()),
+            ),
+            STROKE,
+        )
     }
 
     private fun bentArrow(angle: Double, out: MutableList<GlyphPart>) {
@@ -127,15 +214,37 @@ object ManeuverGlyph {
     }
 
     /** Ring centre, radius and exit-arm length: a straight-on exit ends [PADDING] clear of the top. */
-    private const val RING_Y = 23f
+    const val RING_Y = 23f
     private const val RING_R = 9f
+    /** A wider ring when the exit number is written inside it. */
+    private const val RING_R_NUMBERED = 11f
     private const val EXIT_ARM = 18f
+    /** The exit number's height in grid units. */
+    const val LABEL_SIZE = 11f
 
-    private fun roundabout(m: Maneuver, out: MutableList<GlyphPart>) {
+    /** An exit nearly back the way the car came is drawn this far round, beside the entry rather than over it. */
+    const val BACK_EXIT_DEG = 160.0
+
+    /**
+     * The exit's angle from straight on (degrees, right positive): the route's real angle
+     * ([Maneuver.exitAngle]) where it is known, else the modifier's. An exit nearly back the
+     * way the car came stays [BACK_EXIT_DEG] round, on the side the traffic turns back on.
+     */
+    fun roundaboutExitDeg(m: Maneuver): Double {
+        val cw = m.leftHandTraffic
+        val real = m.exitAngle
+        if (real != null) {
+            return if (abs(real) > BACK_EXIT_DEG) (if (cw) BACK_EXIT_DEG else -BACK_EXIT_DEG) else real
+        }
+        return angleFor(m.modifier).takeIf { it != 0.0 || m.modifier == "straight" } ?: if (cw) -90.0 else 90.0
+    }
+
+    private fun roundabout(m: Maneuver, out: MutableList<GlyphPart>, numbered: Boolean) {
         // Clockwise in left-hand traffic, counter-clockwise otherwise.
         val cw = m.leftHandTraffic
-        val exitAngle = angleFor(m.modifier).takeIf { it != 0.0 || m.modifier == "straight" } ?: if (cw) -90.0 else 90.0
-        val r = RING_R
+        val exitAngle = roundaboutExitDeg(m)
+        val label = m.exit?.takeIf { numbered && it > 0 }?.toString()
+        val r = if (label != null) RING_R_NUMBERED else RING_R
         val bottom = RING_Y + r
         out += GlyphPart.Ring(24f, RING_Y, r, 3f, alpha = 128)
         out += GlyphPart.Stroke(listOf(PathOp.Move(24f, 42f), PathOp.Line(24f, bottom)), STROKE)
@@ -151,6 +260,7 @@ object ManeuverGlyph {
             ),
             STROKE,
         )
+        if (label != null) out += GlyphPart.Label(label, 24f, RING_Y, LABEL_SIZE)
     }
 
     private fun positiveMod(x: Float): Float {
@@ -228,6 +338,7 @@ object ManeuverGlyph {
             is GlyphPart.Fill -> for ((x, y) in points(p.ops)) add(x, y, 0f)
             is GlyphPart.Dot -> add(p.cx, p.cy, p.r)
             is GlyphPart.Ring -> add(p.cx, p.cy, p.r + p.width / 2)
+            is GlyphPart.Label -> add(p.cx, p.cy, p.size * 0.6f)
         }
         return GlyphBounds(l, t, r, b)
     }

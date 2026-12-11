@@ -100,7 +100,7 @@ class NavigationServiceManager(
             val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
             // The road's kind for a road with no name ("onto the service road"), as on the turn card.
             val kind = guidance?.let { it.roadKind(it.stepIndex(trip.remainingSteps.size)) }
-            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)).copy(roadKind = kind) } ?: Maneuver("arrive")
+            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1), trip.remainingSteps.getOrNull(2)).copy(roadKind = kind) } ?: Maneuver("arrive")
             val toNext = trip.progress.distanceToNextManeuver
             val bend = if (step != null && bends != null) bends.ahead(bends.stepCount - trip.remainingSteps.size, toNext) else null
             if (bend != null) {

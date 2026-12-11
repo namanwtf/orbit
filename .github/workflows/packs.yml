@@ -52,7 +52,7 @@ on:
       # again nor removed. A region named here whose published entry has no
       # transit file fails. Only region ids, no "all".
       keep_transit:
-        description: "Regions rebuilt with their published transit file kept as it is (space-separated ids). Empty: none"
+        description: "Regions rebuilt with their published transit file kept as it is (space-separated ids). Empty: the PACKS_KEEP_TRANSIT variable, else delhi-ncr"
         type: string
         required: false
         default: ""
@@ -328,8 +328,11 @@ jobs:
       PUBLISHED_MANIFEST: ${{ github.workspace }}/infra/data/published/packs.json
       # The "allow_shrink" input (scheduled and push runs: none).
       PACK_ALLOW_SHRINK: ${{ inputs.allow_shrink }}
-      # The "keep_transit" input (scheduled and push runs: none).
-      PACK_KEEP_TRANSIT: ${{ inputs.keep_transit }}
+      # The "keep_transit" input. Scheduled and push runs, and a dispatch that
+      # leaves it empty, use the PACKS_KEEP_TRANSIT repository variable, else
+      # delhi-ncr: its published timetables come from a feed whose licence is
+      # not on the open-licence list, so a rebuild must keep them, never drop them.
+      PACK_KEEP_TRANSIT: ${{ inputs.keep_transit || vars.PACKS_KEEP_TRANSIT || 'delhi-ncr' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 

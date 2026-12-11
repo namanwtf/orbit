@@ -22,7 +22,11 @@ class ManeuverGlyphTest {
     private fun all(): List<Maneuver> = buildList {
         for (t in types) for (m in modifiers) for (lht in listOf(false, true)) {
             add(Maneuver(t, m, lht))
-            if (ManeuverGlyph.isRoundabout(t)) for (exit in 1..8) add(Maneuver(t, m, lht, exit))
+            if (ManeuverGlyph.isRoundabout(t)) {
+                for (exit in 1..8) add(Maneuver(t, m, lht, exit))
+                // The exit at the route's real angle, all the way round.
+                for (a in -180..180 step 15) add(Maneuver(t, m, lht, exit = 12, exitAngle = a.toDouble()))
+            }
         }
     }
 
@@ -30,13 +34,112 @@ class ManeuverGlyphTest {
     fun everyGlyphStaysInsideTheGridWithPadding() {
         val lo = ManeuverGlyph.PADDING
         val hi = ManeuverGlyph.GRID - ManeuverGlyph.PADDING
-        for (m in all()) {
-            val b = ManeuverGlyph.bounds(ManeuverGlyph.parts(m))
+        for (m in all()) for (numbered in listOf(false, true)) {
+            val b = ManeuverGlyph.bounds(ManeuverGlyph.parts(m, numbered = numbered))
             assertTrue("$m left ${b.left}", b.left >= lo)
             assertTrue("$m top ${b.top}", b.top >= lo)
             assertTrue("$m right ${b.right}", b.right <= hi)
             assertTrue("$m bottom ${b.bottom}", b.bottom <= hi)
         }
+    }
+
+    @Test
+    fun eachManeuverGetsItsOwnShape() {
+        assertEquals(GlyphShape.FORK, ManeuverGlyph.shape(Maneuver("fork", "slight left")))
+        assertEquals(GlyphShape.FORK, ManeuverGlyph.shape(Maneuver("fork", "straight")))
+        assertEquals(GlyphShape.EXIT, ManeuverGlyph.shape(Maneuver("off ramp", "slight right")))
+        assertEquals(GlyphShape.EXIT, ManeuverGlyph.shape(Maneuver("on ramp", "left")))
+        assertEquals(GlyphShape.EXIT, ManeuverGlyph.shape(Maneuver("off ramp")))
+        for (t in listOf("roundabout", "rotary", "roundabout turn", "exit roundabout")) {
+            assertEquals(t, GlyphShape.ROUNDABOUT, ManeuverGlyph.shape(Maneuver(t, "right", exit = 2)))
+        }
+        // A U-turn is a U-turn whatever the step's type says, but a roundabout stays a roundabout.
+        assertEquals(GlyphShape.UTURN, ManeuverGlyph.shape(Maneuver("turn", "uturn")))
+        assertEquals(GlyphShape.UTURN, ManeuverGlyph.shape(Maneuver("continue", "uturn")))
+        assertEquals(GlyphShape.TURN, ManeuverGlyph.shape(Maneuver("turn", "left")))
+        assertEquals(GlyphShape.TURN, ManeuverGlyph.shape(Maneuver("merge", "slight left")))
+        assertEquals(GlyphShape.TURN, ManeuverGlyph.shape(Maneuver("end of road", "right")))
+        assertEquals(GlyphShape.ARRIVE, ManeuverGlyph.shape(Maneuver("arrive")))
+        assertEquals(GlyphShape.DEPART, ManeuverGlyph.shape(Maneuver("depart")))
+    }
+
+    private fun ghosts(parts: List<GlyphPart>) = parts.filterIsInstance<GlyphPart.Stroke>().filter { it.alpha == ManeuverGlyph.GHOST_ALPHA }
+    private fun bold(parts: List<GlyphPart>) = parts.filterIsInstance<GlyphPart.Stroke>().filter { it.alpha == null }
+
+    @Test
+    fun aForkDrawsBothBranchesWithTheOtherOneFaint() {
+        val right = ManeuverGlyph.parts(Maneuver("fork", "slight right"))
+        // One faint branch, on the left; the bold way ends to the right of the stem.
+        assertEquals(1, ghosts(right).size)
+        assertTrue(ManeuverGlyph.bounds(ghosts(right)).right <= 24f + 2.25f + 0.01f)
+        assertTrue(ManeuverGlyph.bounds(bold(right)).right > 32f)
+        // Keep left: the mirror image.
+        val left = ManeuverGlyph.parts(Maneuver("fork", "slight left"))
+        assertTrue(ManeuverGlyph.bounds(ghosts(left)).left >= 24f - 2.25f - 0.01f)
+        assertTrue(ManeuverGlyph.bounds(bold(left)).left < 16f)
+        // Keep straight on at a fork: faint branches on both sides.
+        assertEquals(2, ghosts(ManeuverGlyph.parts(Maneuver("fork", "straight"))).size)
+        // Not a plain turn arrow any more.
+        assertNotEquals(ManeuverGlyph.parts(Maneuver("turn", "slight right")), right)
+    }
+
+    @Test
+    fun aSlipRoadLeavesTheCarriagewayWhichGoesOnFaint() {
+        val exit = ManeuverGlyph.parts(Maneuver("off ramp", "slight right"))
+        val ghost = ghosts(exit)
+        // The carriageway: one straight faint line up the whole glyph.
+        assertEquals(1, ghost.size)
+        val g = ManeuverGlyph.bounds(ghost)
+        assertTrue(g.bottom - g.top > 36f)
+        assertTrue(g.right - g.left < 5f)
+        // The way out ends up and to the right of the carriageway.
+        assertTrue(ManeuverGlyph.bounds(bold(exit)).right > g.right + 10f)
+        // No side given: the driving side's (right, or left in left-hand traffic).
+        assertTrue(ManeuverGlyph.bounds(bold(ManeuverGlyph.parts(Maneuver("off ramp")))).right > 32f)
+        assertTrue(ManeuverGlyph.bounds(bold(ManeuverGlyph.parts(Maneuver("off ramp", null, leftHandTraffic = true)))).left < 16f)
+    }
+
+    @Test
+    fun aRoundaboutWritesItsExitNumberOnTheTurnCardOnly() {
+        val m = Maneuver("roundabout", "right", exit = 3)
+        val label = ManeuverGlyph.parts(m, numbered = true).filterIsInstance<GlyphPart.Label>().single()
+        assertEquals("3", label.text)
+        // Inside the ring.
+        assertEquals(24f, label.cx, 0f)
+        assertEquals(ManeuverGlyph.RING_Y, label.cy, 0f)
+        // The notification, the lanes and the "Then" line draw no number (their text says it).
+        assertTrue(ManeuverGlyph.parts(m).none { it is GlyphPart.Label })
+        // No exit count from the router: no number.
+        assertTrue(ManeuverGlyph.parts(Maneuver("roundabout", "right"), numbered = true).none { it is GlyphPart.Label })
+        // Two digits still fit inside the ring.
+        val ring = ManeuverGlyph.parts(Maneuver("roundabout", "right", exit = 12), numbered = true).filterIsInstance<GlyphPart.Ring>().single()
+        val twelve = ManeuverGlyph.bounds(listOf(GlyphPart.Label("12", 24f, ManeuverGlyph.RING_Y, ManeuverGlyph.LABEL_SIZE)))
+        assertTrue(twelve.right - twelve.left < 2 * ring.r)
+    }
+
+    @Test
+    fun aRoundaboutExitIsDrawnAtTheRoutesRealAngle() {
+        // The modifier alone: "slight right" is drawn at 40°.
+        assertEquals(40.0, ManeuverGlyph.roundaboutExitDeg(Maneuver("roundabout", "slight right", exit = 1)), 0.0)
+        // The route's line says the exit is at 70°: that wins.
+        assertEquals(70.0, ManeuverGlyph.roundaboutExitDeg(Maneuver("roundabout", "slight right", exit = 1, exitAngle = 70.0)), 0.0)
+        assertNotEquals(
+            ManeuverGlyph.parts(Maneuver("roundabout", "slight right", exit = 1)),
+            ManeuverGlyph.parts(Maneuver("roundabout", "slight right", exit = 1, exitAngle = 70.0)),
+        )
+        // Nearly back the way the car came: beside the entry, on the side the traffic turns back on.
+        assertEquals(-ManeuverGlyph.BACK_EXIT_DEG, ManeuverGlyph.roundaboutExitDeg(Maneuver("roundabout", "uturn", exitAngle = 178.0)), 0.0)
+        assertEquals(ManeuverGlyph.BACK_EXIT_DEG, ManeuverGlyph.roundaboutExitDeg(Maneuver("roundabout", "uturn", leftHandTraffic = true, exitAngle = -178.0)), 0.0)
+    }
+
+    @Test
+    fun aUturnTurnsTheWayTheRouteDoes() {
+        val left = ManeuverGlyph.bounds(ManeuverGlyph.parts(Maneuver("turn", "uturn", uturnLeft = true)))
+        val right = ManeuverGlyph.bounds(ManeuverGlyph.parts(Maneuver("turn", "uturn", uturnLeft = false)))
+        assertEquals(GlyphShape.UTURN, ManeuverGlyph.shape(Maneuver("turn", "uturn", uturnLeft = true)))
+        // The way back comes down on its side: left of the way in, or right of it.
+        assertTrue(left.centerX < 24f)
+        assertTrue(right.centerX > 24f)
     }
 
     @Test
@@ -47,14 +150,11 @@ class ManeuverGlyphTest {
     }
 
     @Test
-    fun keepRightArrowIsUnchangedAndInside() {
-        val parts = ManeuverGlyph.parts(Maneuver("fork", "slight right"))
-        // The faint branch straight on reaches y = 8; the arrow itself is the last two strokes.
-        assertEquals(8f - 2.25f, ManeuverGlyph.bounds(parts).top, 0.01f)
-        val arrow = ManeuverGlyph.bounds(parts.takeLast(2))
+    fun slightTurnArrowIsUnchangedAndInside() {
+        val parts = ManeuverGlyph.parts(Maneuver("turn", "slight right"))
         // Tip at 40° from straight up, 14 units from the elbow at (24, 24).
-        assertEquals(24 - 14 * kotlin.math.cos(Math.toRadians(40.0)).toFloat() - 2.25f, arrow.top, 0.5f)
-        assertTrue(arrow.right < 40f)
+        assertEquals(24 - 14 * kotlin.math.cos(Math.toRadians(40.0)).toFloat() - 2.25f, ManeuverGlyph.bounds(parts).top, 0.5f)
+        assertTrue(ManeuverGlyph.bounds(parts).right < 40f)
     }
 
     @Test
