@@ -171,6 +171,13 @@ object Onboarding {
      * screen covers the map, which draws the bundled world map meanwhile.
      */
     fun mapTiles(tiles: String?, onboardingSeen: Boolean): String? = tiles?.takeIf { onboardingSeen }
+
+    /**
+     * The onboarding's one line on offline first, the Private mode switch's "off" text under the welcome
+     * (an upgrade gets the one-time card instead, ui/OfflineFirstCard). No longer than the text it
+     * replaced, so the welcome keeps its height and "Skip for now" stays on screen.
+     */
+    const val OFFLINE_FIRST_LINE = "Off: offline unless you tap something that says it goes online"
 }
 
 /**

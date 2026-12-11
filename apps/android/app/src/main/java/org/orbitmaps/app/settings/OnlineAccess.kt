@@ -1,29 +1,42 @@
 package org.orbitmaps.app.settings
 
 import org.orbitmaps.app.BuildConfig
+import org.orbitmaps.app.privacy.OnlinePolicy
+import org.orbitmaps.app.privacy.OnlineService
+import org.orbitmaps.app.privacy.OnlineSwitches
 
 /**
- * Which online services the app may use right now: the one place that turns
- * the settings into "may this feature go online, and where to". Every online
- * feature asks here, so Private mode is a single switch that closes all of
- * them; a blank server address closes just that one.
+ * Which online services the app may use, and where to: the settings turned
+ * into server addresses through the one rule of privacy/OnlinePolicy. Every
+ * online feature asks here, so Private mode is a single switch that closes
+ * all of them; a blank server address closes just that one.
  *
  * - [tiles]: TileJSON of the world map, used where no downloaded region
- *   covers the map (map/Basemap).
- * - [search]: Photon endpoint, asked after the offline index (search/OnlineSearch).
- * - [routing]: Valhalla server, used where no downloaded region covers a route
- *   (routing/OnlineRouting).
+ *   covers the map (map/Basemap); only with "Online map outside downloaded
+ *   regions" on (there is no tap for the map).
+ * - [search]: Photon endpoint, asked after the offline index when "Search
+ *   online" is tapped (search/OnlineSearch); [searchAsYouType] also as the
+ *   user types, outside the downloaded regions.
+ * - [routing]: Valhalla server, asked when "Get this route online" is tapped
+ *   (routing/OnlineRouting); [autoRouting] also by itself when no offline route
+ *   is possible.
  * - [updates]: update.json of this build's channel (update/Updates), only in a
- *   build that has the updater (BuildConfig.UPDATER: every release build). The
- *   official build always reads the official feed, whatever is saved
- *   ([OrbitSettings.effectiveUpdatesUrl]). Whether the daily check runs is the
- *   separate "Check for updates" setting; this says only whether a check may go
- *   online at all.
+ *   build that has the updater (BuildConfig.UPDATER: every release build), for
+ *   Check now; [autoUpdates] also the daily check. The official build always
+ *   reads the official feed, whatever is saved ([OrbitSettings.effectiveUpdatesUrl]).
  *
- * A glyph server the user set ([userGlyphs]) is online as well, and closed by
- * Private mode the same way.
+ * A glyph server the user set ([userGlyphs]) is part of the online map, and
+ * closed the same way.
  */
-data class OnlineAccess(val tiles: String?, val search: String?, val routing: String?, val updates: String? = null) {
+data class OnlineAccess(
+    val tiles: String?,
+    val search: String?,
+    val routing: String?,
+    val updates: String? = null,
+    val searchAsYouType: Boolean = false,
+    val autoRouting: Boolean = false,
+    val autoUpdates: Boolean = false,
+) {
     /** Nothing at all goes online. */
     val none: Boolean get() = tiles == null && search == null && routing == null && updates == null
 
@@ -34,21 +47,32 @@ data class OnlineAccess(val tiles: String?, val search: String?, val routing: St
          * [updater]: this build has the in-app updater; [channel]: its build channel, blank for
          * the official build (tests pass both; the app uses BuildConfig).
          */
-        fun of(s: OrbitSettings, updater: Boolean = BuildConfig.UPDATER, channel: String = BuildConfig.ORBIT_CHANNEL): OnlineAccess =
-            if (s.privateMode) {
-                NONE
-            } else {
-                val updates = if (updater) url(OrbitSettings.effectiveUpdatesUrl(s.updatesUrl, channel)) else null
-                OnlineAccess(url(s.tilesUrl), url(s.searchUrl), url(s.valhallaUrl), updates)
-            }
+        fun of(s: OrbitSettings, updater: Boolean = BuildConfig.UPDATER, channel: String = BuildConfig.ORBIT_CHANNEL): OnlineAccess {
+            val sw = OnlineSwitches.of(s)
+            fun allows(service: OnlineService, tapped: Boolean) = OnlinePolicy.allows(service, sw, userTapped = tapped)
+            if (OnlineService.entries.none { allows(it, tapped = true) }) return NONE
+            val updates = if (updater && allows(OnlineService.UPDATE_CHECK, tapped = true)) url(OrbitSettings.effectiveUpdatesUrl(s.updatesUrl, channel)) else null
+            val search = if (allows(OnlineService.SEARCH, tapped = true)) url(s.searchUrl) else null
+            val routing = if (allows(OnlineService.ROUTING, tapped = true)) url(s.valhallaUrl) else null
+            return OnlineAccess(
+                tiles = if (allows(OnlineService.MAP_TILES, tapped = false)) url(s.tilesUrl) else null,
+                search = search,
+                routing = routing,
+                updates = updates,
+                searchAsYouType = search != null && allows(OnlineService.SEARCH, tapped = false),
+                autoRouting = routing != null && allows(OnlineService.ROUTING, tapped = false),
+                autoUpdates = updates != null && allows(OnlineService.UPDATE_CHECK, tapped = false),
+            )
+        }
 
         /**
-         * The glyph URL the map may use from the settings: the user's server, or "" (the bundled
-         * glyphs, plus the online map's own server when that is allowed) in Private mode, where
-         * nothing the user set goes online. The phone map and the car screen both style with it,
-         * so turning Private mode on restyles them without the user's server.
+         * The glyph URL the map may use from the settings: the user's server while the online map
+         * may be used (it is part of it), else "" (the bundled glyphs): nothing the user set goes
+         * online in Private mode or with "Online map outside downloaded regions" off. The phone
+         * map and the car screen both style with it, so either switch restyles them.
          */
-        fun userGlyphs(s: OrbitSettings): String = if (s.privateMode) "" else s.glyphsUrl
+        fun userGlyphs(s: OrbitSettings): String =
+            if (OnlinePolicy.allows(OnlineService.MAP_TILES, OnlineSwitches.of(s))) s.glyphsUrl else ""
 
         private fun url(value: String): String? = value.trim().takeIf { it.isNotEmpty() }
 

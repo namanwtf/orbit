@@ -120,11 +120,11 @@ object Photon {
 }
 
 /**
- * When a search goes online by itself (pure, unit-tested). Inside a
- * downloaded region search stays on the phone: the query is sent to the
- * online server only when the user taps "Search online" for it. Outside
- * every downloaded region (and with Private mode off) it goes online as
- * the user types.
+ * When a search goes online by itself (pure, unit-tested). By default never:
+ * the query is sent to the online server only when the user taps "Search
+ * online" for it. With "Also search online as you type" on
+ * (OnlineAccess.searchAsYouType, privacy/OnlinePolicy) it goes online as the
+ * user types, but only outside every downloaded region ([onTapOnly] is false).
  */
 object OnlineSearchPolicy {
     /**

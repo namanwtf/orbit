@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
                     if (Onboarding.shouldShow(onboardingSeen)) {
                         OnboardingScreen(vm, onRequestLocation = ::requestLocation, finish = vm.downloads.prefs::finishOnboarding)
                     }
+                    // Upgrade only: the one-time "Orbit now stays offline unless you ask" card (ui/OfflineFirstCard).
+                    org.orbitmaps.app.ui.OfflineFirstCardHost(vm, onboardingSeen)
                 }
             }
         }

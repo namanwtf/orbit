@@ -64,10 +64,7 @@ fun RegionBannerHost(vm: AppViewModel, panelOpen: Boolean) {
 
     // Read the bundled region index once (no network), so the banner can offer a region offline.
     LaunchedEffect(Unit) { vm.loadBundledRegions() }
-    // No region list yet: outside Private mode, fetch the live manifest once (it supersedes the bundled index).
-    LaunchedEffect(rest, regions == null, nav.active) {
-        if (RegionBanner.wantsRegionList(rest, nav.active, regions != null, installed)) vm.loadRegionListForHelpers()
-    }
+    // Offline first: packs.json is read only when Offline regions opens or a download is tapped, never for the banner.
     // Queued or running downloads only: a failed one is offered again (Download is how to retry it).
     val busy = remember(jobs, checking, packs.incomplete) { RegionBanner.busy(jobs.values, checking, packs.incomplete.map { it.pack.id }) }
     val offer by produceState<BannerOffer?>(null, rest, nav.active, panelOpen, locator, installed, busy, dismissed) {

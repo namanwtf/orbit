@@ -142,8 +142,8 @@ object RegionBanner {
     /**
      * Whether the banner would need the region list to decide: the map rests
      * close in, outside every region on the phone, and no list is loaded yet.
-     * Outside Private mode the app then loads the list once (the same file
-     * for everyone; the position is not sent).
+     * The list is not fetched for it (offline first): the region list built
+     * into the app stands in until Offline regions is opened.
      */
     fun wantsRegionList(rest: MapRest?, navigating: Boolean, haveList: Boolean, installed: List<RegionPack>): Boolean =
         !haveList && !navigating && rest != null && rest.zoom >= MIN_ZOOM && installed.none { RegionLocator.boxContains(it.bbox, rest.center.lon, rest.center.lat) }

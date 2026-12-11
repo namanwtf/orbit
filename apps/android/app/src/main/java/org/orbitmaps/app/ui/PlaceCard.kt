@@ -187,6 +187,8 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
             }
         }
         StationGatesRow(vm, shown)
+        // Outside every region on the phone: its region's download, one tap (ui/regions/PlaceRegionRow).
+        org.orbitmaps.app.ui.regions.PlaceRegionRow(vm, place.position)
         ParkedHereButton(vm, place, card.dropped)
         MapQuestionLine(vm, place)
         ReportProblemButton(vm, place)
