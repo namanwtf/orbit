@@ -8,6 +8,7 @@
     <string name="stop_drive">Stop</string>
     <string name="voice_mute">Mute</string>
     <string name="voice_unmute">Unmute</string>
+    <string name="voice_alerts_only">Alerts only</string>
     <string name="widget_description">Home, Work and Drive buttons</string>
     <string name="tile_drive">Orbit Drive</string>
     <string name="shortcut_drive">Drive</string>

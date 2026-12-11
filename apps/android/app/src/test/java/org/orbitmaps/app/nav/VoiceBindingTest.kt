@@ -42,6 +42,7 @@ class VoiceBindingTest {
             engine = null
         },
         speakTurn = { events += "say:$it" },
+        speakNotice = { events += "notice:$it" },
         clockMs = { now },
     )
 
@@ -153,6 +154,81 @@ class VoiceBindingTest {
         binding.release()
         binding.prepare()
         binding.prepare()
+        queue.runAll()
+        assertEquals(listOf("start", "shutdown", "start"), events)
+    }
+
+    @Test
+    fun anAlertThatBindsTheEngineIsSaidOnceItIsReady() {
+        // Alerts only: nothing is bound ahead; a camera alert binds the engine and waits for it.
+        binding.prepare()
+        binding.notice("Speed camera ahead")
+        queue.runAll()
+        assertEquals(listOf("start"), events)
+        now += 1_200
+        initialized()
+        queue.runAll()
+        assertEquals(listOf("start", "notice:Speed camera ahead"), events)
+        // Ready: the next one goes straight through.
+        binding.notice("Average speed check for 5 kilometres")
+        queue.runAll()
+        assertEquals("notice:Average speed check for 5 kilometres", events.last())
+    }
+
+    @Test
+    fun heldAlertsKeepTheirOrderAfterTheHeldTurn() {
+        binding.prepare()
+        binding.notice("Speed camera ahead")
+        binding.turnPrompt("Turn left")
+        binding.notice("Average speed check for 5 kilometres")
+        queue.runAll()
+        initialized()
+        queue.runAll()
+        assertEquals(listOf("start", "say:Turn left", "notice:Speed camera ahead", "notice:Average speed check for 5 kilometres"), events)
+    }
+
+    @Test
+    fun onlyTheNewestFewAlertsAreHeldAndNoneWhenStale() {
+        binding.prepare()
+        repeat(VoiceBinding.MAX_HELD_NOTICES + 2) { binding.notice("alert $it") }
+        queue.runAll()
+        initialized()
+        queue.runAll()
+        assertEquals((2 until VoiceBinding.MAX_HELD_NOTICES + 2).map { "notice:alert $it" }, events.drop(1))
+        // A free forgets held alerts; a stale one is not said.
+        binding.release()
+        binding.prepare()
+        binding.notice("Speed camera ahead")
+        queue.runAll()
+        now += VoiceBinding.HOLD_MS + 1
+        initialized()
+        queue.runAll()
+        assertEquals("start", events.last())
+    }
+
+    @Test
+    fun aStoppedTripStillSaysItsArrival() {
+        // The arrival is said after the trip stopped (which drops a held turn prompt), so held notices stay.
+        binding.prepare()
+        binding.turnPrompt("Turn left")
+        queue.execute { binding.dropHeld() }
+        queue.execute { binding.notice("You have arrived") }
+        queue.runAll()
+        initialized()
+        queue.runAll()
+        assertEquals(listOf("start", "notice:You have arrived"), events)
+    }
+
+    @Test
+    fun aFreeDropsHeldAlerts() {
+        binding.prepare()
+        binding.notice("Speed camera ahead")
+        queue.runAll()
+        binding.release()
+        queue.runAll()
+        binding.prepare()
+        queue.runAll()
+        initialized()
         queue.runAll()
         assertEquals(listOf("start", "shutdown", "start"), events)
     }

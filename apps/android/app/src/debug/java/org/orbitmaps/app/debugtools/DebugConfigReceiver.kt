@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.format.UnitsMode
+import org.orbitmaps.app.nav.SoundMode
 import org.orbitmaps.app.settings.OrbitSettings
 import org.orbitmaps.app.settings.ThemeMode
 
@@ -15,7 +16,7 @@ import org.orbitmaps.app.settings.ThemeMode
  *     adb shell am broadcast -n org.orbitmaps.app.debug/org.orbitmaps.app.debugtools.DebugConfigReceiver \
  *         -a org.orbitmaps.app.debug.CONFIGURE \
  *         --es packs_url http://10.0.2.2:8000/packs/ --es valhalla_url http://10.0.2.2:8002 \
- *         --es theme NIGHT --ez simulate true --ez voice false
+ *         --es theme NIGHT --ez simulate true --es sound ALERTS
  *
  * Extras (all optional): packs_url, valhalla_url, glyphs_url (strings);
  * theme (AUTO, SYSTEM, NIGHT, DAY); units (AUTO, METRIC, IMPERIAL);
@@ -41,7 +42,9 @@ class DebugConfigReceiver : BroadcastReceiver() {
             intent.getStringExtra("glyphs_url")?.let { s = s.copy(glyphsUrl = it) }
             intent.getStringExtra("theme")?.let { v -> enumOrNull<ThemeMode>(v)?.let { s = s.copy(theme = it) } }
             intent.getStringExtra("units")?.let { v -> enumOrNull<UnitsMode>(v)?.let { s = s.copy(units = it) } }
-            if (intent.hasExtra("voice")) s = s.copy(voice = intent.getBooleanExtra("voice", s.voice))
+            // "voice" true/false (Voice or Mute, as before the sound modes) or "sound" VOICE/ALERTS/MUTE.
+            if (intent.hasExtra("voice")) s = s.copy(sound = if (intent.getBooleanExtra("voice", true)) SoundMode.VOICE else SoundMode.MUTE)
+            intent.getStringExtra("sound")?.let { v -> enumOrNull<SoundMode>(v)?.let { s = s.copy(sound = it) } }
             if (intent.hasExtra("simulate")) s = s.copy(simulate = intent.getBooleanExtra("simulate", s.simulate))
             if (intent.hasExtra("battery_saver")) s = s.copy(batterySaver = intent.getBooleanExtra("battery_saver", s.batterySaver))
             if (intent.hasExtra("car3d")) s = s.copy(car3d = intent.getBooleanExtra("car3d", s.car3d))

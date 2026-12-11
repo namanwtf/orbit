@@ -410,9 +410,14 @@ private fun buildGroups(
     groups += SettingsGroup(
         "Voice & sound",
         listOf(
-            SettingsEntry(listOf("Voice guidance", "spoken", "directions", "audio", "sound", "mute", "speak")) {
-                Toggle("Voice guidance", s.voice) { v -> vm.updateSettings { it.copy(voice = v) } }
-                Hint("Spoken turn-by-turn directions while navigating.")
+            SettingsEntry(listOf("Voice guidance", "spoken", "directions", "audio", "sound", "mute", "speak", "alerts only", "speed camera", "tone")) {
+                Label("Voice guidance")
+                Segmented(org.orbitmaps.app.nav.SoundMode.entries.map { it to it.label }, s.sound) { m -> vm.updateSettings { it.copy(sound = m) } }
+                Hint(
+                    "Spoken turn-by-turn directions while navigating, alerts only, or muted.",
+                    more = "Alerts only: no turns are spoken, but speed cameras, average-speed checks and the speeding tone still sound. " +
+                        "The speaker button on the drive screen switches between the three and is remembered for the next trip.",
+                )
             },
             SettingsEntry(listOf("Landmarks in directions", "landmark", "after the bank", "temple", "metro station", "directions", "turn")) {
                 Toggle("Landmarks in directions", s.landmarks) { v -> vm.updateSettings { it.copy(landmarks = v) } }

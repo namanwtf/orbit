@@ -236,7 +236,8 @@ data class NavUi(
     val fixIntervalMs: Int = 1000,
     val nextCamera: RouteFeature? = null,
     val simulating: Boolean = false,
-    val muted: Boolean = false,
+    /** Voice, Alerts only or Mute: the speaker button's state (nav/SoundMode). */
+    val sound: org.orbitmaps.app.nav.SoundMode = org.orbitmaps.app.nav.SoundMode.VOICE,
     /** Horizontal accuracy of the last fix (m), for the GPS-quality chip. */
     val accuracyM: Double? = null,
     /** Distance actually driven this trip (m), across reroutes. */
@@ -578,8 +579,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         country = { _country.value },
         infer = { country, road -> road.estimatedLimit(country) },
         monoMs = { SystemClock.elapsedRealtime() },
-        say = { engine.say(it) },
-        chime = { if (store.value.voice) org.orbitmaps.app.nav.Chime.play() },
+        say = { engine.say(it, org.orbitmaps.app.nav.SoundSource.SPEED_CAMERA) },
+        chime = { engine.tone(org.orbitmaps.app.nav.SoundSource.OVER_LIMIT_TONE) },
         // Parked (or no fix) for 15 minutes: the drive ends the normal way, releasing GPS and the screen.
         onIdle = { stopFreeDrive() },
     )
@@ -668,7 +669,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store = orbit.trips.parked,
         settings = { store.value },
         units = { units.value },
-        speak = { engine.say(it) },
+        speak = { engine.say(it, org.orbitmaps.app.nav.SoundSource.BREAK_REMINDER) },
         notice = { postNotice(it) },
         routeFeatures = { _routeFeatures.value },
         travelled = { lastTravelled },
@@ -788,8 +789,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { engine.state.collect(::onNavigationState) }
         viewModelScope.launch { engine.isSimulating.collect { sim -> _nav.update { it.copy(simulating = sim) } } }
-        // Muted or unmuted from the notification or the car screen: the HUD's button follows.
-        viewModelScope.launch { engine.mutedState.collect { m -> _nav.update { if (it.active && it.muted != m) it.copy(muted = m) else it } } }
+        // Sound mode changed from the notification or the car screen: the HUD's button follows.
+        viewModelScope.launch { engine.soundModeState.collect { m -> _nav.update { if (it.active && it.sound != m) it.copy(sound = m) else it } } }
         // The phone's location switched off while guiding, or already off when the trip starts:
         // said on the HUD and once by voice, and cleared as soon as it is back on.
         viewModelScope.launch {
@@ -802,7 +803,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 gps.enabled.collect { on ->
                     val was = _nav.value.locationOff
                     _nav.update { if (it.active) it.copy(locationOff = !on) else it }
-                    if (!on && !was) engine.say(org.orbitmaps.app.nav.GpsSignal.LOCATION_OFF_TEXT)
+                    if (!on && !was) engine.say(org.orbitmaps.app.nav.GpsSignal.LOCATION_OFF_TEXT, org.orbitmaps.app.nav.SoundSource.LOCATION_OFF)
                 }
             }
         }
@@ -1710,7 +1711,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (now.simulating) setSimulationSpeed(warp)
             _message.value = DestinationChange.changed(place.name)
-            engine.say(DestinationChange.spoken(place.name))
+            engine.say(DestinationChange.spoken(place.name), org.orbitmaps.app.nav.SoundSource.DESTINATION_CHANGED)
         }
     }
 
@@ -1902,7 +1903,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (now.simulating) setSimulationSpeed(warp)
             changed?.let { _message.value = it }
-            spoken?.let(engine::say)
+            spoken?.let { engine.say(it, org.orbitmaps.app.nav.SoundSource.STOP_CHANGED) }
         }
     }
 
@@ -1954,7 +1955,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun onStopReached(trip: TripStops) {
         engine.tripWaypoints = tripWaypoints(trip.remaining, _routing.value.destination, _routing.value.entrance)
         _routing.update { it.copy(stops = trip.remaining) }
-        trip.arrival?.let { engine.say(it.spoken) }
+        trip.arrival?.let { engine.say(it.spoken, org.orbitmaps.app.nav.SoundSource.STOP_REACHED) }
     }
 
     /**
@@ -1998,7 +1999,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopNavigation()
         _routing.update { it.copy(stops = stops) }
         _message.value = StopText.legFailed(toward)
-        engine.say(StopText.LEG_FAILED_SPOKEN)
+        engine.say(StopText.LEG_FAILED_SPOKEN, org.orbitmaps.app.nav.SoundSource.LEG_FAILED)
     }
 
     // ---- Routing -------------------------------------------------------------
@@ -2418,10 +2419,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TravelRouting.current = r.choice
         val reached = continuing?.trip?.done ?: 0
         if (continuing == null) satelliteAutoOpen.onTripStart(sim, SystemClock.elapsedRealtime())
-        val fresh = NavUi(active = true, route = info, simulating = sim, muted = !store.value.voice, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
+        val fresh = NavUi(active = true, route = info, simulating = sim, sound = engine.soundMode, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
         _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
         legEndTrip = null
-        engine.muted = _nav.value.muted
         _country.value = readCountry(origin())
         lastFixAt = 0L
         navStartedAt = SystemClock.elapsedRealtime()
@@ -2517,7 +2517,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val spokenUnits = RouteGuidance.unitsFor(shownUnits.system == org.orbitmaps.app.format.UnitSystem.IMPERIAL, java.util.Locale.getDefault().country)
         for (p in due) {
             val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(p.distanceM, spokenUnits))
-            engine.say(org.orbitmaps.app.features.ServiceReminders.spoken(p, words))
+            engine.say(org.orbitmaps.app.features.ServiceReminders.spoken(p, words), org.orbitmaps.app.nav.SoundSource.SERVICE_REMINDER)
             _highwayNotice.value = org.orbitmaps.app.ui.HighwayText.notice(p, shownUnits)
         }
         noticeJob?.cancel()
@@ -2539,12 +2539,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is org.orbitmaps.app.features.ZoneTracker.Event.Entered -> {
                 val spokenUnits = RouteGuidance.unitsFor(imperial, java.util.Locale.getDefault().country)
                 val words = org.orbitmaps.guidance.phrasing.EnglishPhrasebook.spokenDistance(org.orbitmaps.guidance.phrasing.Distances.spoken(e.zone.length, spokenUnits))
-                engine.say("Average speed check for $words")
+                engine.say("Average speed check for $words", org.orbitmaps.app.nav.SoundSource.AVERAGE_SPEED_ZONE)
             }
             is org.orbitmaps.app.features.ZoneTracker.Event.Left -> {
-                val avg = e.averageKmh ?: return engine.say("End of average speed check")
+                val avg = e.averageKmh ?: return engine.say("End of average speed check", org.orbitmaps.app.nav.SoundSource.AVERAGE_SPEED_ZONE)
                 val unit = if (imperial) "miles per hour" else "kilometres per hour"
-                engine.say("End of average speed check. Average ${shownUnits.speed(avg / 3.6)} $unit")
+                engine.say("End of average speed check. Average ${shownUnits.speed(avg / 3.6)} $unit", org.orbitmaps.app.nav.SoundSource.AVERAGE_SPEED_ZONE)
             }
         }
     }
@@ -2684,9 +2684,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _routing.value = RoutingUi()
     }
 
-    fun setMuted(muted: Boolean) {
-        engine.muted = muted
-        _nav.update { it.copy(muted = muted) }
+    /** The speaker button: Voice, Alerts only or Mute, for this trip and the next (kept in the settings). */
+    fun setSoundMode(mode: org.orbitmaps.app.nav.SoundMode) {
+        engine.soundMode = mode
+        _nav.update { it.copy(sound = mode) }
+        _message.value = mode.changedText
     }
 
     private var gpsLostJob: Job? = null
@@ -2756,7 +2758,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (cam != null && org.orbitmaps.app.nav.CameraNotice.isNew(cam, announcedCamera)) {
                     announcedCamera = cam.feature
                     val limit = cam.feature.cameraSpeedLimit?.value
-                    engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead")
+                    engine.say(if (limit != null) "Speed camera ahead, limit $limit" else "Speed camera ahead", org.orbitmaps.app.nav.SoundSource.SPEED_CAMERA)
                 }
                 checkReminders(hud.travelled)
                 tripSafety.onFix(speed, ui.simulating)
@@ -2767,7 +2769,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     routeInfo, hud, speed.coerceAtLeast(0.0), units.value.speedUnit, _routeFeatures.value, tripTime, now,
                     store.value.speedWarning, checkSpeed = ui.mode.motorised && (!ui.simulating || simWarp == 1) && !estimatedFix, motorised = ui.mode.motorised,
                 )
-                if (watch.chime && !ui.muted) org.orbitmaps.app.nav.Chime.play()
+                if (watch.chime) engine.tone(org.orbitmaps.app.nav.SoundSource.OVER_LIMIT_TONE)
                 for (e in watch.zoneEvents) sayZone(e)
                 _nav.value = ui.copy(
                     alerts = watch.alerts,
@@ -2824,10 +2826,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The arrival, said after the guidance stopped (stopping cuts Ferrostar's own arrival prompt): through
-     * the engine, so it is heard with the screen off too; silent when the voice is off or muted.
+     * the engine, so it is heard with the screen off too; guidance, so silent in Alerts only and Mute.
      */
     private fun sayArrived() {
-        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN)
+        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN, org.orbitmaps.app.nav.SoundSource.ARRIVAL)
     }
 
     /**
@@ -2869,7 +2871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ?: org.orbitmaps.app.location.roads.RoadPath.ofRoute(line, info.levels, org.orbitmaps.app.location.roads.RoadPath.roadParts(org.orbitmaps.app.lanes.RouteExtras.of(info.route)?.roads, info.cum))
                 .also { routePath = info to it }
         val step = parallelRoads.onFix(fix, path, along, busy = engine.rerouting)
-        step.reroute?.let { ask -> if (engine.rerouteFrom(ask.from, ask.bearing, fix.speedMps)) engine.say(ask.notice) }
+        step.reroute?.let { ask -> if (engine.rerouteFrom(ask.from, ask.bearing, fix.speedMps)) engine.say(ask.notice, org.orbitmaps.app.nav.SoundSource.REROUTE) }
         return step
     }
 
@@ -2984,8 +2986,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         categories.close()
         clearDestination()
         engine.prepareVoice()
-        // Spoken camera warnings follow the Voice guidance setting, not the mute button of the last trip.
-        engine.muted = !store.value.voice
         _country.value = readCountry(origin())
         freeDrive.start()
         updateBrowseLocation()
