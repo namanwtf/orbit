@@ -1,5 +1,6 @@
 package org.orbitmaps.app.nav
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -88,5 +89,29 @@ class RerouteShownTest {
         }
         assertTrue("never measured on an ordinary fix", asked == 0)
         assertFalse(RerouteShown.card(recalculating = false, asked = false, offRoute = false))
+    }
+
+    @Test
+    fun theNotificationCarAndVoiceAskTheJudgeOnlyAfterAReroute() {
+        var measured = 0
+        val judge = { measured++; true }
+        // Nothing asked, nothing fetched: an ordinary fix measures nothing.
+        assertFalse(RerouteShown.card(recalculating = false, asked = false, offRoute = judge))
+        // Being fetched: rerouting whatever the judge would say, without asking it.
+        assertTrue(RerouteShown.card(recalculating = true, asked = true, offRoute = judge))
+        assertTrue("not measured", measured == 0)
+        // Asked for and none on its way: the judge decides, as for the turn card.
+        assertTrue(RerouteShown.card(recalculating = false, asked = true, offRoute = judge))
+        assertFalse(RerouteShown.card(recalculating = false, asked = true) { false })
+        assertTrue(measured == 1)
+    }
+
+    @Test
+    fun theLineInPlaceOfTheOldManeuver() {
+        assertEquals(null, RerouteShown.line(rerouting = false, failed = false))
+        // A failure left over from earlier says nothing once the car is guided again.
+        assertEquals(null, RerouteShown.line(rerouting = false, failed = true))
+        assertEquals("Rerouting…", RerouteShown.line(rerouting = true, failed = false))
+        assertEquals("Can't find a new route here", RerouteShown.line(rerouting = true, failed = true))
     }
 }

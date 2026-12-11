@@ -371,8 +371,9 @@ class GuidanceVoiceTest {
     // ---- Notification ---------------------------------------------------------------------
 
     @Test
-    fun theNotificationOffersMuteAndUnmute() {
-        assertEquals(R.string.voice_mute, NavigationService.muteLabel(muted = false))
-        assertEquals(R.string.voice_unmute, NavigationService.muteLabel(muted = true))
+    fun theNotificationActionNamesTheNextSoundMode() {
+        assertEquals(R.string.voice_alerts_only, NavigationService.soundLabel(SoundMode.VOICE))
+        assertEquals(R.string.voice_mute, NavigationService.soundLabel(SoundMode.ALERTS))
+        assertEquals(R.string.voice_unmute, NavigationService.soundLabel(SoundMode.MUTE))
     }
 }

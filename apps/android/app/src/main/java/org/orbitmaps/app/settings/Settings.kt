@@ -52,7 +52,11 @@ data class OrbitSettings(
     /** The map style's id (map/MapLooks); Auto by default, and for an older install or a removed look. */
     val mapLook: String = org.orbitmaps.app.map.MapLooks.AUTO_ID,
     val units: UnitsMode = UnitsMode.AUTO,
-    val voice: Boolean = true,
+    /**
+     * Voice, Alerts only or Mute (nav/SoundMode): the drive screen's speaker button, the car screen,
+     * the notification and Settings › Voice guidance all set this one, kept across trips.
+     */
+    val sound: org.orbitmaps.app.nav.SoundMode = org.orbitmaps.app.nav.SoundMode.VOICE,
     /** "after the HDFC Bank" in spoken and written directions (named places from the pack's features). */
     val landmarks: Boolean = true,
     /** Drive the route with a simulated position instead of GPS. */
@@ -163,7 +167,7 @@ class SettingsStore(context: Context) {
             .putString(K_THEME, next.theme.name)
             .putString(K_MAP_LOOK, next.mapLook)
             .putString(K_UNITS, next.units.name)
-            .putBoolean(K_VOICE, next.voice)
+            .putString(K_SOUND, next.sound.name)
             .putBoolean(K_LANDMARKS, next.landmarks)
             .putBoolean(K_SIMULATE, next.simulate)
             .putBoolean(K_SAVER, next.batterySaver)
@@ -201,7 +205,7 @@ class SettingsStore(context: Context) {
             theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
             mapLook = org.orbitmaps.app.map.MapLooks.byId(prefs.getString(K_MAP_LOOK, null)).id,
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
-            voice = prefs.getBoolean(K_VOICE, d.voice),
+            sound = readSound(),
             landmarks = prefs.getBoolean(K_LANDMARKS, d.landmarks),
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
             batterySaver = prefs.getBoolean(K_SAVER, d.batterySaver),
@@ -229,6 +233,18 @@ class SettingsStore(context: Context) {
         return prefs.getBoolean(K_AUTO_PARKING, default)
     }
 
+    /**
+     * The sound mode. Before the three modes only "Voice guidance" on or off was kept (under [K_VOICE]):
+     * off becomes Mute, on Voice, once; the old key is then dropped, so it is never read again.
+     */
+    private fun readSound(): org.orbitmaps.app.nav.SoundMode {
+        val stored = prefs.getString(K_SOUND, null)
+        if (!prefs.contains(K_VOICE)) return org.orbitmaps.app.nav.SoundMode.read(stored, legacyVoice = null)
+        val mode = org.orbitmaps.app.nav.SoundMode.read(stored, legacyVoice = prefs.getBoolean(K_VOICE, true))
+        prefs.edit().putString(K_SOUND, mode.name).remove(K_VOICE).apply()
+        return mode
+    }
+
     private companion object {
         const val K_PACKS = "packs_base_url"
         const val K_VALHALLA = "valhalla_url"
@@ -239,7 +255,9 @@ class SettingsStore(context: Context) {
         const val K_THEME = "theme"
         const val K_MAP_LOOK = "map_look"
         const val K_UNITS = "units"
+        /** Before the sound modes: "Voice guidance" on or off (see [readSound]). */
         const val K_VOICE = "voice"
+        const val K_SOUND = "sound_mode"
         const val K_LANDMARKS = "landmarks"
         const val K_SIMULATE = "simulate"
         const val K_SAVER = "battery_saver"

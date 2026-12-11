@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.geo.LngLat
@@ -157,6 +158,40 @@ class ParallelRoadsReplayTest {
             val from = r.asks.first().second.from
             assertTrue("seed $seed ${north(from)} ${distanceTo(SERVICE_TO_MAIN, from)}", distanceTo(SERVICE_TO_MAIN, from) < 3.0 && north(from) >= 1_000.0)
             assertTrue(r.asks.first().second.notice in setOf("On NH 24. Rerouting.", BESIDE))
+        }
+    }
+
+    @Test
+    fun onTheExpresswayBesideAServiceRoadRouteTheSignIsTheExpresswaysNeverTheServiceRoads() {
+        // The owner's drive: routed along the service road (an estimated 50), the car takes the slip road
+        // up onto the expressway (posted 100). No new route comes here, so the car stays beside its route.
+        val expressway = mainPart.copy(limitKmh = 100)
+        val parts: (RouteLine) -> List<RoadPart> = { l ->
+            partsNorth(l, NorthPart(-600.0, 1000.0, servicePart), NorthPart(1000.0, 1100.0, slipPart), NorthPart(1100.0, 3100.0, expressway))
+        }
+        for (seed in 1L..8L) {
+            val r = replay(RoadScenes.route(SERVICE, ::allService), drive(SERVICE_TO_MAIN, 400.0, 2_600.0, seed = seed), SERVICE_TO_MAIN, parts)
+            // On the service road, before the slip road: the route's own limit.
+            r.steps.forEachIndexed { i, s -> if (north(r.drive[i].second) < 1_000.0) assertNull("seed $seed fix $i", s.other) }
+            val first = r.steps.indexOfFirst { it.other != null }
+            assertTrue("seed $seed: settled", first >= 0)
+            // Settled within 15 s of reaching the expressway, and from then on it holds: no flicker back.
+            assertTrue("seed $seed: at ${north(r.drive[first].second)}", north(r.drive[first].second) in 1_000.0..1_100.0 + 15 * 16.0)
+            assertTrue("seed $seed: holds", r.steps.drop(first).all { it.other != null })
+            // The sign shows 100 once the car is on the expressway, never the service road's limit.
+            val signs = r.steps.drop(first).map { OtherRoadLimit.of(it.other!!.part, "IN", "km/h") }
+            assertEquals(SpeedLimit(100, "km/h"), signs.last().first)
+            assertTrue("seed $seed: never the service road's", r.steps.drop(first).none { it.other!!.part?.roadClass == "service_other" })
+            assertTrue("seed $seed: $signs", signs.all { (posted, est) -> posted != null || est?.inferred == true })
+        }
+    }
+
+    @Test
+    fun onTheRouteBetweenTheTwoRoadsTheSignStaysTheRoutes() {
+        // GPS biased towards the service road all along, the matcher sometimes taking the fixes for it.
+        for (seed in 1L..12L) {
+            val r = replay(RoadScenes.route(MAIN, ::allMain), drive(MAIN, 400.0, 2_800.0, seed = seed, biasEastM = SERVICE_W / 2), SERVICE, ::allService)
+            assertTrue("seed $seed", r.steps.all { it.other == null })
         }
     }
 

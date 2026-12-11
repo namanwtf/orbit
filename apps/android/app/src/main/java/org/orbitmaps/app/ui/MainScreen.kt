@@ -733,7 +733,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 // Shrunk into the mini-map window: the map above (follow camera, car, route) already
                 // fills it; draw only a small next-turn arrow + distance over it, and nothing else —
                 // no full HUD, search, buttons, sheets or satellite panel (ui/PipTurnOverlay, ui/PipPolicy).
-                PipTurnOverlay(nav.hud, units)
+                // While rerouting, "Rerouting…" in place of the old route's turn (nav/RerouteShown).
+                val pipRerouteFailed by vm.rerouteFailed.collectAsStateWithLifecycle()
+                val pipRerouting = org.orbitmaps.app.nav.RerouteShown.card(nav.recalculating, nav.rerouteAsked, nav.hud?.offRoute == true)
+                PipTurnOverlay(nav.hud, units, reroute = org.orbitmaps.app.nav.RerouteShown.line(pipRerouting, pipRerouteFailed))
             } else {
             NavigationOverlay(
                 vm = vm,

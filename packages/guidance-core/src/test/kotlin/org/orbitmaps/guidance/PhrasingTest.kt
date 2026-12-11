@@ -175,7 +175,7 @@ class PhrasingTest {
 
     @Test
     fun everyTemplateExistsAndUsesKnownPlaceholders() {
-        val known = setOf("side", "road", "towards", "exit", "ordinal", "distance", "instruction", "landmark", "thing", "name", "count", "lanes")
+        val known = setOf("side", "road", "towards", "exit", "ordinal", "distance", "instruction", "landmark", "thing", "name", "count", "lanes", "kind")
         for (k in PhraseKey.entries) {
             val t = EnglishPhrasebook.template(k)
             assertTrue(t.isNotBlank(), "$k is empty")

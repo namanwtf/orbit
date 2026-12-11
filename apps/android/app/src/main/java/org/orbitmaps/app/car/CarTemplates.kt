@@ -11,6 +11,7 @@ import androidx.car.app.navigation.model.Destination
 import androidx.car.app.navigation.model.Lane
 import androidx.car.app.navigation.model.LaneDirection
 import androidx.car.app.navigation.model.Maneuver
+import androidx.car.app.navigation.model.MessageInfo
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.Step
 import androidx.car.app.navigation.model.TravelEstimate
@@ -54,6 +55,9 @@ object CarTemplates {
 
     fun loadingInfo(): RoutingInfo = RoutingInfo.Builder().setLoading(true).build()
 
+    /** While rerouting ([CarGuidance.reroute]): the phone's reroute line as the card; null otherwise. */
+    fun rerouteInfo(g: CarGuidance): MessageInfo? = g.reroute?.let { MessageInfo.Builder(it).build() }
+
     fun estimate(g: CarGuidance, zone: ZoneId = ZoneId.systemDefault()): TravelEstimate =
         TravelEstimate.Builder(distance(g.remaining), arrival(g.arrivalAtMs, zone))
             .setRemainingTimeSeconds(g.remainingSeconds)
@@ -62,6 +66,8 @@ object CarTemplates {
     /** What the host keeps for the car's cluster and the like: the next step and the destination. */
     fun trip(g: CarGuidance, zone: ZoneId = ZoneId.systemDefault()): Trip {
         val destination = Destination.Builder().setName(g.destination.ifBlank { "Destination" }).build()
+        // While rerouting the cluster shows the trip loading, with no step: the old one is on the route the car left.
+        if (g.reroute != null) return Trip.Builder().addDestination(destination, estimate(g, zone)).setLoading(true).build()
         val stepArrival = arrival(System.currentTimeMillis() + g.stepSeconds * 1000, zone)
         val stepEstimate = TravelEstimate.Builder(distance(g.distanceToStep), stepArrival)
             .setRemainingTimeSeconds(g.stepSeconds)

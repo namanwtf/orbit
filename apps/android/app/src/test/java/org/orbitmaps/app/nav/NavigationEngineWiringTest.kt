@@ -56,6 +56,29 @@ class NavigationEngineWiringTest {
     }
 
     @Test
+    fun theSoundModeDecidesWhatIsSaidAndWhenTheEngineIsBound() {
+        // Turn prompts only in Voice; notices by their source (nav/SoundMode).
+        val trigger = body("override fun onSpokenInstructionTrigger(")
+        assertTrue(trigger.indexOf("if (!soundModeWanted.plays(SoundSource.TURN_PROMPT)) return") in 0 until trigger.indexOf("binding.turnPrompt(text)"))
+        assertTrue(engine.contains("speakTurn = { text -> if (soundModeWanted.plays(SoundSource.TURN_PROMPT)) output.speak(text, turn = true) },"))
+        val say = body("fun say(")
+        assertTrue(say.contains("if (!soundModeWanted.plays(source)) return"))
+        assertTrue(say.contains("binding.notice(text)"))
+        assertTrue(say.contains("bindForNotice()"))
+        assertTrue(body("fun tone(").contains("if (!soundModeWanted.plays(source)) return"))
+        // Bound ahead only in Voice; a mode change binds or frees as nav/VoiceLifecycle says; an engine bound
+        // for an alert is freed once idle.
+        val prepare = body("fun prepareVoice(")
+        assertTrue(prepare.indexOf("if (!VoiceLifecycle.bindAhead(soundModeWanted)) return") in 0 until prepare.indexOf("binding.prepare()"))
+        assertTrue(engine.contains("when (VoiceLifecycle.onModeChange(from, value, routeActive = currentRoute.value != null, bound = binding.started))"))
+        assertTrue(engine.contains("VoiceLifecycle.AfterAlert.FREE -> {"))
+        assertTrue(body("private fun bindForNotice(").contains("main.postDelayed(alertLinger, VoiceLifecycle.ALERT_LINGER_MS)"))
+        assertTrue(body("fun releaseVoice(").contains("stopAlertLinger()"))
+        // No mute of Ferrostar's own is read any more: the mode is the one switch.
+        assertFalse(engine.contains("tts.isMuted"))
+    }
+
+    @Test
     fun aFailedRerouteReachesTheTurnCard() {
         assertTrue(engine.contains("onReroute = { failure -> rerouteFailedFlow.value = failure != null }"))
         assertTrue(body("fun start(").contains("rerouteFailedFlow.value = false"))

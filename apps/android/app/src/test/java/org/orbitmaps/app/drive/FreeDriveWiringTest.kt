@@ -1,5 +1,6 @@
 package org.orbitmaps.app.drive
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -26,10 +27,15 @@ class FreeDriveWiringTest {
     fun theVoiceOfAFreeDriveFollowsTheSetting() {
         // Before: the speech engine kept the mute of the last trip, so with Voice guidance off in
         // Settings a free drive still said "Speed camera ahead" (and a muted last trip silenced it).
+        // Now there is one sound mode, kept in the settings, that every drive uses: the engine starts
+        // with the stored one and stores each change, so a free drive sets none of its own.
         val start = body(source("AppViewModel.kt"), "fun startFreeDrive(")
-        val muted = start.indexOf("engine.muted = !store.value.voice")
-        assertTrue(muted > 0)
-        assertTrue("set before the drive starts speaking", muted < start.indexOf("freeDrive.start()"))
+        assertFalse(start.contains("soundMode"))
+        assertTrue(start.contains("freeDrive.start()"))
+        val app = source("OrbitApp.kt")
+        assertTrue(app.contains("engine.soundMode = settings.value.sound"))
+        assertTrue(app.contains("engine.onSoundModeChange = { mode -> settings.update { it.copy(sound = mode) } }"))
+        assertTrue(app.contains("settings.settings.map { it.sound }.distinctUntilChanged().collect { engine.soundMode = it }"))
     }
 
     @Test

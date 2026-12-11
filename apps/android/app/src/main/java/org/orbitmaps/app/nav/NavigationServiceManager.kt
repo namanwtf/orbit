@@ -32,6 +32,11 @@ data class GuidanceNotice(
     val lanes: List<Lane> = emptyList(),
     /** [lanes] are an estimate, not the router's: the car screen draws them as one (car/CarLanes). */
     val lanesEstimated: Boolean = false,
+    /**
+     * While the turn card says "Rerouting…" (nav/RerouteShown): what it says. The notification and the
+     * car screen show it in place of [maneuver], which is on the route the car has left. Null otherwise.
+     */
+    val reroute: String? = null,
 )
 
 /** The notice's lanes and whether they are an estimate ([NavigationServiceManager.noticeStrip]). */
@@ -43,11 +48,13 @@ data class NoticeLanes(val lanes: List<Lane>, val estimated: Boolean)
  * when its text changes, not on every 1 Hz fix (docs/battery.md).
  *
  * [guidance] is the guidance of the route being driven, when built (for its estimated lanes);
- * [bends] the sharp bends of that route ([RouteBends]), when the trip's travel mode says them.
+ * [bends] the sharp bends of that route ([RouteBends]), when the trip's travel mode says them;
+ * [reroute] the turn card's reroute line for a trip state ([GuidanceNotice.reroute]).
  */
 class NavigationServiceManager(
     private val context: Context,
     private val bends: () -> RouteBends? = { null },
+    private val reroute: (TripState.Navigating) -> String? = { null },
     private val guidance: () -> RouteGuidance? = { null },
 ) : ForegroundServiceManager {
     private var total = 0.0
@@ -73,7 +80,8 @@ class NavigationServiceManager(
         val trip = state.tripState as? TripState.Navigating ?: return
         // The first distance seen is the trip's length; a reroute that is longer raises it.
         total = maxOf(total, trip.progress.distanceRemaining)
-        notice.value = notice(trip, total, guidance(), bends())
+        val fresh = notice(trip, total, guidance(), bends())
+        notice.value = reroute(trip)?.let { fresh.copy(reroute = it) } ?: fresh
     }
 
     companion object {
@@ -90,7 +98,9 @@ class NavigationServiceManager(
             // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
             // the notification and the car screen say which exit, as the turn card does.
             val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
-            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
+            // The road's kind for a road with no name ("onto the service road"), as on the turn card.
+            val kind = guidance?.let { it.roadKind(it.stepIndex(trip.remainingSteps.size)) }
+            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)).copy(roadKind = kind) } ?: Maneuver("arrive")
             val toNext = trip.progress.distanceToNextManeuver
             val bend = if (step != null && bends != null) bends.ahead(bends.stepCount - trip.remainingSteps.size, toNext) else null
             if (bend != null) {
@@ -111,7 +121,8 @@ class NavigationServiceManager(
             return GuidanceNotice(
                 maneuver = maneuver,
                 distanceToNext = toNext,
-                road = Maneuver.roadText(content?.text).orEmpty(),
+                // The turn card's road: the banner's name, else the next step's (Maneuver.bannerRoad).
+                road = Maneuver.bannerRoad(content?.text, trip.remainingSteps.getOrNull(1)?.roadName).orEmpty(),
                 remainingM = trip.progress.distanceRemaining,
                 remainingS = trip.progress.durationRemaining,
                 totalM = total,

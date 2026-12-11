@@ -1,6 +1,8 @@
 package org.orbitmaps.app.car
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.format.UnitSystem
@@ -40,5 +42,18 @@ class CarTemplatesTest {
         val step = CarTemplates.step(guidance(emptyList()).step)
         assertTrue(step.lanes.isEmpty())
         assertEquals("Damrak", step.road.toString())
+    }
+
+    @Test
+    fun whileReroutingTheCarShowsTheLineAndNoStep() {
+        val normal = guidance(emptyList())
+        assertNull(CarTemplates.rerouteInfo(normal))
+        assertFalse(CarTemplates.trip(normal).isLoading)
+        val rerouting = normal.copy(reroute = "Rerouting…")
+        assertEquals("Rerouting…", CarTemplates.rerouteInfo(rerouting)!!.title.toString())
+        val trip = CarTemplates.trip(rerouting)
+        assertTrue(trip.isLoading)
+        assertTrue("no step from the route the car left", trip.steps.isEmpty())
+        assertEquals(1, trip.destinations.size)
     }
 }

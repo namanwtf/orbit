@@ -113,6 +113,9 @@ class VoiceOutput(context: Context, private val engine: () -> TextToSpeech?) {
         override fun onStop(utteranceId: String?, interrupted: Boolean) = finished(utteranceId)
     }
 
+    /** Nothing handed to the engine is still being said. */
+    val idle: Boolean get() = queue.isEmpty
+
     /** Say [text]; [turn] for a turn prompt (it goes before queued notices). */
     fun speak(text: String, turn: Boolean) {
         val tts = engine() ?: return

@@ -112,7 +112,7 @@ class OrbitE2ETest {
                 tilesUrl = "",
                 searchUrl = "",
                 theme = ThemeMode.DAY,
-                voice = false,
+                sound = org.orbitmaps.app.nav.SoundMode.MUTE,
                 simulate = false,
             )
         }

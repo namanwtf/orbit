@@ -5,7 +5,8 @@ import org.orbitmaps.guidance.TurnDirection
 /**
  * Keys of every phrase template. Templates use `{name}` placeholders:
  * `{side}` direction word, `{road}`, `{towards}`, `{exit}`, `{ordinal}`,
- * `{distance}`, `{instruction}`, `{landmark}`, `{thing}`, `{name}`, `{count}`.
+ * `{distance}`, `{instruction}`, `{landmark}`, `{thing}`, `{name}`, `{count}`,
+ * `{kind}`.
  *
  * A language is a [Phrasebook]: one template per key plus a few functions for
  * the parts that are grammar rather than text (ordinals, numbers, distances).
@@ -24,6 +25,9 @@ public enum class PhraseKey {
 
     // Second line / tails.
     ONTO, ON, TOWARDS, ONTO_TOWARDS, EXIT_NUMBER_BANNER,
+
+    // Tails for a road with no name, by its kind ([RoadKind]); {kind} is one of them.
+    ROAD_SERVICE, ROAD_SLIP, ROAD_FLYOVER, ROAD_UNDERPASS, ROAD_STAY_EXPRESSWAY, ROAD_STAY_MAIN, ROAD_KIND_TOWARDS,
 
     // Composition.
     IN_DISTANCE, NOW, THEN, WITH_LANDMARK, WITH_LANES,

@@ -42,7 +42,7 @@ class CarStyleRulesTest {
         assertNotEquals(base, CarStyleRules.inputs(s.copy(theme = ThemeMode.NIGHT), onboardingSeen = true))
         assertNotEquals(base, CarStyleRules.inputs(s.copy(glyphsUrl = "https://glyphs.example.org/{fontstack}/{range}.pbf"), onboardingSeen = true))
         // Settings the style is not made from: no restyle.
-        assertEquals(base, CarStyleRules.inputs(s.copy(voice = false, simulate = true), onboardingSeen = true))
+        assertEquals(base, CarStyleRules.inputs(s.copy(sound = org.orbitmaps.app.nav.SoundMode.MUTE, simulate = true), onboardingSeen = true))
         // Private mode before the first-run screen is closed: no online tiles either way, nothing to redo.
         assertEquals(CarStyleRules.inputs(s, false), CarStyleRules.inputs(s.copy(privateMode = true), false))
     }

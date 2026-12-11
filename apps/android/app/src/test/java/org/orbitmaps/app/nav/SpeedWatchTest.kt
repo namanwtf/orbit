@@ -108,13 +108,42 @@ class SpeedWatchTest {
     }
 
     @Test
-    fun aLittleOverAnEstimatedLimitTurnsOnlyTheBubbleRed() {
+    fun aLittleOverAnEstimatedLimitIsNoWarningAtAll() {
         // 58 km/h against an estimated 50 (+5 %): over, but within the estimate's 10 km/h margin.
         val (seen, chimes) = driveAt(58, SpeedLimit(50, "km/h", inferred = true))
         assertTrue(seen.any { it.over })
         assertTrue(seen.none { it.overEstimated || it.overPosted })
         assertTrue(seen.all { it.glow == OverGlow.NONE })
         assertEquals(0, chimes)
+        // The owner's drive: 55 against an estimated 50 never turns the circle red, nor is it announced.
+        val (owner, ownerChimes) = driveAt(55, SpeedLimit(50, "km/h", inferred = true), warning = SpeedWarning.AT_LIMIT)
+        assertTrue(owner.last().over)
+        assertTrue(owner.none { it.red || it.warned })
+        assertEquals(0, owner.last().overSeq)
+        assertEquals(0, ownerChimes)
+    }
+
+    @Test
+    fun onlyAPostedLimitTurnsTheCircleRed() {
+        val (posted, _) = driveAt(58, SpeedLimit(50, "km/h"))
+        assertTrue(posted.last().red)
+        assertTrue(posted.last().warned)
+        assertEquals(1, posted.last().overSeq)
+        // Clearly over an estimate: the amber glow and one announcement, but not the red circle.
+        val (estimated, chimes) = driveAt(70, SpeedLimit(50, "km/h", inferred = true))
+        assertFalse(estimated.any { it.red })
+        assertTrue(estimated.last().warned)
+        assertEquals(1, estimated.last().overSeq)
+        assertEquals(0, chimes)
+        // A lost signal clears `over`: nothing red.
+        assertFalse(SpeedAlerts(over = false, overPosted = true).red)
+    }
+
+    @Test
+    fun inAnAverageSpeedZoneThePanelKeepsItsOwnCue() {
+        val zone = ZoneTracker.Shown(org.orbitmaps.app.features.SpeedZone("1", 1_000.0, 6_000.0, SpeedLimit(80, "km/h"), ""), 85.0, 900.0, over = true)
+        assertTrue(SpeedAlerts(over = true, zone = zone).red)
+        assertFalse(SpeedAlerts(over = false, zone = zone).red)
     }
 
     @Test
