@@ -441,7 +441,7 @@ object OrbitStyle {
     }
 
     /** Filter: features of [kind] on [level] ([RouteLevels]). */
-    private fun on(level: RouteLevel, kind: String) =
+    fun on(level: RouteLevel, kind: String) =
         JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"$kind"],["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]]""")
 
     /** Filter: the whole line or a stretch, on [level]: what a casing, a gloss or the chevrons follow. */

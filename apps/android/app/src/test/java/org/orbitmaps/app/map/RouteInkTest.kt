@@ -40,6 +40,26 @@ class RouteInkTest {
         assertNull(RouteInk.driving(MapLooks.AUTO, MapTheme.DAY, motorised = false).fill)
     }
 
+    /** While driving a car route, the expected-speed colours are still shown (a band down the route's middle). */
+    @Test
+    fun theSpeedColoursStillShowWhileDriving() {
+        for ((look, theme) in drawn) assertTrue(look.id, RouteInk.driving(look, theme, motorised = true).speedBand)
+        // A walking or cycling route is in its one plain colour, as before: nothing to band.
+        assertTrue(!RouteInk.driving(MapLooks.AUTO, MapTheme.DAY, motorised = false).speedBand)
+        // The band's layers: on the ground and over the bridges (the whole line and its coloured pieces), and in tunnels.
+        assertEquals(5, RouteExtras.SPEED_BAND_IDS.toSet().size)
+        assertTrue(RouteExtras.SPEED_BAND_IDS.containsAll(RouteExtras.SPEED_BAND_WHOLE))
+        assertTrue(RouteExtras.SPEED_BAND_OPACITY >= 0.9f)
+    }
+
+    /** The straight line to the destination is still drawn while driving: thin, dashed and faint, never gone. */
+    @Test
+    fun theStraightLineIsQuietButVisible() {
+        assertTrue(RouteExtras.CROW_FLY_OPACITY in 0.3f..0.7f)
+        assertTrue(RouteExtras.CROW_FLY_WIDTH >= 1f)
+        assertEquals(2, RouteExtras.CROW_FLY_DASH.size)
+    }
+
     /** The trip bar's progress line (ui/DriveTripBar) is drawn in the same route colours. */
     @Test
     fun theTripBarsProgressLineMatchesTheRoute() {

@@ -40,8 +40,16 @@ import java.util.Locale
  *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dashed
  *    in the tunnels, each with the slots of map/TrailLayers that draw
  *    the car's cell and the cells beside it, and the see-through line's over its own);
+ *  - while navigating, the expected-speed colours as a thin band down the
+ *    middle of the route's one colour ([SPEED_BAND], [SPEED_BAND_PIECES] on the
+ *    ground, [SPEED_BAND_RAISED], [SPEED_BAND_BRIDGE] over the bridges,
+ *    [SPEED_BAND_TUNNEL] dashed like the tunnel line; hidden
+ *    on the route preview, where the whole line is in those colours; switched
+ *    by MapController with the navigation map mode, never per frame); the
+ *    driven part greys it with the route;
  *  - the thin straight line from the car to the destination ([CROW_FLY],
- *    updated once per fix): a guide over the map, never hidden by it, so
+ *    updated once per fix; dashed and faint, a guide that never reads as a
+ *    second route): a guide over the map, never hidden by it, so
  *    it is drawn over the 3D buildings and the flyover decks, just over
  *    the see-through route ([CROW_FLY_OVER]) and under the rest of the
  *    route's raised level, the labels, the destination pin and the puck;
@@ -69,6 +77,22 @@ object RouteExtras {
     const val CROW_FLY = "orbit-crow-fly"
     const val PIN = "orbit-destination-pin"
     const val ROUTE_LINK = "orbit-route-link"
+    const val SPEED_BAND = "orbit-route-speed"
+    const val SPEED_BAND_PIECES = "orbit-route-pieces-speed"
+    const val SPEED_BAND_RAISED = "orbit-route-raised-speed"
+    const val SPEED_BAND_BRIDGE = "orbit-route-bridge-speed"
+    const val SPEED_BAND_TUNNEL = "orbit-route-tunnel-speed"
+
+    /** The speed band's whole-line layers, given the route's speed gradient (MapController). */
+    val SPEED_BAND_WHOLE: List<String> = listOf(SPEED_BAND, SPEED_BAND_RAISED)
+
+    /** Every speed band layer: shown only while the route is drawn in its one colour (navigating). */
+    val SPEED_BAND_IDS: List<String> = listOf(SPEED_BAND, SPEED_BAND_PIECES, SPEED_BAND_RAISED, SPEED_BAND_BRIDGE, SPEED_BAND_TUNNEL)
+
+    /** The straight line's look: thin, dashed and faint (a guide, not a second route). */
+    const val CROW_FLY_WIDTH = 1.5f
+    const val CROW_FLY_OPACITY = 0.5f
+    val CROW_FLY_DASH: Array<Float> = arrayOf(2f, 2f)
 
     /**
      * [CROW_FLY] goes just over this layer: the see-through route, the first
@@ -84,6 +108,9 @@ object RouteExtras {
 
     /** [CROW_FLY] goes under this layer (the route's ground casing) in a style without [CROW_FLY_OVER]. */
     const val CROW_FLY_UNDER = "${OrbitStyle.ROUTE}-casing"
+
+    /** The speed band's opacity: the colours read, the route's own colour still frames them. */
+    const val SPEED_BAND_OPACITY = 0.95f
 
     /** The link's opacity while it shows; it fades to none over [LINK_FADE_MS]. */
     const val LINK_OPACITY = 0.9f
@@ -143,9 +170,10 @@ object RouteExtras {
         // route, which is drawn over it where they meet ([CROW_FLY_OVER]; else under the casing).
         add(style, LineLayer(CROW_FLY, CROW_FLY).withProperties(
             PropertyFactory.lineColor(destinationColor(theme)),
-            PropertyFactory.lineWidth(1.5f),
-            PropertyFactory.lineOpacity(0.6f),
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineWidth(CROW_FLY_WIDTH),
+            PropertyFactory.lineOpacity(CROW_FLY_OPACITY),
+            PropertyFactory.lineDasharray(CROW_FLY_DASH),
+            PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
         ), above = CROW_FLY_OVER, below = CROW_FLY_UNDER, added = added)
         // Round dots in the route's blue, under its casing so the link ends beneath the route. Its
         // opacity eases (a paint transition), so taking it away fades it rather than cutting it.
@@ -208,11 +236,41 @@ object RouteExtras {
                 under = id
             }
         }
+        // The speed band: about a third of the route's width down its middle, over the route's one colour,
+        // under its gloss, chevrons and driven part. Hidden until a trip draws the route in one colour.
+        val bandWidth = Expression.interpolate(
+            Expression.exponential(1.5f), Expression.zoom(),
+            Expression.stop(10, 1.4f), Expression.stop(15, 3.8f), Expression.stop(18, 10f),
+        )
+        fun band(id: String, filter: org.json.JSONArray, pieces: Boolean) = LineLayer(id, OrbitStyle.ROUTE).withProperties(
+            PropertyFactory.lineWidth(bandWidth),
+            PropertyFactory.lineOpacity(SPEED_BAND_OPACITY),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.visibility(Property.NONE),
+        ).withFilter(Expression.Converter.convert(filter.toString())).apply {
+            if (pieces) setProperties(PropertyFactory.lineColor(Expression.Converter.convert(OrbitStyle.PIECE_COLOR)))
+        }
+        add(style, band(SPEED_BAND, OrbitStyle.on(RouteLevel.GROUND, RouteLevels.WHOLE), pieces = false), above = OrbitStyle.ROUTE_PIECES, added = added)
+        add(style, band(SPEED_BAND_PIECES, OrbitStyle.on(RouteLevel.GROUND, RouteLevels.PIECE), pieces = true), above = SPEED_BAND, added = added)
+        add(style, band(SPEED_BAND_RAISED, OrbitStyle.on(RouteLevel.RAISED, RouteLevels.WHOLE), pieces = false), above = OrbitStyle.ROUTE_BRIDGE, added = added)
+        add(style, band(SPEED_BAND_BRIDGE, OrbitStyle.on(RouteLevel.RAISED, RouteLevels.PIECE), pieces = true), above = SPEED_BAND_RAISED, added = added)
         add(style, chevrons(CHEVRONS, RouteLevel.GROUND), above = OrbitStyle.ROUTE_SHEEN, added = added)
         driven(RouteLevel.GROUND, above = CHEVRONS)
         add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
         driven(RouteLevel.RAISED, above = CHEVRONS_RAISED)
         driven(RouteLevel.TUNNEL, above = OrbitStyle.ROUTE_TUNNEL)
+        // In a tunnel: dashed and see-through like the tunnel line it sits on, flat ends; added after
+        // the tunnel's driven part, so it goes just over the tunnel line and under that grey.
+        add(
+            style,
+            band(SPEED_BAND_TUNNEL, OrbitStyle.on(RouteLevel.TUNNEL, RouteLevels.STRETCH), pieces = true).withProperties(
+                PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
+                PropertyFactory.lineOpacity(0.85f),
+                PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
+            ),
+            above = OrbitStyle.ROUTE_TUNNEL, added = added,
+        )
         // The see-through line in the car's cell, from the car on, as faint as its own stretches.
         for (s in 0 until TrailPlan.SLOTS) {
             add(

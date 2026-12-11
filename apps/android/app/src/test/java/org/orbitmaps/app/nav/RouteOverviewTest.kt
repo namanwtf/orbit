@@ -66,19 +66,19 @@ class RouteOverviewTest {
     }
 
     @Test
-    fun theStraightLineShowsInThePreviewAndTheOverviewOnly() {
-        // Route preview (no trip): shown.
-        assertTrue(CrowFly.shows(setting = true, navigating = false, arrived = false, overview = false, previewing = true))
-        // Browsing or a free drive (no route): none.
-        assertFalse(CrowFly.shows(setting = true, navigating = false, arrived = false, overview = false, previewing = false))
-        // A trip, the camera following the car: never over the route.
-        assertFalse(CrowFly.shows(setting = true, navigating = true, arrived = false, overview = false, previewing = true))
-        // The trip's route overview: shown; after arriving: none.
-        assertTrue(CrowFly.shows(setting = true, navigating = true, arrived = false, overview = true, previewing = false))
-        assertFalse(CrowFly.shows(setting = true, navigating = true, arrived = true, overview = true, previewing = false))
+    fun theStraightLineStillShowsWhileDrivingAndNowInThePreview() {
+        // A trip, the camera following the car or in the overview: shown, as before.
+        assertTrue(CrowFly.shows(setting = true, navigating = true, arrived = false, previewing = false))
+        assertTrue(CrowFly.shows(setting = true, navigating = true, arrived = false, previewing = true))
+        // After arriving: none, as before.
+        assertFalse(CrowFly.shows(setting = true, navigating = true, arrived = true, previewing = false))
+        // Route preview (no trip): shown (new).
+        assertTrue(CrowFly.shows(setting = true, navigating = false, arrived = false, previewing = true))
+        // Browsing or a free drive (no destination): none, as before.
+        assertFalse(CrowFly.shows(setting = true, navigating = false, arrived = false, previewing = false))
         // The setting off: never.
-        for (nav in listOf(true, false)) for (ov in listOf(true, false)) {
-            assertFalse(CrowFly.shows(setting = false, navigating = nav, arrived = false, overview = ov, previewing = true))
+        for (nav in listOf(true, false)) for (pre in listOf(true, false)) {
+            assertFalse(CrowFly.shows(setting = false, navigating = nav, arrived = false, previewing = pre))
         }
     }
 }

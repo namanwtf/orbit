@@ -9,10 +9,10 @@ import kotlin.math.sqrt
 
 /**
  * The route's colours while a trip is on: one colour for the whole line
- * ([fill], 0xRRGGBB) and its rim ([casing]). The expected-speed colours
- * (nav/SpeedRun) belong to the route preview and the route options, where
- * the sheet says they are estimates; while driving, yellow and orange would
- * read as main roads or as traffic, which Orbit does not have.
+ * ([fill], 0xRRGGBB) and its rim ([casing]), so the route never reads as a
+ * main road. The expected-speed colours (nav/SpeedRun) stay, as a thinner
+ * band down its middle ([speedBand]); the route preview draws the whole line
+ * in them, as before.
  *
  * [fill] null keeps the route's own colours: walking and cycling routes are
  * drawn in their plain colour already (SpeedRun.PLAIN), and keep it.
@@ -24,6 +24,13 @@ import kotlin.math.sqrt
  * indigo-like or violet colours ([OWN]). Pure, unit-tested.
  */
 data class RouteInk(val fill: Int?, val casing: Int) {
+    /**
+     * The expected-speed colours still show, as a band down the middle of the one colour
+     * (map/RouteExtras.SPEED_BAND): on a route drawn in [fill]. A walking or cycling route
+     * keeps its own plain colour, which never had speed colours.
+     */
+    val speedBand: Boolean get() = fill != null
+
     companion object {
         /** Indigo: the route by day. */
         const val DAY = 0x4A3AFF

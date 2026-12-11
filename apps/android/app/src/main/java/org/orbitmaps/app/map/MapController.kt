@@ -23,6 +23,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
@@ -62,8 +63,8 @@ enum class MapGesture {
  * style reload) and shown again afterwards; a style loaded meanwhile (a theme
  * switch at sunset) comes up in the same mode. The same switch turns on the
  * driving version of the map ([DrivingMap]: fewer labels, grey roads, softer
- * buildings) and draws the route in its one colour ([RouteInk]) instead of
- * the preview's expected-speed colours.
+ * buildings) and draws the route in its one colour ([RouteInk]), with the
+ * preview's expected-speed colours kept as a band down its middle.
  *
  * 3D buildings ([setBuildings3d], [Buildings]): the primary source's
  * extruded buildings or its flat footprints, one of the two visible, by a
@@ -760,6 +761,9 @@ class MapController(
         for (id in OrbitStyle.CASING_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineColor(casing))
         val fill = ink?.fill?.let { Expression.color(TrailGradient.opaque(it)) } ?: Expression.Converter.convert(OrbitStyle.PIECE_COLOR)
         for (id in OrbitStyle.PIECE_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineColor(fill))
+        // The speed colours stay while driving, as a band down the middle of the one colour (map/RouteExtras).
+        val band = if (ink?.speedBand == true) Property.VISIBLE else Property.NONE
+        for (id in RouteExtras.SPEED_BAND_IDS) s.getLayer(id)?.let { if (it.visibility.value != band) it.setProperties(PropertyFactory.visibility(band)) }
         applyGradient(s)
         if (!trail) return
         trailApplied.forget()
@@ -975,7 +979,9 @@ class MapController(
     }
 
     private fun applyGradient(s: Style) {
-        // While navigating, one colour along the whole line; else the expected-speed colours.
+        // While navigating, one colour along the whole line with the expected-speed colours as a band
+        // down its middle (map/RouteExtras); else the whole line in the expected-speed colours.
+        gradient?.let { speed -> for (id in RouteExtras.SPEED_BAND_WHOLE) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineGradient(speed)) }
         val g = ink()?.fill?.let(::solidGradient) ?: gradient ?: return
         for (id in OrbitStyle.GRADIENT_IDS) s.getLayerAs<LineLayer>(id)?.setProperties(PropertyFactory.lineGradient(g))
     }

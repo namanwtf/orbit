@@ -43,38 +43,48 @@ class DrivingMapTest {
 
     private fun layers(style: JSONObject): List<JSONObject> = style.getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 
+    /** Nothing the browse map shows goes away while driving: no layer hidden, no zoom range changed. */
     @Test
-    fun hidesWaterNamesAndPeaksKeepsRoadNamesAndDrivingPlaces() {
+    fun nothingIsHiddenWhileDriving() {
         for ((what, c) in composedAll()) {
-            val plan = c.driving
-            val hidden = plan.changes.filter { it.kind == DrivingMap.Kind.LAYOUT }
-            assertTrue(what, hidden.all { it.name == "visibility" && it.driving == "none" })
-            val hiddenIds = hidden.map { DrivingMap.templateId(it.layer) }.toSet()
-            assertEquals(what, DrivingMap.HIDDEN, hiddenIds)
-            // Road names, road numbers, cities and towns, and the driving places stay as they are.
-            val touched = plan.layerIds.map(DrivingMap::templateId).toSet()
-            for (kept in listOf("road-label", "road-label-major", "road-shield", "place-major", "poi-drive-z14", "poi-drive-z16")) {
-                assertTrue("$what: $kept is changed", kept !in touched)
+            val copy = JSONObject(c.style.toString())
+            c.driving.applyTo(copy, driving = true)
+            val before = layers(c.style).associateBy { it.optString("id") }
+            for (l in layers(copy)) {
+                val b = before.getValue(l.optString("id"))
+                val vis = l.optJSONObject("layout")?.optString("visibility").orEmpty()
+                assertEquals("$what: ${l.optString("id")} visibility", b.optJSONObject("layout")?.optString("visibility").orEmpty(), vis)
+                assertEquals("$what: ${l.optString("id")} minzoom", b.optDouble("minzoom", -1.0), l.optDouble("minzoom", -1.0), 0.0)
+                assertEquals("$what: ${l.optString("id")} maxzoom", b.optDouble("maxzoom", -1.0), l.optDouble("maxzoom", -1.0), 0.0)
+                assertEquals("$what: ${l.optString("id")} filter", StylePlan.canonical(b.opt("filter")), StylePlan.canonical(l.opt("filter")))
+                // Every opacity stays above zero: fainter, never gone.
+                l.optJSONObject("paint")?.let { p ->
+                    for (k in p.keys()) if (k.endsWith("opacity")) (p.get(k) as? Number)?.let { assertTrue("$what: ${l.optString("id")} $k", it.toDouble() > 0.0) }
+                }
             }
-            // No overlay of Orbit's own (route, puck, pins, lanes) is touched: only the map's layers.
-            assertTrue(what, plan.layerIds.none { it.startsWith("orbit-") })
-            // Symbols: only the hidden ones, fainter district names and later house numbers.
-            val symbols = layers(c.style).filter { it.optString("type") == "symbol" }.map { it.optString("id") }.toSet()
-            val changedSymbols = plan.layerIds.filter { it in symbols }.map(DrivingMap::templateId).toSet()
-            assertEquals(what, DrivingMap.HIDDEN + DrivingMap.PLACE_MINOR + DrivingMap.HOUSENUMBER, changedSymbols)
+            // Only paint changes, nothing on Orbit's own overlays (route, puck, pins, lanes).
+            assertTrue(what, c.driving.layerIds.none { it.startsWith("orbit-") })
         }
     }
 
     @Test
-    fun houseNumbersOnlyCloseUpDistrictNamesFainter() {
+    fun quieterLabelsRoadNamesUnchanged() {
+        for ((what, c) in composedAll()) {
+            val plan = c.driving
+            val touched = plan.layerIds.map(DrivingMap::templateId).toSet()
+            for (kept in listOf("road-label", "road-label-major", "road-shield", "place-major", "poi-drive-z14", "poi-drive-z16")) {
+                assertTrue("$what: $kept is changed", kept !in touched)
+            }
+            val symbols = layers(c.style).filter { it.optString("type") == "symbol" }.map { it.optString("id") }.toSet()
+            val changedSymbols = plan.layerIds.filter { it in symbols }.map(DrivingMap::templateId).toSet()
+            assertEquals(what, DrivingMap.QUIET_LABELS, changedSymbols)
+            assertTrue(what, plan.changes.filter { it.layer in symbols }.all { it.name == "text-opacity" })
+        }
         val c = OrbitStyle.compose(template(MapTheme.DAY), MapTheme.DAY, stack(), OrbitStyle.BUNDLED_GLYPHS, navigating = false)
-        val house = c.driving.changes.single { it.layer == DrivingMap.HOUSENUMBER }
-        assertEquals(DrivingMap.Kind.MIN_ZOOM, house.kind)
-        assertEquals(17.0, (house.browse as Number).toDouble(), 0.0)
-        assertEquals(DrivingMap.HOUSENUMBER_MIN_ZOOM, (house.driving as Number).toDouble(), 0.0)
-        val place = c.driving.changes.single { it.layer == DrivingMap.PLACE_MINOR }
-        assertEquals("text-opacity", place.name)
-        assertEquals(0.85 * DrivingMap.PLACE_OPACITY, (place.driving as Number).toDouble(), 1e-3)
+        val place = c.driving.changes.single { it.layer == "place-minor" }
+        assertEquals(0.85 * DrivingMap.LABEL_OPACITY, (place.driving as Number).toDouble(), 1e-3)
+        val house = c.driving.changes.single { it.layer == "housenumber" }
+        assertEquals(0.9 * DrivingMap.LABEL_OPACITY, (house.driving as Number).toDouble(), 1e-3)
     }
 
     @Test
@@ -127,7 +137,7 @@ class DrivingMapTest {
     @Test
     fun everyValueReadsForTheMap() {
         for ((what, c) in composedAll()) {
-            for (ch in c.driving.changes.filter { it.kind == DrivingMap.Kind.PAINT }) {
+            for (ch in c.driving.changes) {
                 assertNotNull("$what: ${ch.layer} ${ch.name}", LayerValues.of(ch.name, ch.driving))
                 assertNotNull("$what: ${ch.layer} ${ch.name}", LayerValues.of(ch.name, ch.browse))
             }

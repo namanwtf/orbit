@@ -4,20 +4,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
-import org.maplibre.android.style.layers.LayoutPropertyValue
 import org.maplibre.android.style.layers.PaintPropertyValue
 import java.util.Locale
 
 /**
  * The driving version of a map style: while a trip is on, the map steps
- * back so the route and the car stand out. Fewer labels (water names and
- * peaks go; road names, road numbers, city and town names and the driving
- * places stay; house numbers only from zoom [HOUSENUMBER_MIN_ZOOM]), quieter
- * roads (each road colour keeps [ROAD_CHROMA] of its colourfulness at the same
- * lightness: grey roads, each class still as light or dark as before),
- * softer 3D buildings ([BUILDING_OPACITY]) and fainter district and village
- * names ([PLACE_OPACITY]). The minor points of interest are hidden by the
- * navigation map mode as before ([NavigationPois]).
+ * back so the route and the car stand out, and nothing it showed goes away.
+ * Quieter labels (water names, peaks, district and village names and house
+ * numbers at [LABEL_OPACITY] of their opacity; road names, road numbers and
+ * city and town names unchanged), quieter roads (each road colour keeps
+ * [ROAD_CHROMA] of its colourfulness at the same lightness: grey roads, each
+ * class still as light or dark as before) and softer 3D buildings
+ * ([BUILDING_OPACITY]). The minor points of interest are hidden by the
+ * navigation map mode as before ([NavigationPois]); this adds no hiding.
  *
  * The changes are read off the composed style ([of]: every source's copy of
  * a layer, every built-in style and world, since they all recolour the same
@@ -28,13 +27,11 @@ import java.util.Locale
  * preview and the browse map draw the style as it is.
  */
 class DrivingMap private constructor(val changes: List<Change>) {
-    enum class Kind { PAINT, LAYOUT, MIN_ZOOM }
-
     /**
-     * One property of one layer: its value on the browse map and while driving (style JSON values).
-     * [browseSet]: the style names the browse value (else it is MapLibre's default for the property).
+     * One paint property of one layer: its value on the browse map and while driving (style JSON
+     * values). [browseSet]: the style names the browse value (else it is MapLibre's default).
      */
-    data class Change(val layer: String, val kind: Kind, val name: String, val browse: Any, val driving: Any, val browseSet: Boolean = true)
+    data class Change(val layer: String, val name: String, val browse: Any, val driving: Any, val browseSet: Boolean = true)
 
     val layerIds: Set<String> get() = changes.mapTo(LinkedHashSet()) { it.layer }
 
@@ -48,14 +45,9 @@ class DrivingMap private constructor(val changes: List<Change>) {
         for (c in changes) {
             val layer = byId[c.layer] ?: continue
             val v = value(c, driving)
-            val key = when (c.kind) {
-                Kind.MIN_ZOOM -> null
-                Kind.PAINT -> "paint"
-                Kind.LAYOUT -> "layout"
-            }
-            val target = if (key == null) layer else layer.optJSONObject(key) ?: JSONObject().also { layer.put(key, it) }
-            if (driving || c.browseSet) target.put(c.name, v) else target.remove(c.name)
-            if (key != null && target.length() == 0) layer.remove(key)
+            val paint = layer.optJSONObject("paint") ?: JSONObject().also { layer.put("paint", it) }
+            if (driving || c.browseSet) paint.put(c.name, v) else paint.remove(c.name)
+            if (paint.length() == 0) layer.remove("paint")
         }
     }
 
@@ -63,15 +55,7 @@ class DrivingMap private constructor(val changes: List<Change>) {
     fun show(style: Style, driving: Boolean) {
         for (c in changes) {
             val layer = style.getLayer(c.layer) ?: continue
-            val v = value(c, driving)
-            when (c.kind) {
-                Kind.MIN_ZOOM -> {
-                    val z = (v as Number).toFloat()
-                    if (layer.minZoom != z) layer.minZoom = z
-                }
-                Kind.LAYOUT -> if (layer.visibility.value != v) layer.setProperties(LayoutPropertyValue(c.name, v))
-                Kind.PAINT -> runtime(c.name, v)?.let { layer.setProperties(PaintPropertyValue(c.name, it)) }
-            }
+            runtime(c.name, value(c, driving))?.let { layer.setProperties(PaintPropertyValue(c.name, it)) }
         }
         MapTrace.record("driving-map") { "${if (driving) "driving" else "browse"}: ${changes.size} changes" }
     }
@@ -93,21 +77,14 @@ class DrivingMap private constructor(val changes: List<Change>) {
         /** The 3D (and flat) buildings' opacity is multiplied by this while driving. */
         const val BUILDING_OPACITY = 0.55
 
-        /** District and village names' opacity is multiplied by this while driving. */
-        const val PLACE_OPACITY = 0.6
+        /** The quieter labels' opacity is multiplied by this while driving. */
+        const val LABEL_OPACITY = 0.6
 
-        /** House numbers start at this zoom while driving (the browse map's is lower). */
-        const val HOUSENUMBER_MIN_ZOOM = 18.0
-
-        /** Label layers hidden while driving: water names and mountain peaks say nothing about the road. */
-        val HIDDEN: Set<String> = setOf("water-label", "waterway-label", "peak")
-
-        /** District, suburb and village names: fainter, not gone (a village name on a country road helps). */
-        const val PLACE_MINOR = "place-minor"
-        const val HOUSENUMBER = "housenumber"
-
-        private const val NONE = "none"
-        private const val VISIBLE = "visible"
+        /**
+         * Labels made fainter while driving (still shown): water names and peaks say little about
+         * the road; district and village names and house numbers stay readable, a step back.
+         */
+        val QUIET_LABELS: Set<String> = setOf("water-label", "waterway-label", "peak", "place-minor", "housenumber")
 
         val EMPTY = DrivingMap(emptyList())
 
@@ -135,26 +112,17 @@ class DrivingMap private constructor(val changes: List<Change>) {
                     val set = paint?.opt(name)
                     val browse = set ?: 1.0
                     val driving = scaled(browse, factor) ?: return
-                    out += Change(id, Kind.PAINT, name, browse, driving, browseSet = set != null)
+                    out += Change(id, name, browse, driving, browseSet = set != null)
                 }
                 when {
                     type == "line" && isRoadLine(t) -> {
                         val browse = paint?.opt("line-color") ?: continue
                         val driving = quietColours(browse)
-                        if (StylePlan.canonical(driving) != StylePlan.canonical(browse)) out += Change(id, Kind.PAINT, "line-color", browse, driving)
+                        if (StylePlan.canonical(driving) != StylePlan.canonical(browse)) out += Change(id, "line-color", browse, driving)
                     }
                     type == "fill-extrusion" && t == Buildings.EXTRUDED -> opacity("fill-extrusion-opacity", BUILDING_OPACITY)
                     type == "fill" && t == Buildings.FLAT -> opacity("fill-opacity", BUILDING_OPACITY)
-                    type == "symbol" && t == PLACE_MINOR -> opacity("text-opacity", PLACE_OPACITY)
-                    type == "symbol" && t in HIDDEN -> {
-                        val set = layer.optJSONObject("layout")?.optString("visibility")?.takeIf { it.isNotEmpty() }
-                        out += Change(id, Kind.LAYOUT, "visibility", if (set == NONE) NONE else VISIBLE, NONE, browseSet = set != null)
-                    }
-                    type == "symbol" && t == HOUSENUMBER -> {
-                        val set = layer.opt("minzoom") as? Number
-                        val browse = set?.toDouble() ?: 0.0
-                        if (browse < HOUSENUMBER_MIN_ZOOM) out += Change(id, Kind.MIN_ZOOM, "minzoom", set ?: 0.0, HOUSENUMBER_MIN_ZOOM, browseSet = set != null)
-                    }
+                    type == "symbol" && t in QUIET_LABELS -> opacity("text-opacity", LABEL_OPACITY)
                 }
             }
             return if (out.isEmpty()) EMPTY else DrivingMap(out)
