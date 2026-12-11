@@ -47,13 +47,6 @@ class MapFrames private constructor(val view: MapView) {
     val resources: MutableList<String> = CopyOnWriteArrayList()
     private val lastFrameAt = AtomicLong(0)
 
-    /** Frames drawn with every tile in view laid out (MapLibre's "fully"), and the others. */
-    val fullFrames = AtomicInteger()
-    val partialFrames = AtomicInteger()
-
-    /** When the latest finished frame began ([SystemClock.uptimeMillis]), 0 before the first. */
-    private val lastDoneFrameStartAt = AtomicLong(0)
-
     /** When the latest frame began ([SystemClock.uptimeMillis], will-start-rendering-frame), and whether none has finished since. */
     private val lastStartAt = AtomicLong(0)
     @Volatile private var startedSinceDone = false
@@ -92,8 +85,6 @@ class MapFrames private constructor(val view: MapView) {
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
                 startedSinceDone = false
-                lastDoneFrameStartAt.set(lastStartAt.get())
-                (if (fully) fullFrames else partialFrames).incrementAndGet()
                 event(String.format(Locale.ROOT, "frame done%s (encoding %.1f, rendering %.1f)", if (fully) "" else ", partial", encoding, rendering))
             },
         )
@@ -157,9 +148,6 @@ class MapFrames private constructor(val view: MapView) {
     fun idle(): Boolean =
         idleAtFrame.get() == frames.get() && cameraChangesAtIdle.get() == cameraChanges.get() &&
             !MapRest.underWay(startedSinceDone, lastStartAt.get(), SystemClock.uptimeMillis())
-
-    /** When the latest finished frame began ([SystemClock.uptimeMillis]), 0 before the first. */
-    fun lastFrameStartUptime(): Long = lastDoneFrameStartAt.get()
 
     /** Uptime of the latest rendered frame ([SystemClock.uptimeMillis]), 0 before the first. */
     fun lastFrameUptime(): Long = synchronized(frameTimes) { frameTimes.lastOrNull() ?: 0L }
