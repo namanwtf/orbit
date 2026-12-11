@@ -165,7 +165,7 @@ class ScenarioE2ETest {
         TravelPrefs(app).setMode(TravelMode.DRIVE)
         app.settings.update { old ->
             // Private mode: no online map, search or routing fallback; only the test pack server is reached.
-            OrbitSettings(packsBaseUrl = args.packsUrl, privateMode = true, theme = ThemeMode.DAY, voice = false, simulate = false, activeRegion = old.activeRegion)
+            OrbitSettings(packsBaseUrl = args.packsUrl, privateMode = true, theme = ThemeMode.DAY, sound = org.orbitmaps.app.nav.SoundMode.MUTE, simulate = false, activeRegion = old.activeRegion)
         }
         // Past the first-run onboarding, as after the drive test: on a fresh install (CI gives the
         // scenarios an emulator of their own) the app would otherwise open on the welcome screen.

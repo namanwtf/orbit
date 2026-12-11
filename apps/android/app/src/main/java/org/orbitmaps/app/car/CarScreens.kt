@@ -280,7 +280,7 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
                         if (freeDrive) invalidate()
                     }
                 },
-                env.scope.launch { env.muted.collect { invalidate() } },
+                env.scope.launch { env.sound.collect { invalidate() } },
                 env.scope.launch { env.following.collect { invalidate() } },
             )
         }
@@ -288,11 +288,13 @@ class NavigationScreen(private val env: CarEnv, val freeDrive: Boolean = false) 
 
     override fun onGetTemplate(): Template {
         val voice = Action.Builder()
-            .setIcon(CarTemplates.icon(env.car, if (env.muted.value) R.drawable.ic_car_voice_off else R.drawable.ic_car_voice_on))
+            .setIcon(CarTemplates.icon(env.car, CarSoundIcon.of(env.sound.value)))
             .setOnClickListener {
-                val next = !env.services.muted
-                env.services.setMuted(next)
-                env.muted.value = next
+                // Voice → Alerts only → Mute, the same cycle as the phone's speaker button.
+                val next = env.services.soundMode.next
+                env.services.soundMode = next
+                env.sound.value = next
+                env.toast(next.changedText)
             }
             .build()
         val stop = Action.Builder()

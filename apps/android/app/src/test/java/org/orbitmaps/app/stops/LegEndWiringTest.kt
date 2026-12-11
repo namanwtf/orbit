@@ -47,7 +47,7 @@ class LegEndWiringTest {
         val end = body("private fun endAfterLegEnd(")
         assertTrue(end.contains("stopNavigation()"))
         assertTrue(end.contains("StopText.legFailed(toward)"))
-        assertTrue(end.contains("engine.say(StopText.LEG_FAILED_SPOKEN)"))
+        assertTrue(end.contains("engine.say(StopText.LEG_FAILED_SPOKEN, org.orbitmaps.app.nav.SoundSource.LEG_FAILED)"))
         // The same for "Go there instead" during that re-plan.
         assertTrue(body("fun goThereInstead(").contains("if (legEndTrip != null) endAfterLegEnd(keptStops, place.name)"))
         // A new route on, or a new trip, clears it.

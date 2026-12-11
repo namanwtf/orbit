@@ -6,6 +6,9 @@ import android.text.format.DateFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
 import org.orbitmaps.app.format.Units
@@ -42,10 +45,21 @@ class OrbitApp : Application() {
         private set
     lateinit var gps: GpsLocationProvider
         private set
-    val navigation: NavigationEngine by lazy { NavigationEngine(this, http, gps) }
+    val navigation: NavigationEngine by lazy { NavigationEngine(this, http, gps).also(::keepSoundMode) }
 
     /** The app's own scope, on the main thread, for what outlives the phone's screen (the trip diary). */
     private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+
+    /**
+     * One sound mode (Voice, Alerts only, Mute) for the phone, the car and the notification, kept in the
+     * settings: the engine starts with the stored one, every change it is given is stored, and a change
+     * made in Settings reaches the engine (equal values stop there, so the two never loop).
+     */
+    private fun keepSoundMode(engine: NavigationEngine) {
+        engine.soundMode = settings.value.sound
+        engine.onSoundModeChange = { mode -> settings.update { it.copy(sound = mode) } }
+        appScope.launch { settings.settings.map { it.sound }.distinctUntilChanged().collect { engine.soundMode = it } }
+    }
 
     /** The vehicle for trip cost and the trip diary switches (Settings, Vehicle and trips): one for the phone and the car. */
     val vehiclePrefs: VehiclePrefs by lazy { VehiclePrefs(this) }

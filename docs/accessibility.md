@@ -30,7 +30,9 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
 - **Navigation HUD reading order.** Whatever the layout (portrait,
   landscape, small screens), swiping goes: turn card, alert column (speed
   camera, GPS, junction view, highway and parking panels), speed and limit,
-  trip pill (End, distance, time left and arrival, simulation speed, mute),
+  trip pill (End, distance, time left and arrival, simulation speed, sound:
+  "Sound: voice. Switch to alerts only", "Sound: alerts only. Mute",
+  "Sound: muted. Turn voice on"),
   map buttons (overview, re-center), trip bar ("40 percent of the trip
   driven"), map credit. Then the car ("Your position", or "Your estimated
   position" in a tunnel). Each part is a traversal group, so its contents stay
@@ -48,8 +50,9 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
     down; the voice does not say these, so they are announced with voice
     guidance on too;
   - with voice guidance on, the voice already says maneuvers and cameras, so
-    the live region only announces reroutes. Muting the voice turns the
-    announcements back on from the next maneuver.
+    the live region only announces reroutes. In Alerts only the voice says
+    cameras but no maneuvers, so maneuvers are announced and cameras are not.
+    Muting the voice turns all the announcements back on from the next maneuver.
 - **Speed alerts** have their own polite live region in the speed part of the
   HUD (`SpeedAnnouncement` in `ui/SpeedAlerts.kt`), said once per event
   whatever the voice setting (the over-speed tone has no words): "Over the
@@ -247,13 +250,13 @@ On a phone or emulator with Android 8+:
    time, distance and counts. Directions, then Simulate.
 4. **Navigation** (simulated): swipe through the HUD and check the order in
    "Navigation HUD reading order" above. Leave the focus anywhere: at each new
-   maneuver TalkBack says it once (with voice guidance muted from the pill's
-   mute button; with the voice on, only reroutes are announced). On arrival
+   maneuver TalkBack says it once (with the pill's sound button on Alerts only
+   or Mute; with the voice on, only reroutes are announced). On arrival
    it says "You have arrived".
 5. **Back during a trip**: TalkBack says "End navigation?"; the two buttons
    are "Keep going" and "End".
-6. **Settings**: each switch row is one item ("Voice guidance, switch, on");
-   Theme and Units are radio groups.
+6. **Settings**: each switch row is one item ("Landmarks in directions, switch, on");
+   Voice guidance (Voice, Alerts only, Mute), Theme and Units are radio groups.
 
 Other checks:
 

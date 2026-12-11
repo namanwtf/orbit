@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Navigation: the speaker button on the trip bar now has three settings instead of two: Voice, Alerts only and Mute. Alerts only says no turns but still warns you of speed cameras, average-speed checks and speeding, so a quiet drive keeps its safety warnings. Your choice is kept for the next trip, and the car screen, the notification and Settings › Voice guidance use the same setting. If you had voice guidance turned off, it is now Mute. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

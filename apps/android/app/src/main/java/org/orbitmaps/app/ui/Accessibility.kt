@@ -162,8 +162,8 @@ fun tabularFigures(): TextStyle = LocalTextStyle.current.copy(fontFeatureSetting
  * about the way ahead on a walk ("Steps in 80 m"). The distance counting down
  * is never announced: it is read when the turn card is focused. With voice
  * guidance on, the voice says maneuvers and cameras and the live region does
- * not repeat them; the voice does not say walk notes, so they are announced
- * either way.
+ * not repeat them (in Alerts only the voice says cameras but not maneuvers);
+ * the voice does not say walk notes, so they are announced either way.
  *
  * One instance per trip; [update] is called once per HUD state and returns
  * the text for the live region, which only changes on those events.
@@ -191,9 +191,17 @@ class HudAnnouncer {
     /**
      * [voiceSpeaks]: voice guidance is on and already says maneuvers and
      * cameras, so they are not announced a second time (a reroute still is:
-     * the voice does not say it).
+     * the voice does not say it). [voiceSaysCameras]: the voice says cameras
+     * (also in Alerts only, where [voiceSpeaks] is false).
      */
-    fun update(next: Step?, reroutingNow: Boolean, cameraDistance: String?, voiceSpeaks: Boolean = false, note: Note? = null): String? {
+    fun update(
+        next: Step?,
+        reroutingNow: Boolean,
+        cameraDistance: String?,
+        voiceSpeaks: Boolean = false,
+        note: Note? = null,
+        voiceSaysCameras: Boolean = voiceSpeaks,
+    ): String? {
         val parts = ArrayList<String>(2)
         if (reroutingNow && !rerouting) parts += "Rerouting"
         rerouting = reroutingNow
@@ -201,7 +209,7 @@ class HudAnnouncer {
             if (!voiceSpeaks) parts += sayStep(next)
             step = next
         }
-        if (cameraDistance != null && !camera && !voiceSpeaks) parts += "Speed camera ahead, in $cameraDistance"
+        if (cameraDistance != null && !camera && !voiceSaysCameras) parts += "Speed camera ahead, in $cameraDistance"
         camera = cameraDistance != null
         // Each note once, when it first shows: not again as its distance counts down, nor if it blinks off and back.
         if (note != null && note.key != noteKey) {

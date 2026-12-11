@@ -50,7 +50,7 @@ Verification: claims marked *(weak)* come from a single blog or forum post.
 | Parking at destination, find my car | Walk from car park to door; remembers where you parked | ✅ parking suggestions · ⬜ walk hand-off, find my car |
 | Search along the route (沿途搜) | Fuel, charging, toilets, food… ahead on the route, with the detour | 🟡 Android: category chips list places ahead within 1 km of the route (600 m by bike, 400 m on foot), ranked by detour, with **Go there instead** · ⬜ add as a stop (multi-stop routes) |
 | View modes | 3D heading-up, 2D north-up | ✅ heading-up · ✅ Android: tap the compass (by the car, or the browse-map compass) to toggle north-up ↔ heading-up in one eased move, keeping follow |
-| Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | 🟡 voice + mute; audio ducking on Android · ⬜ concise mode |
+| Voice modes | Detailed / concise (cameras + limits) / mute; music ducking | ✅ Android: Voice / Alerts only (cameras, speeding tone, average-speed checks; no turns) / Mute on the trip pill, car screen and notification, kept across trips; audio ducking only while something plays |
 | Voice packs, voice cloning, conversational navigator | Celebrity packs; clone from 3 sentences; chat companion | ⬜ open TTS voices (English first, more languages later) · chat later |
 | Satellite badge | BeiDou satellites in use (ID, az, el, band, signal) | ✅ satellite panel: on Android from `GnssStatus` (every constellation, ordered by satellites in view, sky plot); simulated on web |
 | AR drive / walk, HUD mirror mode | Camera overlay; windshield-reflection layout | ⬜ HUD mirror mode is cheap (CSS flip) · AR later |
