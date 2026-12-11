@@ -15,6 +15,9 @@ Dates are UTC.
 ### Changed
 - Offline search downloads are smaller again once your region is updated: Amsterdam's is 8.5 MB instead of 10.4 MB, Tokyo's 9.7 MB instead of 12.9 MB. The search file on your phone and searching are unchanged. (2026-12-11)
 
+### Fixed
+- Region pack builds count every file a region now publishes (the search index and its compressed copies) when checking GitHub's limit of 1000 files per release, so an over-full release is reported before it fails. (2026-12-11)
+
 ## 1.1.51 — 2026-12-11
 
 ### Fixed
