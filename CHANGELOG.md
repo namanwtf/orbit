@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Navigation: the junction picture now shows the roads that really meet at a junction, at their real angles (the flyover going straight on beside the service road you take, the side road to the right), instead of a guessed branch. A turn where the downloaded map shows no other road you could take no longer gets a picture that only repeated the shape of your own turn. Motorway exits, forks and roundabouts keep theirs. Works on routes planned on your phone with a downloaded map; other routes show the picture as before. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
@@ -15,7 +18,6 @@ Dates are UTC.
 ## 1.1.54 — 2026-12-11
 
 ### Changed
-- Navigation: the junction picture now shows the roads that really meet at a junction, at their real angles (the flyover going straight on beside the service road you take, the side road to the right), instead of a guessed branch. A turn where the downloaded map shows no other road you could take no longer gets a picture that only repeated the shape of your own turn. Motorway exits, forks and roundabouts keep theirs. Works on routes planned on your phone with a downloaded map; other routes show the picture as before. (2026-12-11)
 - Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 - Navigation: the speaker button on the trip bar now has three settings instead of two: Voice, Alerts only and Mute. Alerts only says no turns but still warns you of speed cameras, average-speed checks and speeding, so a quiet drive keeps its safety warnings. Your choice is kept for the next trip, and the car screen, the notification and Settings › Voice guidance use the same setting. If you had voice guidance turned off, it is now Mute. (2026-12-11)
 - Navigation: when the next road has no name, the turn card, voice, notification and car screen now say which road to take: "Keep left onto the service road", "Bear left onto the slip road", "Bear right up the flyover", "Keep left into the underpass", "Keep right to stay on the expressway". Roads with a name are announced as before. Works on routes planned on your phone with a downloaded map. (2026-12-11)
