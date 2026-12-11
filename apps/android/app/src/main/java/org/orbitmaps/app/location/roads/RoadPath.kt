@@ -14,7 +14,8 @@ import kotlin.math.sin
 /**
  * What one stretch of a [RoadPath] is, from [startM] to [endM] metres along it:
  * its name, Valhalla's class and use of the road, and its level (a bridge, a
- * tunnel, else the ground).
+ * tunnel, else the ground). A matched road also carries what its speed limit
+ * is worked out from: the posted limit, the expected speed and the road density.
  */
 data class RoadPart(
     val startM: Double,
@@ -24,6 +25,12 @@ data class RoadPart(
     val use: String? = null,
     val bridge: Boolean = false,
     val tunnel: Boolean = false,
+    /** Posted limit in km/h (OSM `maxspeed`), null where none is tagged or not known. */
+    val limitKmh: Int? = null,
+    /** Valhalla's expected speed on the road, km/h (an input of the estimated limit). */
+    val expectedKmh: Double? = null,
+    /** Valhalla's relative road density (0-15, `edge.density`), null when not reported. */
+    val density: Int? = null,
 ) {
     /**
      * A road where a sustained 70 km/h is unlikely: a service road, a residential

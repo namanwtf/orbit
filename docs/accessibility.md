@@ -56,8 +56,8 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
 - **Speed alerts** have their own polite live region in the speed part of the
   HUD (`SpeedAnnouncement` in `ui/SpeedAlerts.kt`), said once per event
   whatever the voice setting (the over-speed tone has no words): "Over the
-  speed limit of 80 km/h" (or "… estimated speed limit …") each time the
-  warning comes on, "Average speed check, limit 80 km/h, for 5.0 km" on
+  speed limit of 80 km/h" (or "… estimated speed limit …", only once clearly
+  over an estimate, with the amber glow) each time the warning comes on, "Average speed check, limit 80 km/h, for 5.0 km" on
   entering a zone, "End of average speed check, average 76 km/h" on leaving
   it. The speed bubble adds ", over the limit" while red; in a zone it reads
   as one item ("Speed 78 km/h. Average speed check: average 76 km/h, 3.2 km

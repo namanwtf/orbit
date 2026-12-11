@@ -12,8 +12,8 @@ import org.orbitmaps.app.location.fusion.RouteLine
  * The on-device map matching for [RoadJudge]: a Valhalla `trace_attributes`
  * request (Meili's hidden-Markov matcher over the pack's own road graph) for
  * the car's last fixes, and its answer read back as a [RoadPath]: the matched
- * shape in the direction of travel, with each edge's name, class, use and
- * whether it is a bridge or a tunnel. Nothing leaves the phone.
+ * shape in the direction of travel, with each edge's name, class, use,
+ * whether it is a bridge or a tunnel, and what its speed limit comes from. Nothing leaves the phone.
  *
  * Pure: JSON in and out.
  */
@@ -32,6 +32,9 @@ object MatchedRoads {
 
     /** Roads farther than this from a fix are not candidates for it (a service road lies 10–30 m from its main road). */
     const val SEARCH_RADIUS_M = 45
+
+    /** The most limit Valhalla reports as a real value; above it (or 0) it means "none tagged" or "unlimited". */
+    const val MAX_LIMIT_KMH = 200
 
     /**
      * The points to match from the judge's window [fixes] (oldest first): the latest fix always, then
@@ -122,6 +125,9 @@ object MatchedRoads {
                     use = e.optString("use").takeIf { it.isNotEmpty() },
                     bridge = e.optBoolean("bridge", false),
                     tunnel = e.optBoolean("tunnel", false),
+                    limitKmh = e.optInt("speed_limit", 0).takeIf { it in 1..MAX_LIMIT_KMH },
+                    expectedKmh = e.optDouble("speed", Double.NaN).takeIf { it.isFinite() && it > 0 },
+                    density = if (e.has("density")) e.optInt("density", -1).takeIf { it in 0..15 } else null,
                 ),
             )
         }
