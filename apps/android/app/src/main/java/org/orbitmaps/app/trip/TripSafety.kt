@@ -37,6 +37,11 @@ class ParkedCarStore(private val prefs: SharedPreferences) {
         state.value = null
     }
 
+    /** Forgets a spot saved at the end of a drive when [ParkingPolicy.keepOnStart] says so; "Parked here" stays. */
+    fun dropAutomaticUnlessAllowed(autoSave: Boolean) {
+        if (!ParkingPolicy.keepOnStart(state.value, autoSave)) clear()
+    }
+
     private companion object {
         const val FILE = "orbit_parked"
         const val KEY = "car"

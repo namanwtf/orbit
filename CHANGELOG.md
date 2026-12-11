@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- The app no longer saves where you parked by itself at the end of a drive, because it can't tell your car from a taxi. A spot it saved that way is forgotten; one you saved with Parked here stays. To have it back, turn on Remember where I parked when a drive ends in Settings, or tap Parked here. (2026-12-11)
+
 ## 1.1.52 — 2026-12-11
 
 ### Changed
