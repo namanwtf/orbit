@@ -45,7 +45,10 @@ data class HudState(
     val travelled: Double,
     /** `RouteInfo.lineLength`: [travelled] / [routeLength] is the fraction driven. */
     val routeLength: Double,
-    /** The posted limit (OSM `maxspeed` via the route annotations); never an inferred one. */
+    /**
+     * The posted limit (OSM `maxspeed`); never an inferred one. The route's, from its annotations, unless
+     * the car is settled on a road beside the route: then that road's ([OtherRoadLimit]).
+     */
     val speedLimit: SpeedLimit?,
     val position: LngLat,
     val offRoute: Boolean,

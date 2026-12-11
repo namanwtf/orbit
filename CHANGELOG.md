@@ -12,6 +12,8 @@ Dates are UTC.
 - Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
 
 ### Fixed
+- Navigation: when you drive on a road right beside your route (the expressway next to the service road you were routed along, or the flyover above it), the speed limit sign now shows the limit of the road you are actually on, once the app is sure you are on it, instead of the route's lower limit. (2026-12-11)
+- Speed warning: being a little over an estimated speed limit (one guessed from the type of road, shown with a dashed ring) no longer turns the speed circle red or opens the over-limit panel. Only a signposted limit does that and sounds the tone; well over an estimate you still get the softer amber edge. (2026-12-11)
 - Navigation: a trip started while the car is standing still now follows the car at street level at once, instead of staying zoomed out on the whole route until the car moves. The same after the route overview returns to the car at a stop. (2026-12-11)
 
 ### In progress
