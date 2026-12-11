@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
+
 ### Fixed
 - The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
 
