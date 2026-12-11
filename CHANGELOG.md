@@ -18,6 +18,9 @@ Dates are UTC.
 - Navigation: fewer buttons and marks on the map while you drive. The compass ring around the car is gone, and only route overview and the speaker button stay on the right; search along the route, the compass and re-center come back as soon as you move the map (search is also there in the route overview). Pointing a moved map north with the compass and then re-centering keeps the map north-up until you tap the compass again. (2026-12-11)
 - Navigation: the junction picture now shows the roads that really meet at a junction, at their real angles (the flyover going straight on beside the service road you take, the side road to the right), instead of a guessed branch. A turn where the downloaded map shows no other road you could take no longer gets a picture that only repeated the shape of your own turn. Motorway exits, forks and roundabouts keep theirs. Works on routes planned on your phone with a downloaded map; other routes show the picture as before. (2026-12-11)
 
+### Fixed
+- Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
