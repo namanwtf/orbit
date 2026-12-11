@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - Navigation: when driving with a route, a small sign and a spoken "Railway crossing ahead" warn you about 400 m before a railway level crossing on your route, once per crossing. It is a safety warning, so Alerts only still says it and Mute stays silent. Only crossings marked on the map are shown, so an unmarked one gets no warning; it works with the region maps you already have. (2026-12-11)
+- Navigation: when driving with a route, a small sign and a spoken "Speed breaker ahead" warn you about 200 m before a speed breaker on your route; bumps close together are one warning ("Speed breakers ahead"). It is said once, only when you are moving faster than 15 km/h, in Voice and Alerts only (Mute stays silent), and Settings › Voice & sound › Speed breaker warnings turns it off. It needs an updated region map, and only speed breakers marked on the map are covered, so an unmarked one gets no warning. (2026-12-11)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

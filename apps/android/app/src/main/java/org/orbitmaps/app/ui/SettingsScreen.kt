@@ -415,7 +415,7 @@ private fun buildGroups(
                 Segmented(org.orbitmaps.app.nav.SoundMode.entries.map { it to it.label }, s.sound) { m -> vm.updateSettings { it.copy(sound = m) } }
                 Hint(
                     "Spoken turn-by-turn directions while navigating, alerts only, or muted.",
-                    more = "Alerts only: no turns are spoken, but speed cameras, average-speed checks, railway crossings and the speeding tone still sound. " +
+                    more = "Alerts only: no turns are spoken, but speed cameras, average-speed checks, railway crossings, speed breakers and the speeding tone still sound. " +
                         "The speaker button on the drive screen switches between the three and is remembered for the next trip.",
                 )
             },
@@ -425,6 +425,10 @@ private fun buildGroups(
                     "Name a bank, temple or shop near the turn.",
                     more = "Like \"turn left after the HDFC Bank\". Needs a region downloaded with landmarks; applies from the next route.",
                 )
+            },
+            SettingsEntry(listOf("Speed breaker warnings", "speed breaker", "speed bump", "hump", "rumble strip", "alert")) {
+                Toggle("Speed breaker warnings", s.speedBreakers) { v -> vm.updateSettings { it.copy(speedBreakers = v) } }
+                Hint("A sign and an alert before speed breakers on your route.", more = "Only speed breakers marked on the map, with an updated region map. Turn off if they are too frequent where you drive.")
             },
             SettingsEntry(listOf("Speed warning", "speeding", "over the limit", "chime", "tone", "alert", "sound")) {
                 Label("Speed warning")

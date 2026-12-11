@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up test data for test_build_features_index.py: speed breakers and other traffic calming
+     on an imaginary street (lon 77.3x, lat 28.5x). Not real places. Nodes first, then ways. -->
+<osm version="0.6" generator="orbit-test">
+  <!-- bumps a car drives over: kept, with the subtype as the extra -->
+  <node id="4001" version="1" lat="28.5000" lon="77.3000"><tag k="traffic_calming" v="bump"/></node>
+  <node id="4002" version="1" lat="28.5010" lon="77.3000"><tag k="traffic_calming" v="hump"/></node>
+  <node id="4003" version="1" lat="28.5020" lon="77.3000"><tag k="traffic_calming" v="table"/><tag k="highway" v="crossing"/></node>
+  <node id="4004" version="1" lat="28.5030" lon="77.3000"><tag k="traffic_calming" v="cushion"/></node>
+  <node id="4005" version="1" lat="28.5040" lon="77.3000"><tag k="traffic_calming" v="rumble_strip"/></node>
+  <node id="4006" version="1" lat="28.5050" lon="77.3000"><tag k="traffic_calming" v="yes"/></node>
+  <!-- the same bump mapped twice at one place: one row; one 5 m on (the other carriageway's): its own row -->
+  <node id="4007" version="1" lat="28.5060" lon="77.3000"><tag k="traffic_calming" v="bump"/></node>
+  <node id="4008" version="1" lat="28.506001" lon="77.3000"><tag k="traffic_calming" v="bump"/></node>
+  <node id="4009" version="1" lat="28.5060" lon="77.30005"><tag k="traffic_calming" v="bump"/></node>
+  <!-- a raised crossing with traffic lights: a bump row and a signals row -->
+  <node id="4010" version="1" lat="28.5070" lon="77.3000"><tag k="traffic_calming" v="table"/><tag k="highway" v="traffic_signals"/></node>
+  <!-- not bumps: narrowings, an island, a painted marking, and "no" -->
+  <node id="4020" version="1" lat="28.5100" lon="77.3000"><tag k="traffic_calming" v="island"/></node>
+  <node id="4021" version="1" lat="28.5110" lon="77.3000"><tag k="traffic_calming" v="choker"/></node>
+  <node id="4022" version="1" lat="28.5120" lon="77.3000"><tag k="traffic_calming" v="chicane"/></node>
+  <node id="4023" version="1" lat="28.5130" lon="77.3000"><tag k="traffic_calming" v="no"/></node>
+  <node id="4024" version="1" lat="28.5140" lon="77.3000"><tag k="traffic_calming" v="painted_table"/></node>
+  <node id="4025" version="1" lat="28.5150" lon="77.3000"/>
+  <node id="4026" version="1" lat="28.5160" lon="77.3000"/>
+  <!-- a whole way tagged as a table: no row (only nodes are bumps) -->
+  <way id="4100" version="1"><nd ref="4025"/><nd ref="4026"/><tag k="highway" v="residential"/><tag k="traffic_calming" v="table"/></way>
+</osm>

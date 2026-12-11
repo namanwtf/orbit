@@ -481,6 +481,7 @@ fun NavigationOverlay(
                 }
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
                 if (railAheadM != null) RailCrossingChip(railAheadM, units, Modifier.priority(0))
+                nav.speedBreakers?.let { SpeedBreakerChip(it, units, Modifier.priority(0)) }
                 // The junction enlargement: a compact final-approach card for a complex fork, ramp or
                 // roundabout, held back to its own distance window so it reads as the last cue before the
                 // maneuver and comes down once the junction is passed, with the lane(s) to take beside the
