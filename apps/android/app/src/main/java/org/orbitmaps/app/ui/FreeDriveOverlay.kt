@@ -185,7 +185,7 @@ fun FreeDriveHost(
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
         // Top left: the speed circle. Top right: what the drive is.
         Box(Modifier.align(Alignment.TopStart)) {
-            SpeedCircle(drive.speedMps, units, limit, over = alerts.over, drivenM = drive.drivenM, elapsedS = drive.elapsedS, live = !drive.gpsLost)
+            SpeedCircle(drive.speedMps, units, limit, over = alerts.red, drivenM = drive.drivenM, elapsedS = drive.elapsedS, live = !drive.gpsLost)
             SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
         }
         Frosted(Modifier.align(Alignment.TopEnd), RoundedCornerShape(18.dp)) {

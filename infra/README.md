@@ -412,13 +412,20 @@ metadata (`python -m orbit_transit info <file>`), and the apps show its
 | Region not in `regions.json`, or no feed with an open licence has service in the box (builder exit 3) | No transit file; the pack is built as usual. If the published pack has transit (`TRANSIT_STRICT=auto` with `PUBLISHED_MANIFEST`, as in CI): the region fails and keeps its published files, unless `PACK_ALLOW_SHRINK` names it |
 | A feed or feed list cannot be downloaded/read (exit 4), or the pack does not fit even for a week (exit 5) | If the published pack has transit: the region fails and keeps its published files (no pack with fewer feeds). Otherwise a warning (a `::warning::` annotation in Actions) and no transit file. `TRANSIT_STRICT=1` always fails, `0` always warns |
 | Configuration error (exit 2) or a crash | The build fails |
+| `PACK_KEEP_TRANSIT` names the region (the packs workflow's `keep_transit` input) | No transit is built and no feed downloaded. The entry keeps the published transit entry exactly as `PUBLISHED_MANIFEST` lists it (name, bytes, sha256, url, any `.gz`/`.xz` copies), marked `"carried_over": ["transit"]` until it is published; publishing never uploads that file again, and it stays in its release while the manifest names it, so its feeds, publishers and attribution are what they were. Map, search, features and routing are built and checked (size against the published files included) as usual. The build fails if the published manifest has no transit file for the region (or there is no published manifest, or `TRANSIT=0` / `TRANSIT_GTFS` is set); publishing leaves the region out if the published transit entry is no longer the one the build kept or its asset is not in the release |
 
 Settings (environment, defaults in `scripts/config.sh`): `TRANSIT=0` leaves
 transit out; `TRANSIT_GTFS="a.zip dir/ …"` builds from local GTFS instead of
 the region's feeds, with `TRANSIT_GTFS_LICENSE` its licence (SPDX id; a pack
 without one fails `validate`); `TRANSIT_STRICT` (`auto`, `1`, `0`, above); `TRANSIT_START`, `TRANSIT_DAYS`, `TRANSIT_MAX_MB`;
 `TRANSIT_CACHE_DIR` (default `data/sources/transit/`: downloaded feeds, reused
-until deleted). With `BUILD=auto` the transit file is rebuilt when it is older
+until deleted); `PACK_KEEP_TRANSIT` (default empty: none; space-separated
+region ids, no `all`) rebuilds those regions with their published transit
+file kept as it is (above). Unlike `PACK_ALLOW_SHRINK`, which publishes a
+region without its transit, it publishes the region with the same transit
+file it has now; that file's timetable window does not move, so it runs out
+on its last service day (`python -m orbit_transit info` shows it) until
+the region's transit is built again. With `BUILD=auto` the transit file is rebuilt when it is older
 than 12 hours (timetables change upstream and the window moves), with
 `BUILD=1` always, with `BUILD=0` only when missing (and always when
 `TRANSIT_GTFS` is set).
@@ -489,6 +496,15 @@ regions in `packs-<continent>` or `packs-<continent>-<country>` (see
   (openstreetmap.fr only: rerun failed regions this way while Geofabrik
   refuses the runners) or `geofabrik` (no fallback). It sets `OSM_SOURCE`
   for every build job; see [Sources and fallback](#sources-and-fallback).
+  **allow_shrink** (region ids, or `all`; default empty) lets those regions
+  be published smaller than now ([Pack data checks](#pack-data-checks)).
+  **keep_transit** (region ids; default empty, and empty for scheduled and
+  push runs) rebuilds those regions with their published transit file kept
+  exactly as it is: no transit is built and no feed downloaded for them, and
+  the file and its manifest entry stay as published (`PACK_KEEP_TRANSIT`,
+  see [Transit timetables](#transit-timetables)). The plan warns about an id
+  the run does not build; a named region without a published transit file
+  fails its build.
 - **Daily rotation:** a scheduled run every day at 02:23 UTC rebuilds, with
   fresh OSM data, the published regions whose weekday slot (a hash of the
   id) is today's and whose data is more than five days old: the whole

@@ -20,7 +20,10 @@ enum class OverGlow {
 
 /** What the speed part of the HUD shows beyond the speed and the sign. */
 data class SpeedAlerts(
-    /** Over the shown limit by more than the tolerance: red bubble. */
+    /**
+     * Over the shown limit by more than the tolerance, posted or estimated: what the warnings below
+     * are judged from. The speed circle turns red only for [red].
+     */
     val over: Boolean = false,
     /** [over] against a posted limit: the red edge glow and the chime. */
     val overPosted: Boolean = false,
@@ -30,7 +33,7 @@ data class SpeedAlerts(
      * since the estimate itself may be a little off.
      */
     val overEstimated: Boolean = false,
-    /** Goes up each time the warning comes on (TalkBack says it once per crossing). */
+    /** Goes up each time [warned] comes on (TalkBack says it once per crossing). */
     val overSeq: Int = 0,
     /** Goes up each time the shown limit changes (the sign shows the new one large for a few seconds). */
     val limitSeq: Int = 0,
@@ -42,6 +45,16 @@ data class SpeedAlerts(
     val zoneEvent: ZoneTracker.Event? = null,
     val zoneSeq: Int = 0,
 ) {
+    /**
+     * The red speed circle and its over-limit panel: over a posted limit only. An estimated limit is a
+     * guess from the road's class, so being over it never turns the circle red (clearly over it, the amber
+     * glow says so). Inside an average-speed zone the zone panel keeps its own cue, [over].
+     */
+    val red: Boolean get() = if (zone != null) over else over && overPosted
+
+    /** A warning is on: the red one over a posted limit, or the amber one clearly over an estimated limit. */
+    val warned: Boolean get() = over && (overPosted || overEstimated)
+
     /** Which edge glow to draw; none unless [over] (a lost GPS signal clears [over] and so the glow). */
     val glow: OverGlow
         get() = when {
@@ -123,11 +136,13 @@ class SpeedWatch {
         val z = if (motorised) tracker.update(zones, hud.travelled, timeS, info, warning) else ZoneTracker.Update(null, emptyList())
         val callout = if (motorised) AheadCallout.pick(ahead, profile, hud.travelled, shown, warnsCameras = true) else null
         val prev = alerts
-        alerts = SpeedAlerts(
+        val next = SpeedAlerts(
             over = o.over,
             overPosted = o.over && shown?.inferred == false,
             overEstimated = o.over && oe.over && shown?.inferred == true,
-            overSeq = prev.overSeq + if (o.started) 1 else 0,
+        )
+        alerts = next.copy(
+            overSeq = prev.overSeq + if (next.warned && !prev.warned) 1 else 0,
             limitSeq = prev.limitSeq + if (changed) 1 else 0,
             callout = callout,
             zone = z.shown,

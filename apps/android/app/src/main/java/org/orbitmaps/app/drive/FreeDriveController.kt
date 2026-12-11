@@ -144,6 +144,7 @@ class FreeDriveController(
     private var lastPos: LngLat? = null
     private var drivenM = 0.0
     private var overSeq = 0
+    private var warned = false
     private var limitSeq = 0
     private var announcedCamera: RoadFeature? = null
 
@@ -180,6 +181,7 @@ class FreeDriveController(
         lastPos = null
         drivenM = 0.0
         overSeq = 0
+        warned = false
         limitSeq = 0
         announcedCamera = null
         here = null
@@ -400,14 +402,18 @@ class FreeDriveController(
         val o = overSpeed.update(shownSpeed, limit?.let { OverSpeedMonitor.inUnit(it, unit) }, warning(), now)
         val oe = overEstimate.update(shownSpeed, OverSpeedMonitor.estimateLine(limit, unit), warning(), now)
         val changed = limits.update(limit)
-        if (o.started) overSeq++
         if (changed) limitSeq++
         val postedLimit = limit?.takeIf { !it.inferred }
         val callout: Callout? = AheadCallout.pick(ahead, LimitProfile.EMPTY, 0.0, limit, warnsCameras = true)
-        val alerts = SpeedAlerts(
+        val over = SpeedAlerts(
             over = o.over,
             overPosted = o.over && postedLimit != null,
             overEstimated = o.over && oe.over && limit?.inferred == true,
+        )
+        // TalkBack says it once each time a warning (red or amber) comes on, never for a little over an estimate.
+        if (over.warned && !warned) overSeq++
+        warned = over.warned
+        val alerts = over.copy(
             overSeq = overSeq,
             limitSeq = limitSeq,
             callout = callout,

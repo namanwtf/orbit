@@ -45,6 +45,17 @@ on:
         type: string
         required: false
         default: ""
+      # Rebuild these regions' map, search, features and routing while their
+      # published transit file stays exactly as it is (PACK_KEEP_TRANSIT): no
+      # transit is built and no feed downloaded for them, their manifest entry
+      # keeps the published transit entry, and that file is neither uploaded
+      # again nor removed. A region named here whose published entry has no
+      # transit file fails. Only region ids, no "all".
+      keep_transit:
+        description: "Regions rebuilt with their published transit file kept as it is (space-separated ids). Empty: none"
+        type: string
+        required: false
+        default: ""
       # Publish an earlier run's packs without building them again: that run's
       # pack-* artifacts (kept for 3 days) and its catalog artifact go through
       # the publish job as if this run had built them. "Plan" and the builds
@@ -184,6 +195,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_SCOPE: ${{ inputs.scope }}
           SCHEDULE_SCOPE: ${{ vars.PACKS_SCHEDULE_SCOPE }}
+          KEEP_TRANSIT: ${{ inputs.keep_transit }}
         run: |
           set -euo pipefail
           case "$EVENT" in
@@ -213,6 +225,12 @@ jobs:
             echo "::error::the build matrix has region ids that end in a repeated segment group (listed above)"
             exit 1
           fi
+          # keep_transit only acts on regions this run builds.
+          for r in ${KEEP_TRANSIT:-}; do
+            if ! jq -e --arg r "$r" '.regions | index($r)' plan.json >/dev/null; then
+              echo "::warning::keep_transit names $r, which this run does not build"
+            fi
+          done
           {
             echo "batches=$(jq -c .batches plan.json)"
             echo "count=$(jq '.regions | length' plan.json)"
@@ -310,6 +328,8 @@ jobs:
       PUBLISHED_MANIFEST: ${{ github.workspace }}/infra/data/published/packs.json
       # The "allow_shrink" input (scheduled and push runs: none).
       PACK_ALLOW_SHRINK: ${{ inputs.allow_shrink }}
+      # The "keep_transit" input (scheduled and push runs: none).
+      PACK_KEEP_TRANSIT: ${{ inputs.keep_transit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -430,6 +450,8 @@ jobs:
         # in the region's time zone. A region published with transit fails
         # when a feed cannot be loaded or no transit is left (allow_shrink
         # accepts the latter); one without gets no transit file and a warning.
+        # A region in keep_transit builds no transit: its entry keeps the
+        # published transit file ("carried_over"), which publish leaves as it is.
         # A region that fails leaves nothing behind, so it keeps its published
         # files; the other regions of the job still build.
         run: |
@@ -467,11 +489,14 @@ jobs:
                   done
                 done
                 echo '```'
+                kept="$(jq -r 'if (.carried_over // []) | index("transit") then .files.transit | "\(.name), \(.bytes) bytes, sha256 \(.sha256)" else "" end' "out/$r.region.json")"
                 if [[ -f "out/$r-transit.bin" ]]; then
                   echo "Transit timetables:"
                   echo '```'
                   (cd infra/packs/transit && python3 -m orbit_transit info "$GITHUB_WORKSPACE/out/$r-transit.bin")
                   echo '```'
+                elif [[ -n "$kept" ]]; then
+                  echo "Transit timetables: the published file is kept as it is (keep_transit): $kept"
                 else
                   echo "No transit timetables in this pack: no open feed has service in the region, or the feeds could not be loaded (see the build log)."
                 fi
