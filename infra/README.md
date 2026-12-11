@@ -177,7 +177,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | `<id>.region.json` | This region's manifest entry (CI merges these) |
 | `packs.json` | Manifest of every region packaged here |
 | `<file>.gz` | gzip copy of a file, for a smaller download: by default of `-search.json`, `-search-v2.bin`, `-features.json` and `-valhalla.tar` (`PACK_GZIP`, see [Pack size](#pack-size)). Apps decompress it while it downloads to check it; the Android app then keeps search and features as the `.gz` copy and the routing tiles as a folder of compressed tiles (see [Pack size](#pack-size)) |
-| `<file>.xz` | xz copy of a file the apps store as published, smaller than its `.gz`: by default of `-search-v2.bin` only (`PACK_XZ`, see [Pack size](#pack-size)). Apps that know it download it instead of the `.gz` and decompress it into the plain file while it downloads; the phone keeps and opens the same `-search-v2.bin` as before |
+| `<file>.xz` | xz copy of a file, smaller than its `.gz`: by default of `-search-v2.bin`, `-features.json` and `-valhalla.tar` (`PACK_XZ`, see [Pack size](#pack-size)). Apps that know it download it instead of the `.gz` and decompress it while it downloads into what the `.gz` gives: the same `-search-v2.bin`, the same folder of routing tiles, features kept as gzip |
 
 `package-region.sh` runs the region pipeline first where needed (`BUILD=auto`,
 the default: a step runs only when its output is missing or older than its
@@ -223,17 +223,17 @@ checked by `packs_manifest.py validate`):
   library); older apps ignore it and download the plain file, which is always
   published too. Release assets are served without `Content-Encoding`, so the
   compression has to be a separate file.
-- `xz` (optional, only on `map`, `transit`, `search-index-v2`, `terrain`,
-  `contours`: the files the apps store uncompressed): an xz copy,
-  `<name>.xz`, described like `gzip`. One `.xz` stream (LZMA2) that decodes
-  within 16 MiB (`package-region.sh` uses an 8 MiB dictionary, about 9 MiB to
-  decode; `validate` refuses a copy that needs more). Apps that know the
-  field download it instead of the `gzip` copy and decompress it as it
-  streams in into the plain file, checked against the file's own `bytes` and
-  `sha256` (Android: XZ for Java, 0BSD). Older apps ignore it and keep
-  downloading the `gzip` copy, which stays published. Search, features and
-  routing get none: the app keeps them compressed in a form made from their
-  gzip copy.
+- `xz` (optional, only on `search-index-v2`, `features`, `routing`, `map`,
+  `transit`, `terrain`, `contours`): an xz copy, `<name>.xz`, described like
+  `gzip`. One `.xz` stream (LZMA2) that decodes within 16 MiB
+  (`package-region.sh` uses an 8 MiB dictionary, about 9 MiB to decode;
+  `validate` refuses a copy that needs more). Apps that know the field
+  download it instead of the `gzip` copy and decompress it as it streams in,
+  checked against the file's own `bytes` and `sha256` (Android: XZ for Java,
+  0BSD), into the same stored form as from the `gzip` copy (routing as a
+  folder of gzip tiles, features as a gzip file). Android 1.1.52 reads it on
+  `search-index-v2` only, older apps not at all; they keep downloading the
+  `gzip` copy, which stays published. The search file gets none.
 - `validate --files-dir` also opens each file: PMTiles v3 header, index
   shapes, the Valhalla tar layout, and for transit the ORTP v1 header, its
   section directory, the sections the router needs and a `META` section
@@ -636,7 +636,7 @@ use.
 | `MAP_EXCLUDE_LAYERS` | `aeroway,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); the styles now draw peaks (`mountain_peak`, name and height) and house numbers from zoom 17, so those are kept (house numbers add about a quarter to a dense city). Empty keeps all layers. |
 | `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
 | `PACK_GZIP` | `search features routing search-index-v2` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
-| `PACK_XZ` | `search-index-v2` | Kinds (of `map transit search-index-v2`) also published with an `.xz` copy (`xz -9e`, 8 MiB dictionary), which apps that know it download instead of the `.gz`. A copy not at least `PACK_XZ_MIN_SAVING` (5 %) smaller than the `.gz` (or the file) is not published. Measured below. |
+| `PACK_XZ` | `search-index-v2 features routing` | Kinds (of `map features routing transit search-index-v2`) also published with an `.xz` copy (`xz -9e`, 8 MiB dictionary), which apps that know it download instead of the `.gz`. Amsterdam, `.gz` → `.xz`: routing 15.36 → 10.41 MB (−32 %), features 212 → 162 kB (−24 %), search index 10.36 → 8.50 MB (−18 %). The routing copy takes about 1 s per MB of tar to make on one core (Amsterdam's 45 MB tar: 43 s). A copy not at least `PACK_XZ_MIN_SAVING` (5 %) smaller than the `.gz` (or the file) is not published. Measured below. |
 
 With `BUILD=auto`, a change of the map settings (layers, flags, tolerance,
 slim mode and rules) or of the routing flags rebuilds the tiles (the
@@ -704,10 +704,14 @@ the writer is unchanged. Decoding on a desktop JVM (XZ for Java 1.10,
 SHA-256 included): Amsterdam 0.63 s, Tokyo 0.70 s, Nairobi 0.11 s, in about
 10 MB of heap; a phone takes a few times longer, once per download, while the
 file streams in. Other Amsterdam files (gzip -9 → xz): the map 18.50 → 18.50
-MB (tiles are compressed already), transit 0.73 → 0.72 MB, features 0.21 →
-0.16 MB, routing tar 15.36 → 10.42 MB (−32 %; not used yet: the app splits
-the routing tar into gzip tiles while its gzip copy downloads, and features
-are kept as their gzip copy).
+MB (tiles are compressed already), transit 0.73 → 0.72 MB, features 211,998
+→ 161,736 bytes (−24 %), routing tar 15,359,341 → 10,414,088 bytes (−32 %).
+The app decodes the routing and features copies into the same stored forms as
+their gzip copies (routing split into gzip tiles, features gzip-compressed
+again on the phone at level 9: 211,633 bytes for Amsterdam). Desktop JVM, XZ
+for Java 1.10, SHA-256 included: the Amsterdam routing copy decodes in
+0.9-1.0 s against 0.17-0.19 s for its gzip copy; features 0.13 s with the
+gzip step. A phone takes a few times longer, once per download.
 
 **Before / after** on a 4-CPU sandbox, from the same OSM clips
 (openstreetmap.fr extracts downloaded 2026-11-28, Valhalla 3.9.3, Planetiler
@@ -912,8 +916,7 @@ The tar holds only `index.bin` and the graph tiles (no admin, time-zone,
 elevation, traffic or transit data). xz `-6` makes Kenya's copy 89.4 MB
 instead of gzip's 121.4 (−26 %), but needs a decoder in the apps.
 
-Further steps, not done: an xz or zstd routing copy for apps that bundle a
-decoder (−26 % measured on Kenya), MapLibre Tiles (Planetiler
+Further steps, not done: MapLibre Tiles (Planetiler
 `--tile-format=mlt`, once MapLibre Native reads them), zopfli-encoded gzip
 (a few % smaller, much slower to build), smaller extracts for the regions
 still over ~300 MB (São Paulo state).

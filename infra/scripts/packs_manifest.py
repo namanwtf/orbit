@@ -170,17 +170,17 @@ that know the field download the .gz, decompress it as it streams in and check
 the uncompressed size and sha256; older apps ignore it and download the plain
 file, which is always published as well.
 
-"xz" (optional, only on the kinds in XZ_KINDS: the files the apps store
-uncompressed, as published) names an xz copy of the file, for transport only,
-described as "gzip" is: its "name" is the file's name plus ".xz". It is an .xz
-stream (LZMA2) that decompresses within XZ_MEMLIMIT bytes of decoder memory
-(the packs use an 8 MiB dictionary; apps refuse more). Apps that know the
-field download it instead of the gzip copy, decompress it as it streams in
-into the plain file and check its uncompressed size and sha256 (the binary
-search index: 18-25 % less to download than its gzip copy). Search, features
-and routing get none: apps store those in a compressed form made from the
-gzip copy. Older apps ignore it and download the gzip copy, which stays
-published next to it.
+"xz" (optional, only on the kinds in XZ_KINDS) names an xz copy of the file,
+for transport only, described as "gzip" is: its "name" is the file's name plus
+".xz". It is an .xz stream (LZMA2) that decompresses within XZ_MEMLIMIT bytes
+of decoder memory (the packs use an 8 MiB dictionary; apps refuse more). Apps
+that know the field download it instead of the gzip copy, decompress it as it
+streams in, check the uncompressed size and sha256 and store the file in the
+same form as from the gzip copy (the binary search index plain, routing as
+gzip tiles, features as gzip). Measured on Amsterdam, less to download than
+the gzip copy: binary search index 18 %, features 24 %, routing 32 %. Android
+1.1.52 takes it for the binary search index only; older apps ignore it. Both
+download the gzip copy, which stays published next to it.
 """
 import argparse
 import datetime as dt
@@ -233,10 +233,10 @@ SEARCH_INDEX_MAGIC = b"ORBSIDX\n"
 SEARCH_INDEX_VERSIONS = {"search-index-v2": 2, "search-index": 1}
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
 GZIP_SUFFIX = ".gz"
-# Suffix of a file's xz-compressed transport copy ("xz"), and the kinds that may have one: the files
-# the apps store as published (search, features and routing are stored compressed from the gzip copy).
+# Suffix of a file's xz-compressed transport copy ("xz"), and the kinds that may have one (apps store
+# features and routing in the form they make from the gzip copy, whichever copy they download).
 XZ_SUFFIX = ".xz"
-XZ_KINDS = ("search-index-v2", "map", "transit", "terrain", "contours")
+XZ_KINDS = ("search-index-v2", "features", "routing", "map", "transit", "terrain", "contours")
 # Kinds a build may carry over unchanged from the published manifest ("carried_over", entry --keep-published).
 CARRY_KINDS = ("transit",)
 # Decoder memory an xz copy may need (the apps refuse more): an LZMA2 dictionary of up to 8 MiB.
@@ -339,7 +339,7 @@ def cmd_entry(a):
         files[kind]["gzip"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
     for kind in a.xz:
         if kind not in XZ_KINDS:
-            sys.exit(f"--xz {kind}: only {', '.join(XZ_KINDS)} have xz copies (apps store the others compressed)")
+            sys.exit(f"--xz {kind}: only {', '.join(XZ_KINDS)} have xz copies")
         if kind not in files:
             sys.exit(f"--xz {kind}: the region has no {kind} file")
         name = files[kind]["name"] + XZ_SUFFIX

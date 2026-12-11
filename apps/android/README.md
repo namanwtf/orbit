@@ -572,15 +572,18 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   Malformed values are ignored (another scheme falls back to the base URL), so
   old manifests and old apps keep working. The stored file name is always
   `name`, and `region.json` keeps the URLs for updates.
-- **xz copies** (`packs/PackStore`, `CompactStorage.takesXz`): a file the
-  app keeps as published (the binary search index) may also list an `xz`
-  copy, about a fifth smaller than its gzip copy. The store downloads it
-  first and decompresses it with XZ for Java (0BSD, pure Java, about 9 MiB of
-  memory; a copy asking for more than 16 MiB is refused) into the same plain
-  file, checked against its size and SHA-256; it resumes like a gzip copy.
-  When the server has no xz copy, the gzip copy and then the plain file are
-  fetched. Search, features and routing keep using their gzip copy, from
-  which the app makes their compact forms.
+- **xz copies** (`packs/PackStore`): a file may also list an `xz` copy,
+  smaller than its gzip copy (Amsterdam: the binary search index 18 %, road
+  features 24 %, routing tiles 32 %). The store downloads it first and
+  decompresses it with XZ for Java (0BSD, pure Java, about 9 MiB of memory; a
+  copy asking for more than 16 MiB is refused) as it streams in, checked
+  against the file's size and SHA-256, into the same stored form as from the
+  gzip copy (`CompactStorage.choose`): the plain search index, the folder of
+  gzip routing tiles, road features gzip-compressed on the phone
+  (`CompactStorage.GZIP_LEVEL`, about the copy's size). Routing and features
+  read the same files as before, so nothing costs more after the download.
+  It resumes like a gzip copy. When the server has no xz copy, or it does not
+  check out, the gzip copy and then the plain file are fetched.
 - **Sizes before downloading**: each row shows the download size and the size
   on the phone ("34.1 MB download · 66.0 MB on your phone" when `packs.json`
   lists gzip copies; one number when it does not), and the screen shows the

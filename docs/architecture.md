@@ -123,9 +123,9 @@ extract). For each region it:
    cover it (`infra/packs/transit`, from the feed list in its `regions.json`
    and the Transitous feed lists), for `transit-core`;
 6. writes gzip copies of the files that compress well (search, features,
-   routing tiles, the binary search index), an xz copy of the binary search
-   index (smaller still) and the region's manifest entry with size and
-   SHA-256 of each file and copy.
+   routing tiles, the binary search index), xz copies of the binary search
+   index, road features and routing tiles (smaller still) and the region's
+   manifest entry with size and SHA-256 of each file and copy.
 
 The gzip copies shrink the download and, on Android, what a region takes on
 the phone: MapLibre reads the PMTiles in place, the search index and road
