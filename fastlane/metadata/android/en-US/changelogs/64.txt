@@ -1,0 +1,4 @@
+- Driving starts at street level right away, and the car sits low on the screen so you see more road ahead
+- The satellite panel opens once at the start of a drive and closes itself
+- No more automatic "parked here" after a drive (it can't tell your car from a taxi)
+- The line to your destination stays visible over 3D buildings
