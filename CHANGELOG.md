@@ -7,7 +7,11 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
+
 ### Fixed
+- The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
 - Navigation: when you drive on a road right beside your route (the expressway next to the service road you were routed along, or the flyover above it), the speed limit sign now shows the limit of the road you are actually on, once the app is sure you are on it, instead of the route's lower limit. (2026-12-11)
 - Speed warning: being a little over an estimated speed limit (one guessed from the type of road, shown with a dashed ring) no longer turns the speed circle red or opens the over-limit panel. Only a signposted limit does that and sounds the tone; well over an estimate you still get the softer amber edge. (2026-12-11)
 
