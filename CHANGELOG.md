@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Added
 - Navigation: when driving with a route, a small sign and a spoken "Railway crossing ahead" warn you about 400 m before a railway level crossing on your route, once per crossing. It is a safety warning, so Alerts only still says it and Mute stays silent. Only crossings marked on the map are shown, so an unmarked one gets no warning; it works with the region maps you already have. (2026-12-11)
+- Navigation: when driving with a route, a small sign and a spoken "Speed breaker ahead" warn you about 200 m before a speed breaker on your route; bumps close together are one warning ("Speed breakers ahead"). It is said once, only when you are moving faster than 15 km/h, in Voice and Alerts only (Mute stays silent), and Settings › Voice & sound › Speed breaker warnings turns it off. It needs an updated region map, and only speed breakers marked on the map are covered, so an unmarked one gets no warning. (2026-12-11)
 
 ### Changed
 - Navigation: the junction picture now shows the roads that really meet at a junction, at their real angles (the flyover going straight on beside the service road you take, the side road to the right), instead of a guessed branch. A turn where the downloaded map shows no other road you could take no longer gets a picture that only repeated the shape of your own turn. Motorway exits, forks and roundabouts keep theirs. Works on routes planned on your phone with a downloaded map; other routes show the picture as before. (2026-12-11)

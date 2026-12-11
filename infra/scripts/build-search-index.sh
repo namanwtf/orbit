@@ -62,7 +62,7 @@ python3 -I "$(dirname "$0")/build_search_index.py" "$DATA_DIR/tmp/named.geojsons
 printf '%s\n' "$options" > "$DATA_DIR/search/$REGION.json.options"
 rm -f "$DATA_DIR/tmp/named.osm.pbf" "$DATA_DIR/tmp/named.geojsonseq" "$overture_jsonl" "$overture_jsonl.part"
 
-log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps, border gateways)"
+log "extracting road features (cameras, tolls, services, exits, parking, fuel, charging, signals, average-speed zones, closed lanes, landmarks, station gates, footbridges and steps, speed breakers, border gateways)"
 # Toilets, food, shops and hotels are read only for what a service area offers
 # (build_features_index.py keeps those inside one and writes no rows for them).
 # Ways with per-lane access (access:lanes, bus:lanes, hov:lanes…: build_features_index.LANE_KEYS)
@@ -72,7 +72,7 @@ osmium tags-filter --overwrite -o "/data/tmp/features.osm.pbf" "/data/osm/$REGIO
   nwr/highway=services,rest_area nwr/amenity=parking,fuel,charging_station \
   nwr/amenity=toilets,restaurant,fast_food,cafe,food_court nwr/shop nwr/tourism=hotel,motel \
   nwr/amenity=bank,atm,place_of_worship,hospital,school,college,university,police,post_office nwr/railway=station \
-  n/railway=subway_entrance,level_crossing,crossing w/highway=steps \
+  n/railway=subway_entrance,level_crossing,crossing w/highway=steps n/traffic_calming \
   w/motorcar:lanes w/motor_vehicle:lanes w/vehicle:lanes w/access:lanes w/bus:lanes w/psv:lanes w/hov:lanes \
   w/motorcar:lanes:forward w/motor_vehicle:lanes:forward w/vehicle:lanes:forward w/access:lanes:forward w/bus:lanes:forward w/psv:lanes:forward w/hov:lanes:forward \
   w/motorcar:lanes:backward w/motor_vehicle:lanes:backward w/vehicle:lanes:backward w/access:lanes:backward w/bus:lanes:backward w/psv:lanes:backward w/hov:lanes:backward

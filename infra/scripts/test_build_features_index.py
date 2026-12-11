@@ -549,6 +549,83 @@ class LandmarkOsmiumTest(LandmarkChecks, unittest.TestCase):
         cls.items = cls.index["items"]
 
 
+BUMPS = os.path.join(HERE, "fixtures", "bumps.osm")
+
+
+class BumpChecks:
+    """Assertions on the index built from fixtures/bumps.osm (speed breakers)."""
+
+    def rows(self, kind):
+        return [r for r in self.items if r[0] == kind]
+
+    def test_kind_is_listed(self):
+        self.assertIn("bump", self.index["kinds"])
+
+    def test_bumps_keep_their_subtype_and_no_label(self):
+        got = sorted((r[2], r[4]) for r in self.rows("bump"))
+        self.assertEqual(got, [
+            (28.5, "bump"), (28.501, "hump"), (28.502, "table"), (28.503, "cushion"), (28.504, "rumble_strip"),
+            (28.505, "yes"), (28.506, "bump"), (28.506, "bump"), (28.507, "table"),
+        ])
+        self.assertTrue(all(r[3] == "" for r in self.rows("bump")))
+
+    def test_the_same_place_twice_is_one_row_and_the_other_carriageway_is_kept(self):
+        at = [(r[1], r[2]) for r in self.rows("bump") if r[2] == 28.506]
+        self.assertEqual(sorted(at), [(77.3, 28.506), (77.30005, 28.506)])
+
+    def test_narrowings_islands_markings_no_and_ways_are_not_bumps(self):
+        self.assertFalse([r for r in self.rows("bump") if r[2] >= 28.51])
+        self.assertNotIn("bump", [r[0] for r in self.items if r[2] >= 28.51])
+
+    def test_a_raised_crossing_with_lights_is_also_a_signal(self):
+        self.assertEqual([(r[1], r[2]) for r in self.rows("signals")], [(77.3, 28.507)])
+
+    def test_rows_keep_their_shape(self):
+        for r in self.items:
+            self.assertEqual(len(r), 5, r)
+            self.assertTrue(all(isinstance(r[i], str) for i in (0, 3, 4)), r)
+
+
+class BumpPythonTest(BumpChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            cls.raw = build(osm_to_geojsonseq(BUMPS), tmp)
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+
+@unittest.skipUnless(shutil.which("osmium"), "osmium-tool not installed")
+class BumpOsmiumTest(BumpChecks, unittest.TestCase):
+    """The same through the real tags-filter expressions of build-search-index.sh (they must keep traffic_calming nodes)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = lambda *a: subprocess.run(["osmium", *a], check=True, capture_output=True)  # noqa: E731
+            pbf, seq = os.path.join(tmp, "features.osm.pbf"), os.path.join(tmp, "features.geojsonseq")
+            run("tags-filter", "--overwrite", "-o", pbf, BUMPS, *filter_expressions())
+            run("export", "--overwrite", "-f", "geojsonseq", "-o", seq, pbf)
+            dst = os.path.join(tmp, "out.json")
+            p = subprocess.run([sys.executable, "-I", SCRIPT, seq, dst], capture_output=True, text=True)
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+            with open(dst, encoding="utf-8") as f:
+                cls.raw = f.read()
+        cls.index = json.loads(cls.raw)
+        cls.items = cls.index["items"]
+
+
+class BumpOfTest(unittest.TestCase):
+    def test_values(self):
+        point = {"type": "Point", "coordinates": [77.3, 28.5]}
+        for v in ("bump", "hump", "table", "cushion", "rumble_strip", "yes", "mini_bumps", " Bump "):
+            self.assertEqual(B.bump_of({"traffic_calming": v}, point), v.strip().lower(), v)
+        for v in ("island", "choker", "chicane", "no", "planter", "painted_table", "", None):
+            self.assertIsNone(B.bump_of({"traffic_calming": v}, point), v)
+        self.assertIsNone(B.bump_of({"traffic_calming": "bump"}, {"type": "LineString", "coordinates": [[77.3, 28.5], [77.3, 28.6]]}))
+
+
 class SizeTest(unittest.TestCase):
     def test_extra_stays_short(self):
         # letters (at most 7), two fuel and two charging names of at most 40 characters each

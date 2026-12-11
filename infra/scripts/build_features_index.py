@@ -91,6 +91,14 @@ A level crossing's extra says which: "road" (railway=level_crossing, a road over
 or "foot" (railway=crossing, a footpath over them), so a car warning skips the footpaths.
 Packs built before this have extra "" on both.
 
+Speed breakers (kind "bump", label ""): traffic_calming nodes that make a car slow down over
+them, with the OSM subtype as the extra: "bump", "hump", "table", "cushion", "rumble_strip",
+"mini_bumps", "yes" (unspecified)... A value that is not a bump in the road (island, choker,
+chicane, planter, painted_table and other narrowings or markings) and traffic_calming=no give
+no row, nor do ways. Two rows at the same place (to about 1 m) are one; nearby bumps are all
+kept, since the one on the other carriageway is only metres away and the app matches each to
+the route line. Packs built before this have no "bump" rows and do not list the kind.
+
 Closed lanes (kind "lane_closed", label ""): one row per way and direction of
 travel where OSM says some, but not all, of its lanes may not be used by a
 private car. The position is the way's last point in that direction (where the
@@ -138,7 +146,10 @@ SIGNAL_GRID_DEG = 0.001  # ~100 m cells for the signal merge
 #: Every kind this builder writes (the index's "kinds").
 KINDS = ("camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
          "signals", "avgspeed_start", "avgspeed_end", "lane_closed",
-         "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing", "gateway")
+         "landmark", "gate", "steps", "footbridge", "underpass", "level_crossing", "gateway", "bump")
+#: traffic_calming values that are a bump a car drives over (the "bump" rows' extra). Anything else
+#: (island, choker, chicane, planter, painted_table, no...) narrows or marks the road, or is not one.
+BUMPS = ("yes", "bump", "hump", "table", "cushion", "rumble_strip", "mini_bumps", "speed_bump", "speed_hump")
 #: OSM socket types (socket:<type>) a charging row names, in this order (see the module doc).
 SOCKETS = ("type2_combo", "type1_combo", "chademo", "type2", "type2_cable", "type1",
            "tesla_supercharger", "nacs", "gb_dc", "gb_ac", "type3c", "schuko")
@@ -378,6 +389,14 @@ def walk_of(p, geom):
     if kind == "steps" and (p.get("step_count") or "").isdigit():
         bits.append(f"n={p['step_count']}")
     return kind, line_middle(coords), ";".join(bits)
+
+
+def bump_of(p, geom):
+    """The extra ("bump", "hump", "table"...) of a speed breaker node, else None (see the module doc)."""
+    if geom.get("type") != "Point":
+        return None
+    v = (p.get("traffic_calming") or "").strip().lower()
+    return v if v in BUMPS else None
 
 
 class PlaceMerge:
@@ -794,6 +813,14 @@ def main(src, dst, enforcement=None, gateways=None):
                     for area in grid.get((math.floor(q[0] / GRID_DEG), math.floor(q[1] / GRID_DEG)), ()):
                         if area.contains(q):
                             area.add(letters, fuel, ev)
+        bump = bump_of(p, geom)
+        if bump:
+            # A row of its own; the node may also be something else (a raised crossing with signals).
+            row = ["bump", round(geom["coordinates"][0], 5), round(geom["coordinates"][1], 5), "", bump]
+            key = ("bump", row[1], row[2])
+            if key not in seen:
+                seen.add(key)
+                items.append(row)
         lanes = lane_rows(feat)
         if lanes:
             items.extend(lanes)

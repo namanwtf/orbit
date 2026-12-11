@@ -17,7 +17,7 @@ class SoundModeTest {
             SoundSource.LEG_FAILED, SoundSource.ARRIVAL, SoundSource.ARRIVAL_CHIME, SoundSource.SERVICE_REMINDER,
             SoundSource.BREAK_REMINDER,
         )
-        val alerts = listOf(SoundSource.SPEED_CAMERA, SoundSource.OVER_LIMIT_TONE, SoundSource.AVERAGE_SPEED_ZONE, SoundSource.RAIL_CROSSING, SoundSource.LOCATION_OFF)
+        val alerts = listOf(SoundSource.SPEED_CAMERA, SoundSource.OVER_LIMIT_TONE, SoundSource.AVERAGE_SPEED_ZONE, SoundSource.RAIL_CROSSING, SoundSource.SPEED_BREAKER, SoundSource.LOCATION_OFF)
         assertEquals(SoundSource.entries.toSet(), (guidance + alerts).toSet())
         for (s in guidance) assertEquals(s.name, SoundKind.GUIDANCE, s.kind)
         for (s in alerts) assertEquals(s.name, SoundKind.ALERT, s.kind)

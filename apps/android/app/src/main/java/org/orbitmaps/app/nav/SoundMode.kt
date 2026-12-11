@@ -7,7 +7,7 @@ package org.orbitmaps.app.nav
  *
  * - [VOICE]: everything, turn by turn included.
  * - [ALERTS]: only the [SoundKind.ALERT] sounds of [SoundSource] (speed cameras, the over-limit tone,
- *   average-speed checks, railway crossings, location off); no turn-by-turn. The speech engine is not kept bound for the
+ *   average-speed checks, railway crossings, speed breakers, location off); no turn-by-turn. The speech engine is not kept bound for the
  *   trip: an alert binds it, says its few words and it is freed again once idle (nav/VoiceLifecycle).
  * - [MUTE]: nothing at all.
  */
@@ -84,6 +84,7 @@ enum class SoundKind { GUIDANCE, ALERT }
  * | [OVER_LIMIT_TONE]    | alert    | one short beep when over a posted limit                              | nav/SpeedWatch, nav/Chime.play    |
  * | [AVERAGE_SPEED_ZONE] | alert    | "Average speed check for 5 km", and the average on the way out       | features/ZoneTracker              |
  * | [RAIL_CROSSING]      | alert    | "Railway crossing ahead", once per mapped crossing on the route      | AppViewModel, nav/RailCrossingWatch |
+ * | [SPEED_BREAKER]      | alert    | "Speed breaker(s) ahead", once per group of mapped bumps on the route | AppViewModel, nav/SpeedBreakerWatch |
  * | [LOCATION_OFF]       | alert    | "Location is off. Turn it on to keep guiding."                       | nav/GpsSignal                     |
  *
  * Silent on purpose, so in no mode: the limit-change cue (the sign shows the new limit large for a
@@ -105,5 +106,6 @@ enum class SoundSource(val kind: SoundKind) {
     OVER_LIMIT_TONE(SoundKind.ALERT),
     AVERAGE_SPEED_ZONE(SoundKind.ALERT),
     RAIL_CROSSING(SoundKind.ALERT),
+    SPEED_BREAKER(SoundKind.ALERT),
     LOCATION_OFF(SoundKind.ALERT),
 }

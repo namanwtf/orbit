@@ -41,7 +41,8 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
      * [landmarks]: the `landmark` rows and branded petrol pumps within [LANDMARK_NEAR_M] of the route
      * (for "after the HDFC Bank"); [walk]: steps, footbridges, underpasses and level crossings on it
      * (for walking routes, see [WalkFeatures]); [rail]: road level crossings on the route line, one
-     * per crossing (for "Railway crossing ahead", see [RailCrossings]).
+     * per crossing (for "Railway crossing ahead", see [RailCrossings]); [bumps]: speed breakers on the
+     * route line, grouped into warnings (for "Speed breaker ahead", see [SpeedBreakers]).
      */
     data class Matched(
         val ahead: List<RouteFeature>,
@@ -49,6 +50,7 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         val landmarks: List<RoadFeature> = emptyList(),
         val walk: List<RouteFeature> = emptyList(),
         val rail: List<RouteFeature> = emptyList(),
+        val bumps: List<SpeedBreakers.Cluster> = emptyList(),
     )
 
     /** Whether the pack can have rows of [kind] (listed in its "kinds", or rows of it are there). */
@@ -74,6 +76,7 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         val landmarks = ArrayList<RoadFeature>()
         val walk = ArrayList<RouteFeature>()
         val rail = ArrayList<RouteFeature>()
+        val bumps = ArrayList<RouteFeature>()
         // Packs with traffic signals have thousands of rows per city: look only at the route's segments near each one.
         val near = SegmentGrid(line)
         for (f in all) {
@@ -86,12 +89,14 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
             val max = MATCH_M[f.kind]
             val landmark = f.kind == "landmark" || (f.kind == "fuel" && f.hasName)
             val onFoot = f.kind in WalkFeatures.KINDS
-            if (max == null && !landmark && !onFoot) continue
+            val bump = SpeedBreakers.isBump(f)
+            if (max == null && !landmark && !onFoot && !bump) continue
             if (p.lon < minX || p.lon > maxX || p.lat < minY || p.lat > maxY) continue
             val (offset, at) = near.project(cum, p) ?: continue
             if (landmark && offset <= LANDMARK_NEAR_M) landmarks.add(f)
             if (onFoot && offset <= WalkFeatures.MATCH_M) walk.add(RouteFeature(f, at, offset))
             if (offset <= RailCrossings.MATCH_M && at > 5 && at < length - 5 && RailCrossings.isRoad(f)) rail.add(RouteFeature(f, at, offset))
+            if (bump && offset <= SpeedBreakers.MATCH_M && at > 5 && at < length - 5) bumps.add(RouteFeature(f, at, offset))
             if (max != null && offset <= max && at > 5 && at < length - 5) {
                 if (f.kind == "camera" && !CameraFit.onRoute(f, offset, at, line, cum, leftHandTraffic)) continue
                 ahead.add(RouteFeature(f, at, offset))
@@ -100,6 +105,7 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
         ahead.sortBy { it.at }
         walk.sortBy { it.at }
         rail.sortBy { it.at }
+        bumps.sortBy { it.at }
         // Two nodes for one toll plaza / camera pair / signalled junction within 60 m: keep one
         // (the two ends of different average-speed zones are both kept).
         val deduped = oneSidePerServiceArea(
@@ -108,7 +114,7 @@ class RoadFeatures(val all: List<RoadFeature>, val kinds: Set<String> = emptySet
             },
         )
         parking.sortBy { it.second }
-        return Matched(deduped, parking.take(5), landmarks, WalkFeatures.dedupe(walk), RailCrossings.dedupe(rail))
+        return Matched(deduped, parking.take(5), landmarks, WalkFeatures.dedupe(walk), RailCrossings.dedupe(rail), SpeedBreakers.clusters(bumps))
     }
 
     /**
