@@ -76,6 +76,9 @@ class RouteInfo(
     fun toRouteMetres(lineM: Double): Double = if (lineLength > 0) lineM * length / lineLength else lineM
     val duration: Double = route.steps.sumOf { it.duration }
 
+    /** Sharp bends before the maneuvers ([RouteBends]), found here, once per route, so a fix only looks them up. */
+    val bends: RouteBends = RouteBends.of(route)
+
     /** Traffic keeps left on this route (the first step that says), null when no step does: which side oncoming traffic is on. */
     val leftHandTraffic: Boolean? = route.steps.firstNotNullOfOrNull { it.drivingSide }?.let { it == DrivingSide.LEFT }
     /**

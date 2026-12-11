@@ -45,6 +45,18 @@ data class Schematic(
 object JunctionSchematic {
     const val BEFORE_M = 90.0
     const val AFTER_M = 110.0
+    /**
+     * A sharp bend of the road this close before the maneuver (nav/RouteBends) is drawn too: the
+     * route's path then starts [BEND_LEAD_M] before the bend, so the picture shows the bend and
+     * then the turn. Farther out it would shrink the junction too much to read.
+     */
+    const val BEND_WINDOW_M = 220.0
+    const val BEND_LEAD_M = 30.0
+
+    /** How far before the maneuver the route's path starts, with a bend [bendBeforeM] metres before it (null: none). */
+    fun beforeFor(bendBeforeM: Double?): Double =
+        if (bendBeforeM == null || bendBeforeM > BEND_WINDOW_M) BEFORE_M else maxOf(BEFORE_M, bendBeforeM + BEND_LEAD_M)
+
     /** The card shows this close to the maneuver. */
     const val SHOW_WITHIN_M = 400.0
 
@@ -112,13 +124,14 @@ object JunctionSchematic {
 
     /**
      * Schematic of the route around [at] m along [line] (cumulative distances
-     * [cum]); null when the route is too short there to draw anything.
+     * [cum]), from [before] metres before it ([beforeFor]); null when the route
+     * is too short there to draw anything.
      */
-    fun from(line: List<LngLat>, cum: DoubleArray, at: Double): Schematic? {
+    fun from(line: List<LngLat>, cum: DoubleArray, at: Double, before: Double = BEFORE_M): Schematic? {
         if (line.size < 2 || cum.isEmpty()) return null
         val total = cum.last()
         val center = at.coerceIn(0.0, total)
-        val from = (center - BEFORE_M).coerceAtLeast(0.0)
+        val from = (center - before).coerceAtLeast(0.0)
         val to = (center + AFTER_M).coerceAtMost(total)
         if (center - from < 10 || to - center < 10) return null
         val origin = pointAlong(line, cum, center).first

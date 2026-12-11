@@ -1,0 +1,1 @@
+- At a sharp bend just before a turn, directions now say to follow the road around the bend first ("Follow the road right, then turn left") on the turn card, junction picture, voice, notification and car screen.

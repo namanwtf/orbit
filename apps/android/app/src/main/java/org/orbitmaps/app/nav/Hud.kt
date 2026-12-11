@@ -76,6 +76,17 @@ data class HudState(
      * data ([org.orbitmaps.app.guidance.LaneEstimates]): drawn and described as an estimate.
      */
     val lanesEstimated: Boolean = false,
+    /**
+     * A sharp bend of the road comes before the step's maneuver ([RouteBends]): the card shows it
+     * first ([BendCue.hud]); this keeps the maneuver it put off, for the junction picture.
+     */
+    val bend: BendAhead? = null,
+    /**
+     * The sharp bend of the current step farthest before its maneuver ([RouteBends]), passed or
+     * not, in metres before the maneuver; null when the step has none. The junction picture
+     * starts before it, so it shows the bend and then the turn.
+     */
+    val stepBendM: Double? = null,
 ) {
     /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
     val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
@@ -136,7 +147,7 @@ data class HudState(
             // No router lanes, but an estimate from the lane counts at the split: the card draws it as one.
             val lanesEstimated = lanes.size < 2 && LaneEstimates.isEstimate(strip)
             val shownLanes = if (lanesEstimated && strip != null) LaneEstimates.toLanes(strip) else lanes
-            return HudState(
+            val state = HudState(
                 maneuver = maneuver,
                 distanceToNext = trip.progress.distanceToNextManeuver,
                 verb = maneuver.verb(),
@@ -157,6 +168,13 @@ data class HudState(
                 junction = if (guidance != null && i != null && toNext <= JUNCTION_WINDOW_M) guidance.step(i)?.junction else null,
                 lanesEstimated = lanesEstimated,
             )
+            // A sharp bend before the maneuver is the next thing to do (by car or scooter): said first.
+            val stepIndex = route.bends.stepCount - steps.size
+            val stepBends = if (route.mode.motorised && current != null) route.bends.onStep(stepIndex) else emptyList()
+            if (stepBends.isEmpty()) return state
+            val withBends = state.copy(stepBendM = stepBends.maxOf { it.beforeManeuverM })
+            val bend = if (state.offRoute) null else stepBends.firstOrNull { toNext > it.beforeManeuverM }
+            return if (bend != null) BendCue.hud(withBends, bend, toNext) else withBends
         }
 
         /**
