@@ -20,6 +20,7 @@
 #   <id>.region.json       this region's manifest entry (CI merges these)
 #   packs.json             manifest of every region packaged here
 #   <file>.gz              gzip copies for download of the kinds in PACK_GZIP
+#   <file>.xz              xz copies for download of the kinds in PACK_XZ
 #                          (default search, features, routing; see config.sh)
 #
 # BUILD controls the region pipeline before packaging:
@@ -327,7 +328,7 @@ case "$SEARCH_BINARY" in
     "$here/build-search-binary.sh" "$PACKS_DIR/$REGION-search.json" "$SEARCH_BIN"
     has_search_bin=1
     ;;
-  0) rm -f "$SEARCH_BIN" "$SEARCH_BIN.gz" ;;
+  0) rm -f "$SEARCH_BIN" "$SEARCH_BIN.gz" "$SEARCH_BIN.xz" ;;
   *) die "SEARCH_BINARY must be 0 or 1 (got $SEARCH_BINARY)" ;;
 esac
 
@@ -374,8 +375,45 @@ for kind in map search features routing transit search-index-v2; do
   gzip_kinds+=(--gzip "$kind")
 done
 
+# --- xz copies for download ------------------------------------------------
+# Smaller than the gzip copy for files the apps store as published (config.sh
+# PACK_XZ): apps that know "xz" fetch this one and decompress it while it
+# streams in. One block (-T1) with an 8 MiB dictionary, so a phone decodes it
+# in about 9 MiB of memory (packs_manifest.py validate refuses more).
+for kind in $PACK_XZ; do
+  case "$kind" in
+    map|transit|search-index-v2) ;;
+    *) die "PACK_XZ: '$kind' cannot have an xz copy (map transit search-index-v2; the apps store the others compressed)" ;;
+  esac
+done
+xz_kinds=()
+[[ "$PACK_XZ_MIN_SAVING" =~ ^[0-9]+$ ]] || die "PACK_XZ_MIN_SAVING must be a whole percentage (got $PACK_XZ_MIN_SAVING)"
+if [[ -n "${PACK_XZ// /}" ]] && ! command -v xz >/dev/null; then die "PACK_XZ needs xz (xz-utils)"; fi
+for kind in map transit search-index-v2; do
+  f="$PACKS_DIR/$(pack_file "$kind")"
+  if [[ " $PACK_XZ " != *" $kind "* || ! -s "$f" ]]; then
+    rm -f "$f.xz"
+    continue
+  fi
+  if [[ "$BUILD" == 1 || ! -s "$f.xz" || "$f" -nt "$f.xz" ]]; then
+    log "xz $(basename "$f")"
+    xz -c -T1 --lzma2=preset=9e,dict=8MiB "$f" > "$f.xz.part"
+    mv -f "$f.xz.part" "$f.xz"
+  fi
+  # Compared with what apps that do not know "xz" download: the gzip copy, else the file.
+  if [[ -s "$f.gz" ]]; then before="$(wc -c < "$f.gz")"; else before="$(wc -c < "$f")"; fi
+  packed="$(wc -c < "$f.xz")"
+  if (( packed * 100 > before * (100 - PACK_XZ_MIN_SAVING) )); then
+    log "$(basename "$f").xz saves less than $PACK_XZ_MIN_SAVING % ($before → $packed bytes): not published"
+    rm -f "$f.xz"
+    continue
+  fi
+  log "$(basename "$f").xz: $before → $packed bytes ($(( 100 - packed * 100 / before )) % smaller download)"
+  xz_kinds+=(--xz "$kind")
+done
+
 manifest="$here/packs_manifest.py"
-optional=("${gzip_kinds[@]}")
+optional=("${gzip_kinds[@]}" "${xz_kinds[@]}")
 if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
 if [[ "$has_search_bin" == 1 ]]; then optional+=(--search-index); fi
 if [[ "$has_terrain" == 1 ]]; then optional+=(--terrain); fi

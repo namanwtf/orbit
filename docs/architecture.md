@@ -123,8 +123,9 @@ extract). For each region it:
    cover it (`infra/packs/transit`, from the feed list in its `regions.json`
    and the Transitous feed lists), for `transit-core`;
 6. writes gzip copies of the files that compress well (search, features,
-   routing tiles) and the region's manifest entry with size and SHA-256 of
-   each file and copy.
+   routing tiles, the binary search index), an xz copy of the binary search
+   index (smaller still) and the region's manifest entry with size and
+   SHA-256 of each file and copy.
 
 The gzip copies shrink the download and, on Android, what a region takes on
 the phone: MapLibre reads the PMTiles in place, the search index and road
@@ -165,7 +166,7 @@ No server holds user data. What each call sends is listed in the
 1. **Get a region.** The user opens *Offline regions*; the app fetches
    `packs.json` and lists the regions around the GPS position first (compared
    on the phone). The user picks a region; a foreground service downloads its
-   files one region at a time (the gzip copy where there is one, checked as
+   files one region at a time (the xz or gzip copy where there is one, checked as
    it arrives and kept compact: see above), with resume and retries, and checks each against size and
    SHA-256. The region is installed only once every file is verified.
 2. **See the map.** Inside a downloaded region MapLibre Native reads the

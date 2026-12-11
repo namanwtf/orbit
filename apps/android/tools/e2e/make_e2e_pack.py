@@ -10,7 +10,9 @@ published packs, the search index (and its binary form), road features and
 routing tiles also get a gzip copy
 (`<name>.gz`, listed under "gzip"): the app downloads the copy and keeps those
 files compact on the phone (the routing tiles split into a folder), so the
-test drives over the same storage users get. Two sources:
+test drives over the same storage users get. The binary search index also gets
+an xz copy (`<name>.xz`, listed under "xz"), which the app takes before the
+gzip one, as it does from the published packs. Two sources:
 
   # the published release (packs-latest): pick one region, verify checksums
   make_e2e_pack.py names --manifest rel/packs.json --region amsterdam
@@ -27,6 +29,7 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import lzma
 import os
 import re
 import shutil
@@ -63,10 +66,27 @@ def gzip_copy(path):
     return {"name": os.path.basename(gz), "bytes": os.path.getsize(gz), "sha256": sha256(gz)}
 
 
+# The kinds published with an xz copy as well (PACK_XZ in infra/scripts/config.sh).
+XZ_KINDS = ("search-index-v2",)
+
+
+def xz_copy(path):
+    """Write <path>.xz next to path with an 8 MiB dictionary, as the pack pipeline does (the app
+    decodes copies that need up to 16 MiB), and return its manifest entry."""
+    xz = path + ".xz"
+    filters = [{"id": lzma.FILTER_LZMA2, "preset": 6, "dict_size": 8 << 20}]
+    with open(path, "rb") as src, lzma.open(xz, "wb", format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=filters) as out:
+        shutil.copyfileobj(src, out, 1 << 20)
+    return {"name": os.path.basename(xz), "bytes": os.path.getsize(xz), "sha256": sha256(xz)}
+
+
 def add_gzip_copies(out, files):
     for k in GZIP_KINDS:
         if k in files:
             files[k]["gzip"] = gzip_copy(os.path.join(out, files[k]["name"]))
+    for k in XZ_KINDS:
+        if k in files:
+            files[k]["xz"] = xz_copy(os.path.join(out, files[k]["name"]))
 
 
 def kinds_of(r):

@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import lzma
 import os
 import struct
 import subprocess
@@ -705,6 +706,172 @@ class PacksManifestTest(unittest.TestCase):
                 rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
                 self.assertEqual(rc, 1, err)
                 self.assertIn(what, err)
+
+    def xz_copy(self, name, data=None, dict_size=8 << 20):
+        """Write <name>.xz: an xz copy of the pack file (or of `data`), as package-region.sh makes it."""
+        if data is None:
+            with open(self.p(name), "rb") as f:
+                data = f.read()
+        filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": dict_size}]
+        with open(self.p(name + ".xz"), "wb") as f:
+            f.write(lzma.compress(data, format=lzma.FORMAT_XZ, filters=filters))
+        return self.p(name + ".xz")
+
+    def xz_entry(self, rid="amsterdam"):
+        """A region whose binary search index has a gzip and an xz copy."""
+        write_pack(self.d, rid)
+        self.search_index(rid)
+        self.gzip_copy(f"{rid}-search-v2.bin")
+        self.xz_copy(f"{rid}-search-v2.bin")
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), "--bbox=4.7,52.27,5.1,52.46",
+                      "--version", "20261127", "--search-index", "--packs-dir", self.d,
+                      "--out", self.p(f"{rid}.region.json"), "--gzip", "search-index-v2", "--xz", "search-index-v2")
+        self.assertEqual(rc, 0, err)
+        return self.p(f"{rid}.region.json")
+
+    def test_xz_copies(self):
+        e = read_json(self.xz_entry())
+        f = e["files"]["search-index-v2"]
+        # The file's own fields still describe the plain file the apps store; both copies are listed.
+        self.assertEqual(f["bytes"], os.path.getsize(self.p("amsterdam-search-v2.bin")))
+        x = f["xz"]
+        self.assertEqual(x["name"], "amsterdam-search-v2.bin.xz")
+        self.assertEqual(x["bytes"], os.path.getsize(self.p("amsterdam-search-v2.bin.xz")))
+        self.assertEqual(x["sha256"], pm.sha256(self.p("amsterdam-search-v2.bin.xz")))
+        self.assertEqual(f["gzip"]["name"], "amsterdam-search-v2.bin.gz")
+        self.assertEqual([k for k, v in e["files"].items() if "xz" in v], ["search-index-v2"])
+        # Apps that know "xz" download it instead of the gzip copy.
+        self.assertEqual(pm.transfer(f), x)
+        self.assertEqual(pm.transfer(e["files"]["map"]), e["files"]["map"])
+        self.assertEqual(pm.download_bytes_default(e),
+                         sum(v["bytes"] for k, v in e["files"].items() if k not in ("search", "search-index-v2"))
+                         + x["bytes"])
+        rc, err = run("merge", "--out", self.p("packs.json"), self.p("amsterdam.region.json"))
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("7 files checked", err)
+        # Merging keeps the copy of a region that is not rebuilt; the offline index counts it.
+        nbo = self.entry("nairobi", "36.66,-1.45,37.10,-1.16")
+        rc, err = run("merge", "--base", self.p("packs.json"), "--out", self.p("packs2.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        regions = {r["id"]: r for r in self.load("packs2.json")["regions"]}
+        self.assertEqual(regions["amsterdam"]["files"]["search-index-v2"]["xz"], x)
+        rc, err = run("index", "--manifest", self.p("packs2.json"), "--out", self.p("index.json"))
+        self.assertEqual(rc, 0, err)
+        dl = {r["id"]: r["dl"] for r in read_json(self.p("index.json"))["regions"]}
+        self.assertEqual(dl["amsterdam"], pm.download_bytes_default(e))
+
+    def test_xz_flag_needs_the_file_and_a_kind_stored_plain(self):
+        write_pack(self.d, "amsterdam")
+        self.search_index("amsterdam")
+        base = ["entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",
+                "--version", "20261127", "--packs-dir", self.d, "--out", self.p("a.json")]
+        rc, err = run(*base, "--search-index", "--xz", "search-index-v2")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("amsterdam-search-v2.bin.xz", err)
+        rc, err = run(*base, "--xz", "search-index-v2")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no search-index-v2 file", err)
+        # Search, features and routing are stored compressed from their gzip copy: no xz copy.
+        self.xz_copy("amsterdam-valhalla.tar")
+        rc, err = run(*base, "--xz", "routing")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("invalid choice", err)
+
+    def test_validate_checks_xz_copies(self):
+        self.xz_entry()
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), self.p("amsterdam.region.json"))[0], 0)
+        m = self.load()
+        name = "amsterdam-search-v2.bin"
+
+        def check(data=None, raw=None, dict_size=8 << 20):
+            path = self.p(name + ".xz")
+            if raw is not None:
+                with open(path, "wb") as f:
+                    f.write(raw)
+            else:
+                self.xz_copy(name, data, dict_size)
+            with open(path, "rb") as f:
+                body = f.read()
+            m["regions"][0]["files"]["search-index-v2"]["xz"].update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+            with open(self.p("packs.json"), "w") as f:
+                json.dump(m, f)
+            return run("validate", self.p("packs.json"), "--files-dir", self.d)
+
+        with open(self.p(name), "rb") as f:
+            index = f.read()
+        self.assertEqual(check(index)[0], 0)
+        # A copy of another file, or a cut-off one, is caught.
+        rc, err = check(index[:-10])
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-search-v2.bin.xz: does not decompress to amsterdam-search-v2.bin", err)
+        rc, err = check(index + b"\0")
+        self.assertEqual(rc, 1)
+        self.assertIn("does not decompress", err)
+        whole = lzma.compress(index, format=lzma.FORMAT_XZ)
+        rc, err = check(raw=whole[:len(whole) // 2])
+        self.assertEqual(rc, 1)
+        self.assertIn("not a complete xz file", err)
+        rc, err = check(raw=whole + b"junk")
+        self.assertEqual(rc, 1)
+        self.assertIn("does not decompress", err)
+        rc, err = check(raw=gzip.compress(index))
+        self.assertEqual(rc, 1)
+        self.assertIn("not a readable xz file", err)
+        # A dictionary the apps would need too much memory for (xz -9's 64 MiB) is refused.
+        rc, err = check(index, dict_size=64 << 20)
+        self.assertEqual(rc, 1)
+        self.assertIn("16 MiB", err)
+        # The manifest's own size and checksum of the copy are checked too.
+        self.xz_copy(name, index, 4 << 20)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-search-v2.bin.xz: sha256 differs from manifest", err)
+
+    def test_xz_contract_violations(self):
+        e = read_json(self.xz_entry())
+        s = e["files"]["search-index-v2"]
+        x = s["xz"]
+        r = e["files"]["routing"]
+        cases = {
+            "files.search-index-v2.xz.name": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, name="amsterdam-search-v2.bin.gz"))}),
+            "files.search-index-v2.xz.bytes": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, bytes=0))}),
+            "files.search-index-v2.xz.sha256": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, sha256="ABC"))}),
+            "files.search-index-v2.xz is not an object": dict(e["files"], **{"search-index-v2": dict(s, xz="x.xz")}),
+            "files.routing.xz: only": dict(e["files"], routing=dict(r, xz=dict(x, name="amsterdam-valhalla.tar.xz"))),
+        }
+        for what, files in cases.items():
+            with self.subTest(what):
+                with open(self.p("bad.region.json"), "w") as f:
+                    json.dump(dict(e, files=files), f)
+                rc, err = run("merge", "--out", self.p("packs.json"), self.p("bad.region.json"))
+                self.assertEqual(rc, 1, err)
+                self.assertIn(what, err)
+        # What the apps need to read a region also covers the copy.
+        bad = json.loads(json.dumps(e))
+        bad["files"]["search-index-v2"]["xz"]["name"] = "other.xz"
+        self.assertTrue(pm.readable_errors(bad))
+        self.assertEqual(pm.readable_errors(e), [])
+
+    def test_assets_upload_xz_copies(self):
+        ams = self.xz_entry()
+        rc, err = run("assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                      "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt"),
+                      "--content-names", "--download-base", self.BASE, "--entries-out-dir", self.p("out"), ams)
+        self.assertEqual(rc, 0, err)
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f]
+        self.assertEqual(len(rows), 5 + 2)  # 5 files, the index's gzip and xz copies
+        x = read_json(self.p("out/amsterdam.region.json"))["files"]["search-index-v2"]["xz"]
+        self.assertEqual(x["url"], self.BASE + "packs-latest/" + pm.content_name(x["name"], x["sha256"]))
+        self.assertIn(["packs-latest", self.p(x["name"]), pm.content_name(x["name"], x["sha256"]), x["sha256"]], rows)
+        # --verify leaves out a region whose xz copy differs from its entry.
+        self.xz_copy("amsterdam-search-v2.bin", b"something else")
+        rc, err = run("assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                      "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt"), ams)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-search-v2.bin.xz", err)
 
     def test_missing_pack_file(self):
         write_pack(self.d, "amsterdam")

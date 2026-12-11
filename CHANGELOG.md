@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Offline search downloads are smaller again once your region is updated: Amsterdam's is 8.5 MB instead of 10.4 MB, Tokyo's 9.7 MB instead of 12.9 MB. The search file on your phone and searching are unchanged. (2026-12-11)
+
 ## 1.1.51 — 2026-12-11
 
 ### Fixed

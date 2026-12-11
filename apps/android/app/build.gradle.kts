@@ -268,6 +268,8 @@ dependencies {
     implementation(libs.ferrostar.core)
     // Same OkHttp Ferrostar and MapLibre already ship; used for pack downloads.
     implementation(libs.okhttp)
+    // Pure-Java decoder for the xz copies of pack files (PackStore), 0BSD. Download time only.
+    implementation(libs.xz)
     // On-device Valhalla (routing/): the engine runs against the region pack's tile tar.
     implementation(libs.valhalla.mobile)
     // Android Auto (car/): the phone-projected navigation app. The templates library only; the host

@@ -50,8 +50,8 @@ object StorageCheck {
      * The cost of installing [kinds] of [region] over [installed] (null for a
      * new region). Installed sizes are what the files take compactly stored
      * ([CompactStorage.installedBytes]). Peak: the new files are written next to
-     * the old ones (old versions go once all are verified), and the gzip copy
-     * being inflated is kept until its file checks out, so the largest copy
+     * the old ones (old versions go once all are verified), and the gzip or xz
+     * copy being inflated is kept until its file checks out, so the largest copy
      * counts once more (a copy that is itself what is kept counts once).
      * Bytes of an interrupted download already on the phone ([partialBytes])
      * are not needed again.
@@ -60,7 +60,7 @@ object StorageCheck {
         val fetch = filesToFetch(region, kinds, installed)
         val download = fetch.values.sumOf { it.downloadBytes }
         val installedBytes = fetch.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) }
-        val copy = fetch.entries.maxOfOrNull { (kind, f) -> if (CompactStorage.choose(kind, f) == PackStorage.GZIP) 0L else f.gzip?.bytes ?: 0L } ?: 0L
+        val copy = fetch.entries.maxOfOrNull { (kind, f) -> CompactStorage.transientCopyBytes(kind, f) } ?: 0L
         val peak = (installedBytes + copy - partialBytes).coerceAtLeast(0)
         return SpaceNeed(fetch, download, installedBytes, peak)
     }

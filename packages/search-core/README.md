@@ -369,7 +369,7 @@ locator are made from, the `"tags"` and `"loc"` sections and each place's
 details, so the app keeps this one file per region and not the search file.
 Opening Amsterdam takes ~0.1 s and ~6 MB of transient heap instead of ~1.6 s
 and ~150 MB, and keeps ~23 MB of heap instead of ~76 MB; the file is 19.7 MB
-(10.4 MB gzipped for the download). `LoadProbe` (test sources) compares the
+(8.5 MB as the xz copy the app downloads, 10.4 MB gzipped for older apps). `LoadProbe` (test sources) compares the
 two on a real pack (`equiv`: answers; `side`: rows, details, tags, localities;
 `side` also needs the kotlin-test jar on the classpath):
 

@@ -445,7 +445,7 @@ jobs:
             names=("$r.pmtiles" "$r-search.json" "$r-features.json" "$r-valhalla.tar" "$r-transit.bin" "$r-search-v2.bin")
             if [[ "$ok" == 1 ]]; then
               for f in "${names[@]}"; do
-                for g in "$f" "$f.gz"; do
+                for g in "$f" "$f.gz" "$f.xz"; do
                   if [[ -f "$packs/$g" ]]; then mv "$packs/$g" out/; fi
                 done
               done
@@ -462,7 +462,7 @@ jobs:
                 if [[ -n "$ovt" ]]; then echo "Search: $ovt"; fi
                 echo '```'
                 for f in "${names[@]}"; do
-                  for g in "$f" "$f.gz"; do
+                  for g in "$f" "$f.gz" "$f.xz"; do
                     if [[ -f "out/$g" ]]; then printf '%12d  %s\n' "$(stat -c %s "out/$g")" "$g"; fi
                   done
                 done
@@ -482,7 +482,7 @@ jobs:
               echo "### $r: build failed after $(( (SECONDS - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
             fi
             # Free the disk for the next region of this job.
-            for f in "${names[@]}" "$r.region.json"; do rm -f "$packs/$f" "$packs/$f.gz"; done
+            for f in "${names[@]}" "$r.region.json"; do rm -f "$packs/$f" "$packs/$f.gz" "$packs/$f.xz"; done
             rm -rf infra/data/packs-work infra/data/tmp infra/data/sources/natural_earth_vector.zip
             rm -f "infra/data/osm/$r.osm.pbf" "infra/data/osm/$r.source" "infra/data/osm/$r.poly" \
               "infra/data/osm/$r-admins.osm.pbf" "infra/data/tiles/$r.pmtiles" \
@@ -615,7 +615,9 @@ jobs:
           the apps download instead of the JSON and open in place; layout in
           `packages/search-core/FORMAT.md`).
           `<file>.gz` files are gzip copies of the same files, for a smaller download
-          (`packs.json` lists them under `gzip`; the apps decompress them).
+          (`packs.json` lists them under `gzip`; the apps decompress them), and
+          `<id>-search-v2.bin.xz` an xz copy of the binary index, smaller still
+          (listed under `xz`, downloaded instead of the `.gz` by apps that know it).
           Each file is uploaded with the first 12 hex digits of its SHA-256 in its name
           (`<id>-3fa2b1c4d5e6.pmtiles`), so a new build never replaces a file in place;
           `packs.json` gives each file's download URL.

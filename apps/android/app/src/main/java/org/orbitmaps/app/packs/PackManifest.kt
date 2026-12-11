@@ -16,7 +16,8 @@ import org.json.JSONObject
  * style) at points inside the region's box.
  *
  * A file may also carry "gzip":{name,bytes,sha256}: a gzip copy of the file for
- * a smaller download (see [PackFile.gzip]). Manifests without it still parse.
+ * a smaller download (see [PackFile.gzip]), and "xz":{name,bytes,sha256}: an xz
+ * copy, smaller still (see [PackFile.xz]). Manifests without them still parse.
  *
  * A file (and its gzip copy) may carry "url": the absolute http(s) address to
  * download it from. World-catalog regions live in per-continent releases, not
@@ -107,7 +108,10 @@ enum class PackKind(val key: String) {
  * One pack file: [name], [bytes] and [sha256] describe the file as published,
  * uncompressed. [gzip], when the manifest lists one, is a gzip copy published next
  * to it for a smaller download; the store fetches that instead, decompresses it as
- * it arrives and still checks [bytes] and [sha256] of the result.
+ * it arrives and still checks [bytes] and [sha256] of the result. [xz] is an xz copy
+ * of a file the store keeps as published ([CompactStorage.takesXz]): smaller than the
+ * gzip copy, so the store fetches it first, decompresses it into the plain file the
+ * same way and falls back to the gzip copy when it is not on the server.
  *
  * In region.json (a region on the phone) [name] is the name the file is stored
  * under and [stored] the form it is kept in ([PackStorage]; plain for every file
@@ -122,6 +126,11 @@ data class PackFile(
     val url: String? = null,
     /** How the file is kept on the phone (region.json only; the store decides it when it downloads the file). */
     val stored: PackStorage = PackStorage.PLAIN,
+    /**
+     * The manifest's xz copy ("xz"), for kinds the store keeps as published ([CompactStorage.takesXz]; ignored
+     * on the others when parsed). Downloaded before [gzip] when both are listed.
+     */
+    val xz: PackFile? = null,
 ) {
     init {
         // File names come from the network: never let one escape the region folder.
@@ -132,10 +141,11 @@ data class PackFile(
         // A file kept as its gzip copy is stored under the copy's name.
         require(gzip == null || (gzip.gzip == null && (gzip.name != name || stored == PackStorage.GZIP) && gzip.bytes > 0)) { "Invalid gzip copy of $name" }
         require(url == null || parseUrl(url) == url) { "Invalid download URL for $name" }
+        require(xz == null || (xz.gzip == null && xz.xz == null && xz.name != name && xz.bytes > 0)) { "Invalid xz copy of $name" }
     }
 
-    /** Bytes the store downloads for this file: the gzip copy's when there is one. */
-    val downloadBytes: Long get() = gzip?.bytes ?: bytes
+    /** Bytes the store downloads for this file: the xz copy's, else the gzip copy's, when there is one. */
+    val downloadBytes: Long get() = xz?.bytes ?: gzip?.bytes ?: bytes
 
     /**
      * Where to download this file from: its own [url] when the manifest gives
@@ -148,6 +158,7 @@ data class PackFile(
         .also { o -> if (gzip != null) o.put("gzip", gzip.toJson()) }
         .also { o -> if (url != null) o.put("url", url) }
         .also { o -> if (stored != PackStorage.PLAIN) o.put("stored", stored.key) }
+        .also { o -> if (xz != null) o.put("xz", xz.toJson()) }
 
     companion object {
         private val URL = Regex("https?://[^/\\s?#]+(/\\S*)?", RegexOption.IGNORE_CASE)
@@ -159,15 +170,21 @@ data class PackFile(
          */
         fun parseUrl(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { it.matches(URL) }
 
-        fun fromJson(o: JSONObject): PackFile {
+        /**
+         * File [o] of [kind]. The xz copy is read only for kinds the store keeps as published
+         * ([CompactStorage.takesXz]); null [kind] (a copy, or a file of a kind this app does not know) reads none.
+         */
+        fun fromJson(o: JSONObject, kind: PackKind? = null): PackFile {
             val name = o.getString("name")
             val stored = PackStorage.fromKey(o.optString("stored", ""))
             // A malformed copy (e.g. from a newer builder) is ignored: the plain file still works.
-            val gzip = o.optJSONObject("gzip")?.let { g ->
+            fun copy(key: String) = o.optJSONObject(key)?.let { g ->
                 runCatching { PackFile(g.getString("name"), g.getLong("bytes"), g.getString("sha256").lowercase(), url = parseUrl(g.opt("url"))) }
-                    .getOrNull()?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
+                    .getOrNull()
             }
-            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored)
+            val gzip = copy("gzip")?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
+            val xz = if (kind != null && CompactStorage.takesXz(kind)) copy("xz")?.takeIf { it.name != name && it.bytes > 0 } else null
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz)
         }
     }
 }
@@ -227,7 +244,7 @@ data class RegionPack(
     /** Bytes [kinds] take on the device once installed: compactly where gzip copies are published ([CompactStorage]). */
     fun bytesFor(kinds: Set<PackKind>): Long = serving(kinds).let { k -> files.filterKeys { it in k }.entries.sumOf { (kind, f) -> CompactStorage.installedBytes(kind, f) } }
 
-    /** Bytes downloaded to install [kinds]: less than [bytesFor] where gzip copies are published. */
+    /** Bytes downloaded to install [kinds]: less than [bytesFor] where gzip or xz copies are published. */
     fun downloadBytesFor(kinds: Set<PackKind>): Long = serving(kinds).let { k -> files.filterKeys { it in k }.values.sumOf { it.downloadBytes } }
 
     fun toJson(): JSONObject {
@@ -292,7 +309,7 @@ data class RegionPack(
             val files = buildMap {
                 for (key in filesObj.keys()) {
                     val kind = PackKind.fromKey(key) ?: continue // unknown kinds from newer builders are ignored
-                    put(kind, PackFile.fromJson(filesObj.getJSONObject(key)))
+                    put(kind, PackFile.fromJson(filesObj.getJSONObject(key), kind))
                 }
             }
             return RegionPack(

@@ -566,19 +566,28 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   the region's country through a small built-in table, `packs/Continents`),
   `parent` (its group id), `path` (its group's display names, country first)
   and `countries` (for an extract spanning several countries, listed under the
-  first). A file and its gzip copy may carry `url`, an absolute http(s)
+  first). A file and its gzip and xz copies may carry `url`, an absolute http(s)
   download URL (world-catalog files live in per-continent releases); without
   it the file comes from the manifest's base URL + `/` + `name`, as before.
   Malformed values are ignored (another scheme falls back to the base URL), so
   old manifests and old apps keep working. The stored file name is always
   `name`, and `region.json` keeps the URLs for updates.
+- **xz copies** (`packs/PackStore`, `CompactStorage.takesXz`): a file the
+  app keeps as published (the binary search index) may also list an `xz`
+  copy, about a fifth smaller than its gzip copy. The store downloads it
+  first and decompresses it with XZ for Java (0BSD, pure Java, about 9 MiB of
+  memory; a copy asking for more than 16 MiB is refused) into the same plain
+  file, checked against its size and SHA-256; it resumes like a gzip copy.
+  When the server has no xz copy, the gzip copy and then the plain file are
+  fetched. Search, features and routing keep using their gzip copy, from
+  which the app makes their compact forms.
 - **Sizes before downloading**: each row shows the download size and the size
   on the phone ("34.1 MB download · 66.0 MB on your phone" when `packs.json`
   lists gzip copies; one number when it does not), and the screen shows the
   free storage and what the installed regions use.
 - **Storage check** (`packs/StorageCheck`): before queuing, and again before
   each attempt, the app compares StatFs's free bytes with the files still to
-  fetch plus the largest gzip copy (kept until its file is verified) plus a
+  fetch plus the largest gzip or xz copy (kept until its file is verified) plus a
   100 MB margin, and refuses with a message that says how much to free.
 - **Wi-Fi only** (`packs/NetworkRule`, switch on Offline regions, on by
   default): a download over 50 MB (compressed size) on mobile data or a

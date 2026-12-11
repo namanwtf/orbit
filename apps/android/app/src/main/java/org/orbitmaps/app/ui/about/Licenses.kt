@@ -27,6 +27,7 @@ object LicenseTexts {
         LicenseText("BSD-2-Clause", "BSD 2-Clause License", listsNotices = true),
         LicenseText("BSD-3-Clause", "BSD 3-Clause License", listsNotices = true),
         LicenseText("ISC", "ISC License", listsNotices = true),
+        LicenseText("0BSD", "Zero-Clause BSD License", listsNotices = true),
         LicenseText(
             "OFL-1.1",
             "SIL Open Font License 1.1",

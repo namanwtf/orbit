@@ -2,7 +2,7 @@
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--search-index]
-             [--gzip KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
+             [--gzip KIND]… [--xz KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
              [--built-at ISO] --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
@@ -18,6 +18,8 @@
              a hillshade) and <id>-contours.pmtiles (contour lines); see terrain.py.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
+             --xz KIND also describes <file>.xz, an xz copy of that kind's file
+             (smaller still; only for the kinds in XZ_KINDS, see "xz" below).
              --base-url gives every file (and copy) an absolute "url": URL + name.
     merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json]
              [--applied-out FILE] ENTRY.json…
@@ -77,7 +79,10 @@ Contract (shared by the packs workflow and the Android/iOS apps):
                  "features": {"name": "amsterdam-features.json",   "bytes": N, "sha256": "…"},
                  "routing":  {"name": "amsterdam-valhalla.tar",    "bytes": N, "sha256": "…",
                               "gzip": {"name": "amsterdam-valhalla.tar.gz", "bytes": M, "sha256": "…"}},
-                 "transit":  {"name": "amsterdam-transit.bin",     "bytes": N, "sha256": "…"}}}]}
+                 "transit":  {"name": "amsterdam-transit.bin",     "bytes": N, "sha256": "…"},
+                 "search-index-v2": {"name": "amsterdam-search-v2.bin", "bytes": N, "sha256": "…",
+                              "gzip": {"name": "amsterdam-search-v2.bin.gz", "bytes": M, "sha256": "…"},
+                              "xz":   {"name": "amsterdam-search-v2.bin.xz", "bytes": X, "sha256": "…"}}}}]}
 
 "country" (ISO 3166-1 alpha-2, upper case) is the country the region lies in;
 apps take driving side, units and sign styles from it. It is left out for a
@@ -96,11 +101,11 @@ kinds they do not know.
 File names are relative to the manifest's own URL (the release download base),
 unless the file has a "url".
 
-"url" (optional, on any file and on its "gzip" copy) is the absolute http(s)
+"url" (optional, on any file and on its "gzip" and "xz" copies) is the absolute http(s)
 URL to download that file from. It ends with "/" + the file's "name", or with
 "/" + the file's content_name: its name with "-" and the first 12 hex digits
 of its own sha256 before the extension ("amsterdam-3fa2b1c4d5e6.pmtiles",
-"amsterdam-valhalla-0a1b2c3d4e5f.tar.gz" for a gzip copy). The publish job
+"amsterdam-valhalla-0a1b2c3d4e5f.tar.gz" for a gzip copy, likewise ".bin.xz"). The publish job
 uploads every file under its content_name, so a new build never replaces a
 file that a published manifest points at.
 World-catalog regions are published in per-continent releases, not next to the
@@ -145,12 +150,25 @@ transport only: its "name" is the file's name plus ".gz", its "bytes" and
 that know the field download the .gz, decompress it as it streams in and check
 the uncompressed size and sha256; older apps ignore it and download the plain
 file, which is always published as well.
+
+"xz" (optional, only on the kinds in XZ_KINDS: the files the apps store
+uncompressed, as published) names an xz copy of the file, for transport only,
+described as "gzip" is: its "name" is the file's name plus ".xz". It is an .xz
+stream (LZMA2) that decompresses within XZ_MEMLIMIT bytes of decoder memory
+(the packs use an 8 MiB dictionary; apps refuse more). Apps that know the
+field download it instead of the gzip copy, decompress it as it streams in
+into the plain file and check its uncompressed size and sha256 (the binary
+search index: 18-25 % less to download than its gzip copy). Search, features
+and routing get none: apps store those in a compressed form made from the
+gzip copy. Older apps ignore it and download the gzip copy, which stays
+published next to it.
 """
 import argparse
 import datetime as dt
 import gzip
 import hashlib
 import json
+import lzma
 import os
 import re
 import struct
@@ -196,6 +214,12 @@ SEARCH_INDEX_MAGIC = b"ORBSIDX\n"
 SEARCH_INDEX_VERSIONS = {"search-index-v2": 2, "search-index": 1}
 # Suffix of a file's gzip-compressed transport copy ("gzip" in its manifest entry).
 GZIP_SUFFIX = ".gz"
+# Suffix of a file's xz-compressed transport copy ("xz"), and the kinds that may have one: the files
+# the apps store as published (search, features and routing are stored compressed from the gzip copy).
+XZ_SUFFIX = ".xz"
+XZ_KINDS = ("search-index-v2", "map", "transit", "terrain", "contours")
+# Decoder memory an xz copy may need (the apps refuse more): an LZMA2 dictionary of up to 8 MiB.
+XZ_MEMLIMIT = 16 * 1024 * 1024
 # Must list every kind build_features_index.py writes (test_packs_manifest checks it).
 FEATURE_KINDS = {"camera", "toll", "services", "rest_area", "exit", "parking", "fuel", "charging",
                  "signals", "avgspeed_start", "avgspeed_end", "lane_closed",
@@ -292,10 +316,20 @@ def cmd_entry(a):
         if not os.path.isfile(path):
             sys.exit(f"missing {path}")
         files[kind]["gzip"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+    for kind in a.xz:
+        if kind not in XZ_KINDS:
+            sys.exit(f"--xz {kind}: only {', '.join(XZ_KINDS)} have xz copies (apps store the others compressed)")
+        if kind not in files:
+            sys.exit(f"--xz {kind}: the region has no {kind} file")
+        name = files[kind]["name"] + XZ_SUFFIX
+        path = os.path.join(a.packs_dir, name)
+        if not os.path.isfile(path):
+            sys.exit(f"missing {path}")
+        files[kind]["xz"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
     if a.base_url:
         base = a.base_url if a.base_url.endswith("/") else a.base_url + "/"
         for f in files.values():
-            for d in (f, f.get("gzip")):
+            for d in file_and_copies(f):
                 if d:
                     d["url"] = base + d["name"]
     path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
@@ -329,9 +363,20 @@ def cmd_entry(a):
           f" to download → {a.out}", file=sys.stderr)
 
 
+def file_and_copies(f):
+    """A file's manifest entry and those of its transport copies ("gzip", "xz") it has."""
+    return [d for d in (f, f.get("gzip"), f.get("xz")) if d]
+
+
+def transfer(f):
+    """What an app that knows "gzip" and "xz" downloads for file entry `f`: its xz copy, else its
+    gzip copy, else the file."""
+    return f.get("xz") or f.get("gzip") or f
+
+
 def download_bytes(region):
-    """Bytes an app that understands "gzip" downloads for the region."""
-    return sum(f.get("gzip", f)["bytes"] for f in region["files"].values())
+    """Bytes an app that understands "gzip" and "xz" downloads for the region."""
+    return sum(transfer(f)["bytes"] for f in region["files"].values())
 
 
 def download_bytes_default(region):
@@ -342,7 +387,7 @@ def download_bytes_default(region):
     counted."""
     files = region["files"]
     left_out = {REPLACED_BY[k] for k in DEFAULT_OPTIONAL if k in files}
-    return sum(f.get("gzip", f)["bytes"] for kind, f in files.items()
+    return sum(transfer(f)["bytes"] for kind, f in files.items()
                if (kind in FILES or kind in DEFAULT_OPTIONAL) and kind not in left_out)
 
 
@@ -497,11 +542,12 @@ def cmd_validate(a):
                 checked += 1
                 errors += [f"{f['name']}: {e}" for e in check_file(kind, f, path, r["id"])]
             for f in r["files"].values():
-                gz = f.get("gzip")
-                path = os.path.join(a.files_dir, gz["name"]) if gz else None
-                if path and os.path.isfile(path):
-                    checked += 1
-                    errors += [f"{gz['name']}: {e}" for e in check_gzip(f, path)]
+                for key, check in (("gzip", check_gzip), ("xz", check_xz)):
+                    copy = f.get(key)
+                    path = os.path.join(a.files_dir, copy["name"]) if copy else None
+                    if path and os.path.isfile(path):
+                        checked += 1
+                        errors += [f"{copy['name']}: {e}" for e in check(f, path)]
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
@@ -676,6 +722,10 @@ def check_region(r):
             errors += check_url(p + f"files.{kind}.url", f["url"], pattern.format(id=rid), f.get("sha256"))
         if "gzip" in f:
             errors += check_variant(p + f"files.{kind}.gzip", f["gzip"], pattern.format(id=rid) + GZIP_SUFFIX)
+        if "xz" in f:
+            if kind not in XZ_KINDS:
+                errors.append(p + f"files.{kind}.xz: only {', '.join(XZ_KINDS)} may have an xz copy")
+            errors += check_variant(p + f"files.{kind}.xz", f["xz"], pattern.format(id=rid) + XZ_SUFFIX)
     return errors
 
 
@@ -730,8 +780,8 @@ def readable_errors(r):
     (PackManifest.kt), a much smaller part of the contract than check_region,
     and one that does not change when the contract is tightened: an id, a box
     and centre, a version, and files of known kinds with the region's own file
-    names, sizes and sha256 (urls, when present, absolute; gzip copies named
-    after their file). merge keeps a published region that passes this, even
+    names, sizes and sha256 (urls, when present, absolute; gzip and xz copies
+    named after their file). merge keeps a published region that passes this, even
     if it fails a check added since, rather than drop it from the manifest."""
     if not isinstance(r, dict):
         return ["region is not an object"]
@@ -758,6 +808,8 @@ def readable_errors(r):
         copies = [(f, name)]
         if isinstance(f, dict) and "gzip" in f:
             copies.append((f["gzip"], name + GZIP_SUFFIX))
+        if isinstance(f, dict) and "xz" in f:
+            copies.append((f["xz"], name + XZ_SUFFIX))
         for d, want in copies:
             if not (isinstance(d, dict) and d.get("name") == want and isinstance(d.get("bytes"), int)
                     and not isinstance(d["bytes"], bool) and d["bytes"] > 0
@@ -790,9 +842,7 @@ def cmd_assets(a):
             continue
         if not problems:
             for f in entry["files"].values():
-                for d in (f, f.get("gzip")):
-                    if not d:
-                        continue
+                for d in file_and_copies(f):
                     local = os.path.join(a.files_dir, d["name"])
                     if not os.path.isfile(local):
                         problems.append(f"missing {local}")
@@ -844,7 +894,7 @@ def cmd_assets(a):
 
 
 def verify_files(entry, files_dir):
-    """Every file and gzip copy of a region entry, checked against the entry
+    """Every file and gzip or xz copy of a region entry, checked against the entry
     (size, sha256, format), as "validate --files-dir" checks a manifest."""
     errors = []
     for kind, f in entry["files"].items():
@@ -853,6 +903,9 @@ def verify_files(entry, files_dir):
         if f.get("gzip"):
             gz = f["gzip"]
             errors += [f"{gz['name']}: {e}" for e in check_gzip(f, os.path.join(files_dir, gz["name"]))]
+        if f.get("xz"):
+            xz = f["xz"]
+            errors += [f"{xz['name']}: {e}" for e in check_xz(f, os.path.join(files_dir, xz["name"]))]
     return errors
 
 
@@ -892,6 +945,38 @@ def check_gzip(f, path):
     except (OSError, EOFError, zlib.error) as e:
         return errors + [f"not a readable gzip file: {e}"]
     if n != f["bytes"] or h.hexdigest() != f["sha256"]:
+        errors.append(f"does not decompress to {f['name']} ({f['bytes']} B, sha256 {f['sha256'][:12]}…)")
+    return errors
+
+
+def check_xz(f, path):
+    """The xz copy matches its own entry, is an .xz stream an app can decode within XZ_MEMLIMIT
+    bytes, and decompresses to exactly the file the manifest describes."""
+    x = f["xz"]
+    errors = []
+    size = os.path.getsize(path)
+    if size != x["bytes"]:
+        errors.append(f"size {size} != manifest {x['bytes']}")
+    if sha256(path) != x["sha256"]:
+        errors.append("sha256 differs from manifest")
+    h = hashlib.sha256()
+    n = 0
+    dec = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=XZ_MEMLIMIT)
+    try:
+        with open(path, "rb") as fh:
+            while not dec.eof and n <= f["bytes"]:
+                chunk = fh.read(1 << 20) if dec.needs_input else b""
+                if dec.needs_input and not chunk:
+                    break
+                out = dec.decompress(chunk, max_length=1 << 20)
+                h.update(out)
+                n += len(out)
+            trailing = dec.unused_data + fh.read() if dec.eof else b""
+    except lzma.LZMAError as e:
+        return errors + [f"not a readable xz file (or one that needs over {XZ_MEMLIMIT >> 20} MiB to decode): {e}"]
+    if not dec.eof and n <= f["bytes"]:
+        errors.append("not a complete xz file")
+    elif n != f["bytes"] or h.hexdigest() != f["sha256"] or trailing:
         errors.append(f"does not decompress to {f['name']} ({f['bytes']} B, sha256 {f['sha256'][:12]}…)")
     return errors
 
@@ -1148,6 +1233,8 @@ def main():
     e.add_argument("--terrain", action="store_true", help="include <id>-terrain.pmtiles and <id>-contours.pmtiles")
     e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
                    help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")
+    e.add_argument("--xz", action="append", default=[], choices=XZ_KINDS, metavar="KIND",
+                   help="also describe <file>.xz, the xz copy of this kind's file (repeatable)")
     e.add_argument("--base-url", default="", help="absolute URL the files are published under (adds \"url\")")
     e.add_argument("--continent", default="", help="world-catalog continent slug, e.g. europe")
     e.add_argument("--parent", default="", help="world-catalog group id, e.g. germany-bayern")

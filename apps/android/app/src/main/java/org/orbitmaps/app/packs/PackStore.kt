@@ -9,6 +9,9 @@ import okhttp3.Request
 import org.json.JSONObject
 import org.orbitmaps.app.privacy.OnlinePurpose
 import org.orbitmaps.app.routing.ValhallaConfigWriter
+import org.tukaani.xz.XZIOException
+import org.tukaani.xz.XZInputStream
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -84,7 +87,7 @@ open class PackHttpException(val code: Int, message: String) : IOException(messa
 
 /**
  * File [kind] of a region is not on the server (HTTP 404 or 410, [MovedFile.isGone]), its gzip
- * copy included: the region list the download started from may name a file replaced since.
+ * and xz copies included: the region list the download started from may name a file replaced since.
  */
 class PackFileGoneException(val kind: PackKind, code: Int, message: String) : PackHttpException(code, message)
 
@@ -113,6 +116,13 @@ class PackFileGoneException(val kind: PackKind, code: Int, message: String) : Pa
  * "<name>.gz.part" until the file is verified, so an interrupted download still
  * resumes; the content is checked against the uncompressed size and SHA-256 as
  * above. Manifests without copies download the plain file.
+ *
+ * For files kept as published (the binary search index, [CompactStorage.takesXz]) the
+ * manifest may also list an xz copy ([PackFile.xz]), a fifth smaller than the gzip one for
+ * the search index. It is downloaded first, the same way ("<name>.xz.part", decompressed with
+ * XZ for Java into the plain file, which is checked as above); the phone keeps exactly the
+ * file it would have got from the gzip copy. When the server has no xz copy the gzip copy
+ * (then the plain file) is downloaded instead.
  *
  * Files downloaded through a gzip copy are kept compact ([CompactStorage]): the
  * search index and road features as the verified copy itself, the routing tar as
@@ -250,7 +260,7 @@ class PackStore(
             // never the ones region.json now lists. Half-downloaded files stay for a resume while a file
             // of this version could continue from them.
             val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
-            val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }) }.toSet()
+            val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }, f.xz?.let { it.name + PART }) }.toSet()
             dir.listFiles()?.filter { it.name !in keep && (!it.name.endsWith(PART) || it.name !in resumable || it.isDirectory) }?.forEach { PackFiles.remove(it) }
             InstalledRegion(region.copy(files = present), dir, unreadableIndex = unreadable)
         }
@@ -349,7 +359,7 @@ class PackStore(
     }
 
     /**
-     * Delete the half-downloaded bytes of [files] of region [id] (the plain file's and its gzip copy's):
+     * Delete the half-downloaded bytes of [files] of region [id] (the plain file's and its copies'):
      * files the region list now names differently, whose bytes must not be resumed into the new build.
      * Returns the bytes freed. Disk I/O.
      */
@@ -358,7 +368,7 @@ class PackStore(
         var freed = 0L
         for ((kind, file) in files) {
             val tiles = CompactStorage.storedName(kind, file, PackStorage.TILES) + PART
-            for (name in listOfNotNull(storedName(kind, file) + PART, file.gzip?.let { it.name + PART }, tiles.takeIf { kind == PackKind.ROUTING })) {
+            for (name in listOfNotNull(storedName(kind, file) + PART, file.gzip?.let { it.name + PART }, file.xz?.let { it.name + PART }, tiles.takeIf { kind == PackKind.ROUTING })) {
                 val f = File(dir, name)
                 val n = PackFiles.sizeOf(f)
                 if (f.exists() && PackFiles.remove(f)) freed += n
@@ -381,53 +391,65 @@ class PackStore(
     val directory: File get() = root
 
     /**
-     * Download [file] of [kind] into the region folder [dir]: through its gzip copy when the
-     * manifest has one (kept in the form [CompactStorage.choose] picks), else (or when the copy is
-     * not on the server) the plain file. Returns [file] as stored: its name there and its form.
-     * [progress] counts up to [PackFile.downloadBytes]. Each comes from its own "url" when the
-     * manifest has one, else from [baseUrl] ([PackFile.downloadUrl]).
+     * Download [file] of [kind] into the region folder [dir]: through its xz copy when the manifest has
+     * one (decompressed into the plain file), else through its gzip copy (kept in the form
+     * [CompactStorage.choose] picks), else (or when a copy is not on the server) the plain file. Returns
+     * [file] as stored: its name there and its form. [progress] counts up to [PackFile.downloadBytes],
+     * also when a copy is missing and a larger download replaces it. Each comes from its own "url" when
+     * the manifest has one, else from [baseUrl] ([PackFile.downloadUrl]).
      */
     private suspend fun fetch(baseUrl: String, kind: PackKind, file: PackFile, dir: File, progress: Progress): PackFile {
         val plain = File(dir, storedName(kind, file))
+        val planned = file.downloadBytes
+        fun scaled(total: Long) = if (total == planned) progress else Progress { d, _ -> progress.onProgress(d * planned / total, planned) }
+        val xz = file.xz
+        if (xz != null) {
+            try {
+                downloadCopy(xz.downloadUrl(baseUrl), kind, file, xz, Codec.XZ, dir, progress)
+                // A gzip copy half-downloaded by an earlier attempt is not needed any more.
+                file.gzip?.let { File(dir, it.name + PART).delete() }
+                return file.copy(name = plain.name, stored = PackStorage.PLAIN)
+            } catch (_: CopyMissingException) {
+                // Not published (any more): the gzip copy, or the plain file.
+            }
+        }
         val gz = file.gzip
         if (gz != null) {
             try {
-                val storage = downloadGzip(gz.downloadUrl(baseUrl), kind, file, gz, dir, progress)
+                val storage = downloadCopy(gz.downloadUrl(baseUrl), kind, file, gz, Codec.GZIP, dir, scaled(gz.bytes))
                 return file.copy(name = CompactStorage.storedName(kind, file, storage), stored = storage)
             } catch (_: CopyMissingException) {
                 // Not published (any more): the plain file is always there.
             }
-            download(file.downloadUrl(baseUrl), file, plain) { d, _ -> progress.onProgress(d * gz.bytes / file.bytes, gz.bytes) }
-        } else {
-            download(file.downloadUrl(baseUrl), file, plain, progress)
         }
+        download(file.downloadUrl(baseUrl), file, plain, scaled(file.bytes))
         return file.copy(name = plain.name, stored = PackStorage.PLAIN)
     }
 
     /**
-     * Download the gzip copy [gz] of [file] and decompress it on the fly. Every compressed byte
-     * received is also appended to "<gz name>.part"; a later attempt inflates that saved prefix
-     * again and asks the server (Range) only for the rest. Checks the copy's size and SHA-256 and
-     * the uncompressed content's, and never inflates more than [PackFile.bytes].
+     * Download the compressed copy [copy] of [file] ([codec]: its gzip or xz copy) and decompress it on
+     * the fly. Every compressed byte received is also appended to "<copy name>.part"; a later attempt
+     * decompresses that saved prefix again and asks the server (Range) only for the rest. Checks the
+     * copy's size and SHA-256 and the uncompressed content's, and never inflates more than [PackFile.bytes].
      *
-     * What is kept ([CompactStorage.choose]): for [PackStorage.GZIP] the verified copy itself; for
-     * [PackStorage.TILES] a folder of compressed tiles split out of the inflating tar
-     * ([ValhallaTiles]), or the plain tar when it is not a tile tar the split understands; else
-     * the plain file. Returns the form kept.
+     * What is kept: from an xz copy, the plain file. From a gzip copy ([CompactStorage.choose]): for
+     * [PackStorage.GZIP] the verified copy itself; for [PackStorage.TILES] a folder of compressed tiles
+     * split out of the inflating tar ([ValhallaTiles]), or the plain tar when it is not a tile tar the
+     * split understands; else the plain file. Returns the form kept.
      */
-    private suspend fun downloadGzip(url: String, kind: PackKind, file: PackFile, gz: PackFile, dir: File, progress: Progress): PackStorage {
-        val storage = CompactStorage.choose(kind, file)
-        val gzPart = File(dir, gz.name + PART)
+    private suspend fun downloadCopy(url: String, kind: PackKind, file: PackFile, copy: PackFile, codec: Codec, dir: File, progress: Progress): PackStorage {
+        val storage = if (codec == Codec.XZ) PackStorage.PLAIN else CompactStorage.choose(kind, file)
+        val copyPart = File(dir, copy.name + PART)
         val plain = File(dir, storedName(kind, file))
         val part = File(dir, plain.name + PART)
         val tilesPart = File(dir, CompactStorage.storedName(kind, file, PackStorage.TILES) + PART)
         var have = 0L
-        if (gzPart.isFile && gzPart.length() in 1 until gz.bytes) have = gzPart.length() else gzPart.delete()
-        // "identity": the body must arrive as the .gz bytes, never re-encoded or
+        if (copyPart.isFile && copyPart.length() in 1 until copy.bytes) have = copyPart.length() else copyPart.delete()
+        // "identity": the body must arrive as the copy's bytes, never re-encoded or
         // transparently decoded by the HTTP stack.
         val builder = Request.Builder().url(url).header("Accept-Encoding", "identity").tag(OnlinePurpose::class.java, OnlinePurpose.REGION_DOWNLOAD)
         if (have > 0) builder.header("Range", "bytes=$have-")
-        val gzDigest = MessageDigest.getInstance("SHA-256")
+        val copyDigest = MessageDigest.getInstance("SHA-256")
         val rawDigest = MessageDigest.getInstance("SHA-256")
         var raw = 0L
         var ok = false
@@ -436,22 +458,22 @@ class PackStore(
         try {
             http.newCall(builder.build()).execute().use { res ->
                 if (MovedFile.isGone(res.code)) {
-                    gzPart.delete()
+                    copyPart.delete()
                     throw CopyMissingException()
                 }
-                if (!res.isSuccessful) throw PackHttpException(res.code, "${gz.name}: HTTP ${res.code}")
+                if (!res.isSuccessful) throw PackHttpException(res.code, "${copy.name}: HTTP ${res.code}")
                 // A server that ignores the range sends the whole copy: start over.
                 if (have > 0 && res.code != 206) have = 0
                 // Never more than the copy's size: a server that sends more cannot fill the disk.
-                DownloadCap.checkDeclared(gz.name, res.body.contentLength(), gz.bytes - have)
+                DownloadCap.checkDeclared(copy.name, res.body.contentLength(), copy.bytes - have)
                 val ctx = currentCoroutineContext()
-                FileOutputStream(gzPart, have > 0).use { gzOut ->
-                    val saved: InputStream = if (have > 0) BoundedInputStream(gzPart.inputStream(), have) else ByteArrayInputStream(ByteArray(0))
-                    val network = TeeInputStream(CappedInputStream(res.body.byteStream(), gz.bytes - have, gz.name), gzOut) { n ->
+                FileOutputStream(copyPart, have > 0).use { copyOut ->
+                    val saved: InputStream = if (have > 0) BoundedInputStream(copyPart.inputStream(), have) else ByteArrayInputStream(ByteArray(0))
+                    val network = TeeInputStream(CappedInputStream(res.body.byteStream(), copy.bytes - have, copy.name), copyOut) { n ->
                         ctx.ensureActive()
-                        progress.onProgress(have + n, gz.bytes)
+                        progress.onProgress(have + n, copy.bytes)
                     }
-                    val compressed = DigestInputStream(SequenceInputStream(saved, network), gzDigest)
+                    val compressed = DigestInputStream(SequenceInputStream(saved, network), copyDigest)
                     // The inflated bytes go to the plain file, to the tile split, or (the copy is what is kept) only to the checksum.
                     val out: OutputStream? = when (storage) {
                         PackStorage.PLAIN -> FileOutputStream(part)
@@ -463,11 +485,11 @@ class PackStore(
                         PackStorage.GZIP -> null
                     }
                     try {
-                        GZIPInputStream(compressed, BUFFER).use { inflated ->
+                        codec.open(compressed).use { inflated ->
                             raw = copyHashing(inflated, out, rawDigest) { n ->
-                                if (n > file.bytes) throw PackIntegrityException("${file.name}: ${gz.name} inflates beyond ${file.bytes} B")
+                                if (n > file.bytes) throw PackIntegrityException("${file.name}: ${copy.name} inflates beyond ${file.bytes} B")
                             }
-                            // Anything after the gzip trailer is part of the download too (and of its checksum).
+                            // Anything after the compressed stream is part of the download too (and of its checksum).
                             val rest = ByteArray(BUFFER)
                             while (compressed.read(rest) >= 0) Unit
                         }
@@ -476,24 +498,24 @@ class PackStore(
                     }
                 }
             }
-            val gzSize = gzPart.length()
-            val gzSha = gzDigest.digest().toHex()
-            if (gzSize != gz.bytes || !gzSha.equals(gz.sha256, ignoreCase = true)) {
-                throw PackIntegrityException("${gz.name}: expected ${gz.bytes} B / ${gz.sha256}, got $gzSize B / $gzSha")
+            val copySize = copyPart.length()
+            val copySha = copyDigest.digest().toHex()
+            if (copySize != copy.bytes || !copySha.equals(copy.sha256, ignoreCase = true)) {
+                throw PackIntegrityException("${copy.name}: expected ${copy.bytes} B / ${copy.sha256}, got $copySize B / $copySha")
             }
             val sha = rawDigest.digest().toHex()
             if (raw != file.bytes || (storage == PackStorage.PLAIN && part.length() != file.bytes) || !sha.equals(file.sha256, ignoreCase = true)) {
-                throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $raw B / $sha (from ${gz.name})")
+                throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $raw B / $sha (from ${copy.name})")
             }
             when (storage) {
                 PackStorage.PLAIN -> moveInto(part, plain)
-                PackStorage.GZIP -> moveInto(gzPart, File(dir, CompactStorage.storedName(kind, file, storage)))
+                PackStorage.GZIP -> moveInto(copyPart, File(dir, CompactStorage.storedName(kind, file, storage)))
                 PackStorage.TILES -> if (tiles?.finish()?.ok == true) {
                     moveInto(tilesPart, File(dir, CompactStorage.storedName(kind, file, storage)))
                 } else {
                     // Not a tile tar this split understands: keep the tar, inflated again from the verified copy.
                     tilesPart.deleteRecursively()
-                    inflateVerified(gzPart, file, part)
+                    inflateVerified(copyPart, codec, file, part)
                     moveInto(part, plain)
                     kept = PackStorage.PLAIN
                 }
@@ -501,28 +523,32 @@ class PackStore(
             ok = true
         } catch (e: PackIntegrityException) {
             // Bad bytes somewhere in the copy: nothing of it is worth resuming.
-            gzPart.delete()
+            copyPart.delete()
             throw e
         } catch (e: ZipException) {
-            gzPart.delete()
-            throw PackIntegrityException("${gz.name}: not a valid gzip file (${e.message})")
+            copyPart.delete()
+            throw PackIntegrityException("${copy.name}: not a valid gzip file (${e.message})")
+        } catch (e: XZIOException) {
+            // Not xz, corrupt, or asking for more decoder memory than [XZ_MEMORY_LIMIT_KIB].
+            copyPart.delete()
+            throw PackIntegrityException("${copy.name}: not a valid xz file (${e.message})")
         } finally {
             // The inflated part (or tile folder) is rebuilt from the compressed one on the next attempt.
             part.delete()
             tiles?.close()
             if (tilesPart.exists()) tilesPart.deleteRecursively()
-            if (ok) gzPart.delete()
+            if (ok) copyPart.delete()
         }
         return kept
     }
 
-    /** Inflate the verified copy [gz] into [out] and check it against [file] again. */
-    private fun inflateVerified(gz: File, file: PackFile, out: File) {
+    /** Inflate the verified copy [copy] (compressed with [codec]) into [out] and check it against [file] again. */
+    private fun inflateVerified(copy: File, codec: Codec, file: PackFile, out: File) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val n = GZIPInputStream(gz.inputStream(), BUFFER).use { input -> FileOutputStream(out).use { o -> copyHashing(input, o, digest) {} } }
+        val n = codec.open(copy.inputStream()).use { input -> FileOutputStream(out).use { o -> copyHashing(input, o, digest) {} } }
         val sha = digest.digest().toHex()
         if (n != file.bytes || !sha.equals(file.sha256, ignoreCase = true)) {
-            throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $n B / $sha (from ${gz.name})")
+            throw PackIntegrityException("${file.name}: expected ${file.bytes} B / ${file.sha256}, got $n B / $sha (from ${copy.name})")
         }
     }
 
@@ -605,6 +631,12 @@ class PackStore(
         private const val BUFFER = 64 * 1024
 
         /**
+         * Decoder memory an xz copy may ask for, in KiB: the packs use an 8 MiB dictionary (about 9 MiB to
+         * decode); a copy that needs more than this is refused as invalid rather than allocated.
+         */
+        internal const val XZ_MEMORY_LIMIT_KIB = 16 * 1024
+
+        /**
          * The name [file] of [kind] is stored under in the region folder: for the files the map reads
          * ([PackKind.READ_BY_MAP]) the manifest's name with the first 16 hex digits of its SHA-256 before
          * the extension ("amsterdam.pmtiles" is "amsterdam.3fa2b1c4d5e6f708.pmtiles"), so each version has
@@ -655,8 +687,23 @@ class PackStore(
     }
 }
 
-/** The server has no gzip copy of a file (HTTP 404 or 410): download the plain file instead. */
+/** The server has no gzip or xz copy of a file (HTTP 404 or 410): download the next smallest instead. */
 private class CopyMissingException : IOException()
+
+/** How a transport copy of a pack file is compressed. */
+private enum class Codec {
+    GZIP {
+        override fun open(input: InputStream): InputStream = GZIPInputStream(input, 64 * 1024)
+    },
+
+    /** XZ for Java (pure Java, 0BSD): about 9 MiB of memory for the packs' 8 MiB dictionary. */
+    XZ {
+        override fun open(input: InputStream): InputStream = XZInputStream(BufferedInputStream(input, 64 * 1024), PackStore.XZ_MEMORY_LIMIT_KIB)
+    },
+    ;
+
+    abstract fun open(input: InputStream): InputStream
+}
 
 /** Copies every byte read from [input] to [copy]; [onRead] gets the running total. */
 private class TeeInputStream(input: InputStream, private val copy: OutputStream, private val onRead: (Long) -> Unit) :
