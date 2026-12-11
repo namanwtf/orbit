@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -47,7 +48,6 @@ import org.orbitmaps.app.map.MapGesture
 import org.orbitmaps.app.nav.CameraModel
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.CarScale
-import org.orbitmaps.app.nav.OverGlow
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.PuckLook
 import org.orbitmaps.app.search.categories.SearchCategory
@@ -165,6 +165,8 @@ fun FreeDriveHost(
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }
             val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
             ContactShadow(cameraPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
+            val ringPx = with(density) { COMPASS_RING_DP.dp.roundToPx() }
+            CompassRing(cameraBearing, cameraPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation)
             // The car (the arrow with the 3D-car setting off), as while navigating, standing still included:
             // it points along targetBearing, the eased course or the last heading or north.
             val drewSprite = car3d &&
@@ -177,23 +179,24 @@ fun FreeDriveHost(
     val alerts = drive.alerts
     val cameraAlert = drive.camera?.let { RoadAhead.camera(it, 0.0, drive.speedMps, limit?.takeIf { l -> !l.inferred }) }
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !still)
-    if (alerts.glow != OverGlow.NONE) OverSpeedGlow(animate = !frost.saver && !still, estimated = alerts.glow == OverGlow.ESTIMATED)
+    DriveOverSpeedGlow(alerts, batterySaver = frost.saver, reduceMotion = still)
     val lines = remember(drive.ahead, units) { FreeAheadText.lines(drive.ahead, units) }
 
-    // The one note above the speed pill: the camera ahead (ui/DriveNotes).
-    val note = DriveNotes.pick(cameraAlert?.let { DriveNotes.camera(it, units) } ?: DriveNotes.farCamera(alerts.callout, units))
+    // The notes above the speed pill (ui/DriveNotes): the camera within reach and the one further ahead,
+    // and a limit change while an average-speed check holds the pill's small text.
+    val notes = DriveNotes.ordered(
+        cameraAlert?.let { DriveNotes.camera(it, units) },
+        DriveNotes.farCamera(alerts.callout, units),
+        DriveNotes.limitChange(alerts.callout, inZone = alerts.zone != null, units),
+    )
 
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
-        // Top right: what the drive is, with the road being driven (there is no turn card to name it).
-        Frosted(Modifier.align(Alignment.TopEnd).widthIn(max = 260.dp), RoundedCornerShape(18.dp)) {
+        // Top right: what the drive is (the road being driven is the pill at the bottom, as while navigating).
+        Frosted(Modifier.align(Alignment.TopEnd), RoundedCornerShape(18.dp)) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlyphIcon(Glyph.ROUTE, colors.accentInk, 18.dp)
                 Spacer(Modifier.width(6.dp))
-                Column {
-                    Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    val road = drive.road.trim()
-                    if (road.isNotEmpty()) Text(road, color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (drive.shown == null) {
@@ -202,28 +205,37 @@ fun FreeDriveHost(
             // Fixes stopped (a tunnel, indoors, GPS off): said plainly; it goes with the next fix.
             AlertChip("GPS signal lost", Modifier.align(Alignment.Center))
         }
-        // Right edge: the compass and re-center buttons, once the map is panned (the compass also while held north-up).
+        // Right edge: the compass, and re-center once the map is panned (ui/DriveButtons).
         val shown = DriveButtons.of(following, overview = false, northUp = northUp)
         Column(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
             if (shown.compass) CompassButton(cameraBearing, DriveButtons.compassLabel(following, northUp), onCompass)
             if (shown.locate) HudButton(Glyph.LOCATE, "Re-center on your position") { onFollowing(true) }
         }
-        // Bottom: what is ahead, the one note, the speed pill and the Stop button.
+        // Bottom: what is ahead, the notes and the speed pill, the road being driven centred (ui/RoadNamePill),
+        // and the Stop button.
         Column(
-            Modifier.align(Alignment.BottomStart).widthIn(max = 420.dp),
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (lines.isNotEmpty()) AheadPanel(lines)
-            if (note != null) DriveNoteView(note)
-            Box {
-                val live = !drive.gpsLost
-                DriveSpeedPill(
-                    drive.speedMps, units, limit, RoadSigns.speedSign(country),
-                    over = SpeedPill.redFill(alerts, live), live = live,
-                    secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units),
-                )
-                SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+            Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (lines.isNotEmpty()) AheadPanel(lines)
+                NotesAbovePill(notes) {
+                    Box {
+                        val live = !drive.gpsLost
+                        val red = SpeedPill.redFill(alerts, live)
+                        DriveSpeedPill(
+                            drive.speedMps, units, limit, RoadSigns.speedSign(country),
+                            over = red, live = live,
+                            // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
+                            secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(drive.drivenM, drive.elapsedS), red),
+                            // Over the limit: the average speed and the distance left grow under it (no route here: a dash), as before.
+                            overRows = SpeedPill.overRows(red, alerts.zone, drive.drivenM, drive.elapsedS, null, units),
+                        )
+                        SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+                    }
+                }
             }
+            RoadNamePill(drive.road, Modifier.align(Alignment.CenterHorizontally))
             StopButton(onClick = vm::stopFreeDrive)
         }
     }
