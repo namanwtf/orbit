@@ -55,6 +55,21 @@ class DriveLabelsTest {
     }
 
     @Test
+    fun aFrameIsJudgedOnceItsStreetNamesWerePlacedInAnEarlierFrame() {
+        val earlier = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
+        // The first frame read has nothing to compare with.
+        assertFalse(DriveLabels.settled(null, 0, earlier, 10_000))
+        // Seen on CI right after a turn: the new view's first frame has no street name placed.
+        assertFalse(DriveLabels.settled(earlier, 0, emptySet(), 10_000))
+        // Only two of its names were placed before: most are new, still fading in.
+        assertFalse(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Sarphatistraat", "Plantage Middenlaan"), 10_000))
+        assertTrue(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Nieuwe Kerkstraat", "Sarphatistraat"), 10_000))
+        // Frames closer than MapLibre's fade (a fast phone): the earlier one's names are not faded in yet.
+        assertFalse(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS - 1))
+        assertTrue(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS))
+    }
+
+    @Test
     fun onlyTheLightDayMapCounts() {
         // Seen on CI: the night map still on screen is grey all over, inside names too.
         assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19).dayMap)

@@ -21,6 +21,8 @@ data class LabelsDrawn(
     val placed: Int,
     /** Placed features per template layer (the source prefix dropped), most first. */
     val byLayer: List<Pair<String, Int>>,
+    /** The names of the street names placed (the style's [STREET_LAYERS]). */
+    val streetNames: Set<String> = emptySet(),
 ) {
     fun describe(): String = String.format(
         Locale.ROOT, "%d symbol layer(s) shown, %d symbol feature(s) placed%s",
@@ -28,6 +30,9 @@ data class LabelsDrawn(
     )
 
     companion object {
+        /** The map style's street name layers (template ids): minor streets from zoom 15, major roads from 12. */
+        val STREET_LAYERS = setOf("road-label", "road-label-major")
+
         /** Read on the main thread from [frames]' map; null while it has no map or style. */
         fun read(frames: MapFrames): LabelsDrawn? {
             var result: LabelsDrawn? = null
@@ -37,16 +42,21 @@ data class LabelsDrawn(
                 val ids = style.layers.filterIsInstance<SymbolLayer>().filter { it.visibility.value != "none" }.map { it.id }
                 val view = RectF(0f, 0f, frames.view.width.toFloat(), frames.view.height.toFloat())
                 val counts = LinkedHashMap<String, Int>()
+                val streets = LinkedHashSet<String>()
                 var placed = 0
                 // One query per layer, so each feature is counted for the layer that placed it.
                 for (id in ids) {
-                    val n = map.queryRenderedFeatures(view, id).size
+                    val features = map.queryRenderedFeatures(view, id)
+                    val n = features.size
                     if (n == 0) continue
                     placed += n
                     val key = Borders.templateId(id)
                     counts[key] = (counts[key] ?: 0) + n
+                    if (key in STREET_LAYERS) {
+                        for (f in features) f.properties()?.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.let { streets += it }
+                    }
                 }
-                result = LabelsDrawn(ids.size, placed, counts.entries.sortedByDescending { it.value }.map { it.key to it.value })
+                result = LabelsDrawn(ids.size, placed, counts.entries.sortedByDescending { it.value }.map { it.key to it.value }, streets)
             }
             return result
         }
