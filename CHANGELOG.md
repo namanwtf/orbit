@@ -13,6 +13,7 @@ Dates are UTC.
 
 ### Fixed
 - Navigation: a trip started while the car is standing still now follows the car at street level at once, instead of staying zoomed out on the whole route until the car moves. The same after the route overview returns to the car at a stop. (2026-12-11)
+- The Nearby list in Offline regions now suggests the regions closest to you by their real borders: around Noida it lists Uttar Pradesh, then Delhi and Haryana, instead of Rajasthan and Uttarakhand, which only looked close on a rough outline. (2026-12-11)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
