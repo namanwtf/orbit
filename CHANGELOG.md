@@ -7,6 +7,13 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.54 — 2026-12-11
+
 ### Changed
 - Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 - Navigation: the speaker button on the trip bar now has three settings instead of two: Voice, Alerts only and Mute. Alerts only says no turns but still warns you of speed cameras, average-speed checks and speeding, so a quiet drive keeps its safety warnings. Your choice is kept for the next trip, and the car screen, the notification and Settings › Voice guidance use the same setting. If you had voice guidance turned off, it is now Mute. (2026-12-11)
@@ -19,11 +26,6 @@ Dates are UTC.
 - Navigation: while a new route is being found, the turn card now just says "Rerouting…" instead of still showing the old turn and its distance (like "0 m Turn left"). The voice stops giving the old turns, the junction picture goes away, and the notification, the car screen and the mini-map window say "Rerouting…" too. The next turn shows again as soon as the new route is ready; if none is found, the card says so. (2026-12-11)
 - Navigation: when you drive on a road right beside your route (the expressway next to the service road you were routed along, or the flyover above it), the speed limit sign now shows the limit of the road you are actually on, once the app is sure you are on it, instead of the route's lower limit. (2026-12-11)
 - Speed warning: being a little over an estimated speed limit (one guessed from the type of road, shown with a dashed ring) no longer turns the speed circle red or opens the over-limit panel. Only a signposted limit does that and sounds the tone; well over an estimate you still get the softer amber edge. (2026-12-11)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.53 — 2026-12-11
 
