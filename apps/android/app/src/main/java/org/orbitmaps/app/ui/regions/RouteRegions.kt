@@ -107,9 +107,9 @@ object RouteRegions {
      * smaller ones) is never suggested: the smallest other region holding the
      * sample is.
      */
-    fun crossed(line: List<LngLat>, locator: RegionLocator, skip: (LngLat) -> Boolean = { false }): List<RegionPack> {
+    fun crossed(line: List<LngLat>, locator: RegionLocator, skip: (LngLat) -> Boolean = { false }, stepM: Double = SAMPLE_M): List<RegionPack> {
         val seen = LinkedHashMap<String, RegionPack>()
-        for (p in samples(line)) {
+        for (p in samples(line, stepM)) {
             if (skip(p)) continue
             val r = locator.at(p).firstOrNull { !it.superseded } ?: continue
             seen.putIfAbsent(r.id, r)
@@ -121,10 +121,10 @@ object RouteRegions {
      * The regions [line] crosses that are neither on the phone ([installed],
      * which also hide the samples they hold) nor downloading ([busy]).
      */
-    fun missing(line: List<LngLat>, locator: RegionLocator, installed: List<RegionPack>, busy: Set<String>): RouteRegionsSummary {
+    fun missing(line: List<LngLat>, locator: RegionLocator, installed: List<RegionPack>, busy: Set<String>, stepM: Double = SAMPLE_M): RouteRegionsSummary {
         if (line.isEmpty() || locator.regions.isEmpty()) return RouteRegionsSummary.NONE
         val onPhone = installed.map { it.id }.toSet()
-        val crossed = crossed(line, locator) { p -> RegionBanner.covered(p, locator, installed) }.filter { it.id !in onPhone }
+        val crossed = crossed(line, locator, { p -> RegionBanner.covered(p, locator, installed) }, stepM).filter { it.id !in onPhone }
         val (downloading, todo) = crossed.partition { it.id in busy }
         if (todo.isEmpty()) return RouteRegionsSummary(emptyList(), 0, 0, downloading.size)
         return RouteRegionsSummary(
@@ -144,6 +144,48 @@ object RouteRegions {
         !route.isNullOrEmpty() -> route
         from != null && to != null && haversine(from, to) <= maxM -> listOf(from, to)
         else -> emptyList()
+    }
+
+    /** How the regions of a trip were worked out, so the route sheet can say how sure it is. */
+    enum class Basis {
+        /** Along the route found (its geometry). */
+        ROUTE,
+
+        /** No route: along the straight line from the start to the destination (an estimate). */
+        STRAIGHT_LINE,
+
+        /** No route and too far for the straight line: only where the trip starts and ends. */
+        ENDS,
+    }
+
+    /** The line to look along and how it was chosen ([Basis]); [line] is empty when there is nothing to look along. */
+    data class TripLine(val line: List<LngLat>, val basis: Basis) {
+        /** The samples step for [line]: every [SAMPLE_M] metres, or only its two ends for [Basis.ENDS]. */
+        val stepM: Double get() = if (basis == Basis.ENDS) Double.MAX_VALUE else SAMPLE_M
+    }
+
+    /**
+     * The line for a trip (pure): the route's geometry when there is one; with
+     * none (no offline route was possible) the straight line from [from] to
+     * [to] up to [maxM] apart, else the two ends alone. The regions found from
+     * the straight line or the ends are an estimate ([estimateNote]).
+     */
+    fun tripLine(route: List<LngLat>?, from: LngLat?, to: LngLat?, maxM: Double = STRAIGHT_LINE_MAX_NO_ROUTE_M): TripLine = when {
+        !route.isNullOrEmpty() -> TripLine(route, Basis.ROUTE)
+        from == null || to == null -> TripLine(emptyList(), Basis.ROUTE)
+        haversine(from, to) <= maxM -> TripLine(listOf(from, to), Basis.STRAIGHT_LINE)
+        else -> TripLine(listOf(from, to), Basis.ENDS)
+    }
+
+    /** "Download maps along the route · 412 MB": the primary action when no offline route was possible. */
+    fun alongTitle(summary: RouteRegionsSummary): String =
+        "Download maps along the route · ${PackDownloads.formatSize(summary.downloadBytes)}"
+
+    /** How sure the list is, said plainly: nothing for a route found, an estimate otherwise. */
+    fun estimateNote(basis: Basis): String? = when (basis) {
+        Basis.ROUTE -> null
+        Basis.STRAIGHT_LINE -> "Estimated from a straight line between the start and the destination"
+        Basis.ENDS -> "Where the trip starts and ends; a long trip may need more regions on the way"
     }
 
     /** The names for the confirmation: all of them up to [max], else the first ones and "and N more". */

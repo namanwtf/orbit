@@ -34,26 +34,42 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
    About screen summarises it and links to this charter, and Settings ›
    Privacy › **Went online** lists what actually went online on your phone
    (see below; since 2026-12-07).
-6. **Private mode turns every online feature off, in one switch.** Orbit
-   shows the whole world from the first start: where you have no downloaded
-   region, the map, search and directions come from open, self-hostable
-   servers (listed below, each one a setting). **Private mode** (Settings, and
-   the first-run screen) turns all of them off at once: only downloaded
-   regions are used, and **no network call is made while you navigate**.
-   Inside a downloaded region the map (at zoom 5 or closer), search and
-   routing run on the phone whether Private mode is on or off; there a
-   search goes online only when you tap **Search online** for it, and a
-   route only with Routing set to **Always online**. Every online result is labelled
-   (*Online map*, *Online* search results, *Online route*). Features that send
-   more than that — live transit times, traffic contribution — stay off until
-   you turn them on, each with a sentence saying what it sends and where.
-   *Changed on 2026-11-29* (before any stable release): this commitment used
-   to say that every online feature is off until turned on. The project owner
+6. **Orbit stays offline unless you ask, and Private mode turns every online
+   feature off in one switch.** Orbit shows the whole world from the first
+   start with the small world map built into the app (countries, big cities,
+   main roads, coastlines); where you zoom into an area with no downloaded
+   region, a **Download** button offers that region with its size. Nothing
+   goes online unless you tap something that says it goes online (**Search
+   online**, **Get this route online**, **Check now**, **Download**, opening
+   **Offline regions**, **Send**), or turn on one of these switches, each off
+   by default and each naming the server and what it gets: Settings ›
+   Privacy › **Online map outside downloaded regions**, **Also search online
+   as you type** and **Use online routing automatically**, Settings › Updates ›
+   **Check for updates automatically**, Settings › Offline maps › **Check for
+   map updates**, Settings › Privacy › **Always open short links**, and
+   Navigation › Routing › **Always online**. The online servers are open and
+   self-hostable (listed below, each one a setting). **Private mode** (Settings,
+   and the first-run screen) wins over all of them: only downloaded regions
+   are used, and **no network call is made while you navigate**. Inside a
+   downloaded region the map (at zoom 5 or closer), search and routing run on
+   the phone whatever the settings. Every online result is labelled (*Online
+   map*, *Online* search results, *Online route*). Features that send more
+   than that — live transit times, traffic contribution — stay off until you
+   turn them on, each with a sentence saying what it sends and where.
+   *Changed on 2026-12-11* (a strengthening, the practice of offline-first map
+   apps): from 2026-11-29 until this change the online map, search as you
+   type and online routes outside the downloaded regions, and the daily
+   update check, were on by default. They are now off until turned on, and
+   every one of them stays one tap or one switch away. An install that had
+   them on sees a one-time card on its first start after the update listing
+   each with its switch, set to the new default (off), and **Keep them on as
+   before** turns them all back on in one tap: nothing changes silently.
+   *Changed on 2026-11-29* (before any stable release): the project owner
    decided that a maps app must show the world map from the first launch, as
-   Organic Maps, OsmAnd and Waypoint do, with privacy as one switch rather
-   than a wall. Under commitment 10 this is a weakening: it is open for comment in
-   [issue #3](https://github.com/namanwtf/orbit/issues/3) for at least 30 days,
-   and the first release notes after it list the change at the top.
+   other offline map apps do, with privacy as one switch rather than a wall;
+   that weakening was open for comment in
+   [issue #3](https://github.com/namanwtf/orbit/issues/3). The built-in world
+   map now covers the first launch without going online.
 7. **Location stays on the device.** Your position, routes and searches are not
    stored on any server and never leave the phone, except as the minimum input
    of an online feature (outside Private mode): the start of a route no
@@ -84,24 +100,41 @@ testable. The background is in [strategy.md](strategy.md#1-where-the-incumbents-
 
 ### Android app (v0.1)
 
-Two modes, one switch (Settings → Privacy → **Private mode**, also on the
-first-run screen, where it can be turned on before anything goes online: while
-that screen is open the map behind it uses no online tiles and no update check
-runs; since 2026-12-07):
+Offline first, with one switch over everything (Settings → Privacy →
+**Private mode**, also on the first-run screen; while that screen is open the
+map behind it uses no online tiles and no update check runs; since
+2026-12-07). The rules live in one place in the code (`privacy/OnlinePolicy`,
+unit-tested: with the default settings and no tap, no service may go online):
 
-- **Private mode off (the default, "hybrid").** Inside a downloaded region
-  the map (at zoom 5 or closer), search, routing and rerouting run on the
-  phone with no network, exactly as in Private mode, with two exceptions
-  you choose: **Search online** at the end of the results sends that one
-  query to the search server, and Routing → **Always online** sends every
-  route. Where no downloaded region covers what you
-  do, Orbit uses three open servers: map tiles (OpenFreeMap), place search
-  (Photon) and routing (Valhalla). Each is listed in the table below, is a
-  setting, and can be left empty to turn just that one off. What comes from
-  them is labelled: **Online map** (with **Loading online map…** while tiles
+- **The default (since 2026-12-11).** Nothing goes online unless you tap
+  something that says it goes online. Outside the downloaded regions the
+  map shows the world map built into the app and a **Download <region> ·
+  <size>** button; search answers from the downloaded regions and the
+  built-in world place index, with **Search online for "…"** under the
+  results (it says it sends the words you typed and the map's rough area to
+  the search server); a route that no downloaded region can make offers
+  **Download maps along the route** (the regions and their total size, worked
+  out on the phone from the start, the destination and the straight line
+  between them, and said to be an estimate) and, second, **Get this route
+  online** (it says it sends the start and destination to the routing
+  server; reroutes of that trip may then go online too). A place card for a
+  place outside your regions offers its region's download.
+- **Switches you can turn on** (each off by default, each a sentence naming
+  the server and what it gets): **Online map outside downloaded regions**
+  (OpenFreeMap tiles where you have no region), **Also search online as you
+  type** (Photon, outside your regions), **Use online routing automatically**
+  (Valhalla, when no offline route is possible, reroutes included), and in
+  release builds **Check for updates automatically**. With all of them on,
+  Orbit behaves as the earlier hybrid default did. What comes from a server
+  is labelled: **Online map** (with **Loading online map…** while tiles
   arrive) under the map, **Online** on each online search result, **Online
-  route** above the route options.
-- **Private mode on.** None of the three is used: the map shows only
+  route** above the route options. Each server is a setting in Advanced and
+  can be left empty to turn just that one off.
+- **Inside a downloaded region** the map (at zoom 5 or closer), search,
+  routing and rerouting run on the phone with no network, whatever the
+  switches say; **Search online** still works on a tap, and Routing →
+  **Always online** sends every route.
+- **Private mode on.** None of the three servers is used, whatever the switches say: the map shows only
   downloaded regions, search only their offline index, and routes outside
   them fail with a message saying which region to download. The only calls
   left are the region list and downloads you start (and timetables, on
@@ -111,16 +144,18 @@ runs; since 2026-12-07):
 Routing runs **on the phone** whenever a downloaded region with routing
 tiles holds the route, for the first route and for every reroute; the
 online server is used only when none does (or when the closest region finds
-no road at one end, or none within 3 km of it, because the trip leaves it), or for every route with
-Routing set to **Always online**.
+no road at one end, or none within 3 km of it, because the trip leaves it)
+and you tapped **Get this route online** for that trip or turned on **Use
+online routing automatically**, or for every route with Routing set to
+**Always online**.
 
 | What | When | Host (default; changeable in Settings) | What is sent |
 | --- | --- | --- | --- |
-| Online map tiles — **not in Private mode** | While the map shows an area no downloaded region holds (the map centre outside every region's box, or zoomed out below zoom 5 so that a whole continent is in view), from the first start once the first-run screen is closed (none while it is open, so Private mode can be turned on first). The car screen's map follows the same rules and drops the online map the moment Private mode is turned on (since 2026-12-07; before, it could keep online tiles for up to 15 minutes, and used them before the first-run screen was closed). Never for an area inside a downloaded region at zoom 5 or more: those tiles are read from the pack file on the phone | `tiles.openfreemap.org` ([OpenFreeMap](https://openfreemap.org): open source, self-hostable, no key, no tracking) | A request for the TileJSON (`/planet`), then one request per vector tile in view (its zoom/x/y, so the server learns which area you look at), and label glyphs for scripts the app does not bundle (font name and character range; the bundled Latin, Greek and Cyrillic ranges are answered from the APK). User-Agent `Orbit (+https://github.com/namanwtf/orbit)`, without the version: MapLibre's own (`<application id>/<version> (<build>) MapLibre Android/<version> (<commit>) Android/<API level> (<processor>)`) is replaced on the phone (`map/MapHttp`, since 2026-12-06; before, it named the Android version and processor type). No cookies, no id. Tiles are kept in MapLibre's cache in the app's private storage |
-| Online search — **not in Private mode** | While you type in the search box with the map outside every downloaded region (its centre, else your position, in no region's box): 0.4 s after the last keystroke, for queries of 3 or more letters, at most one request at a time (the request of an older query is cancelled). With the map inside a downloaded region, only when you tap **Search online for "…"** under the results: one request for that query. Offline results show first | `photon.komoot.io` ([Photon](https://github.com/komoot/photon): open source, OpenStreetMap data, self-hostable; public instance under a fair-use policy) | The query text, `lang=en`, a result limit, and the map centre rounded to 2 decimals (about 1 km) as a location bias (before the map has a centre, right after the start, your position rounded the same way), with Photon's bias settings `zoom=10` and `location_bias_scale=0.1` (the same for everyone); User-Agent `Orbit (+https://github.com/namanwtf/orbit)` (since 2026-12-07 without the version). Never a precise position, no cookies, not an id |
-| Online route — **not in Private mode** | When you ask for a route that no downloaded region covers, and on reroute during such a trip (Ferrostar's off-route detection); also when the downloaded roads come no nearer than 3 km to the start or the destination (since 2026-12-07; before, such a route was shown ending that far away). Also every route and reroute with Routing set to **Always online**; turning on Private mode (or Routing → On device first, or clearing the server) during such a trip moves its reroutes to the phone at once (since 2026-12-07; before, they went online until the trip ended) | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server, open source) | Start and destination of that route and the travel mode's costing (`auto`, `motor_scooter`, `bicycle`, `pedestrian`) with its options; on reroute, your current position (with direction of travel, if known) and the destination, at full precision (a route needs them). User-Agent `Orbit (+https://github.com/namanwtf/orbit)` for every request, **Always online** included (since 2026-12-07; before, the fallback requests named the app's version and Ferrostar's carried the HTTP library's `okhttp/<version>`). No cookies, no id |
+| Online map tiles — **only with Online map outside downloaded regions on (off by default), not in Private mode** | With Settings › Privacy › **Online map outside downloaded regions** on (off by default since 2026-12-11; before, on by default), while the map shows an area no downloaded region holds (the map centre outside every region's box, or zoomed out below zoom 5 so that a whole continent is in view), from the first start once the first-run screen is closed (none while it is open, so Private mode can be turned on first). The car screen's map follows the same rules and drops the online map the moment Private mode is turned on (since 2026-12-07; before, it could keep online tiles for up to 15 minutes, and used them before the first-run screen was closed). Never for an area inside a downloaded region at zoom 5 or more: those tiles are read from the pack file on the phone | `tiles.openfreemap.org` ([OpenFreeMap](https://openfreemap.org): open source, self-hostable, no key, no tracking) | A request for the TileJSON (`/planet`), then one request per vector tile in view (its zoom/x/y, so the server learns which area you look at), and label glyphs for scripts the app does not bundle (font name and character range; the bundled Latin, Greek and Cyrillic ranges are answered from the APK). User-Agent `Orbit (+https://github.com/namanwtf/orbit)`, without the version: MapLibre's own (`<application id>/<version> (<build>) MapLibre Android/<version> (<commit>) Android/<API level> (<processor>)`) is replaced on the phone (`map/MapHttp`, since 2026-12-06; before, it named the Android version and processor type). No cookies, no id. Tiles are kept in MapLibre's cache in the app's private storage |
+| Online search — **only when you tap Search online, or with Also search online as you type on (off by default); not in Private mode** | When you tap **Search online for "…"** under the results (it says what it sends and to which host): one request for that query. With Settings › Privacy › **Also search online as you type** on (off by default since 2026-12-11; before, this was the default outside the downloaded regions), also while you type with the map outside every downloaded region (its centre, else your position, in no region's box): 0.4 s after the last keystroke, for queries of 3 or more letters, at most one request at a time (the request of an older query is cancelled). Offline results show first | `photon.komoot.io` ([Photon](https://github.com/komoot/photon): open source, OpenStreetMap data, self-hostable; public instance under a fair-use policy) | The query text, `lang=en`, a result limit, and the map centre rounded to 2 decimals (about 1 km) as a location bias (before the map has a centre, right after the start, your position rounded the same way), with Photon's bias settings `zoom=10` and `location_bias_scale=0.1` (the same for everyone); User-Agent `Orbit (+https://github.com/namanwtf/orbit)` (since 2026-12-07 without the version). Never a precise position, no cookies, not an id |
+| Online route — **only when you tap Get this route online, or with Use online routing automatically on (off by default); not in Private mode** | When you tap **Get this route online** for a route that no downloaded region can make (it says it sends the start and destination and names the host), and on reroute during that trip (Ferrostar's off-route detection); with Settings › Privacy › **Use online routing automatically** on (off by default since 2026-12-11; before, the default), for every such route by itself; also when the downloaded roads come no nearer than 3 km to the start or the destination (since 2026-12-07; before, such a route was shown ending that far away). Also every route and reroute with Routing set to **Always online**; turning on Private mode (or Routing → On device first, or clearing the server) during such a trip moves its reroutes to the phone at once (since 2026-12-07; before, they went online until the trip ended) | `valhalla1.openstreetmap.de` (FOSSGIS public Valhalla server, open source) | Start and destination of that route and the travel mode's costing (`auto`, `motor_scooter`, `bicycle`, `pedestrian`) with its options; on reroute, your current position (with direction of travel, if known) and the destination, at full precision (a route needs them). User-Agent `Orbit (+https://github.com/namanwtf/orbit)` for every request, **Always online** included (since 2026-12-07; before, the fallback requests named the app's version and Ferrostar's carried the HTTP library's `okhttp/<version>`). No cookies, no id |
 | Region list — **also in Private mode** | When you open **Offline regions** (also from the first-start card's **Choose a region**), tap its refresh button, change the pack server while it is open, or tap **Retry** on a failed region download (so the retry fetches the files listed now) | `github.com` (release `packs-latest`), which redirects each download to GitHub's asset host on `githubusercontent.com` (at the time of writing `release-assets.githubusercontent.com`) | A request for `packs.json`, with the User-Agent `Orbit (+https://github.com/namanwtf/orbit)` (nothing about the phone; since 2026-12-07, before the HTTP library's `okhttp/<version>`), no cookies; your IP address, as with any HTTPS request. The regions around you are picked out of that list on the phone: your position is not sent |
-| Region list for the download helpers — **not in Private mode** | At most once per app start, and only while no region list is loaded yet: the first time the map comes to rest at zoom 8 or closer outside every region on the phone (for **Download this region?**), or a route or trip is shown in the route sheet (for **Download N regions on this route**). In Private mode the helpers use the list only once Offline regions has loaded it | Same two hosts as the region list above | Nothing but the request for `packs.json`, the same file for everyone (User-Agent `Orbit (+https://github.com/namanwtf/orbit)`; your IP address, as with any HTTPS request). Neither the map position nor the route is part of it: the region under the map and the regions on a route are picked out of the list on the phone |
+| Region list for the download helpers — **removed on 2026-12-11** | Never. Before 2026-12-11 the map's **Download this region?** banner and the route sheet's region row read `packs.json` once per app start by themselves (outside Private mode). They, and the place card's region row, now use the region list built into the app (names, boxes and sizes) until Offline regions has read the live one; a tapped **Download** reads the live list first, as listed above | — | Nothing |
 | Region pack download — **also in Private mode** | When you tap **Download**, **Update**, **Retry** or **Continue** for a region (or **Use mobile data** for a download waiting for Wi-Fi), or **Download terrain** for one. It runs in a foreground service with a progress notification, so it keeps going when you leave the app, and retries network errors with backoff (2 s doubling to 5 min, 8 attempts) | Same two hosts as above | Requests for the pack files (map, search index, road features, routing tiles; the terrain and contour files only after **Download terrain**), as their xz copy (`<file>.xz`, the binary search index) or gzip copy (`<file>.gz`) where `packs.json` lists one, from the same release; an interrupted file resumes with a `Range` request. User-Agent `Orbit (+https://github.com/namanwtf/orbit)`, no cookies. Nothing else |
 | Map update check — **only if you turn it on, not in Private mode** | With Settings › Offline maps › **Check for map updates** turned on (off until you turn it on): about once a week, on Wi-Fi or another unmetered network with the battery not low, scheduled by the system while Orbit is closed | The pack server above | A request for `packs.json`, the same file for everyone; the files it lists are compared with the regions on the phone, on the phone, and nothing is downloaded |
 | Short map link — **only when you say yes, not in Private mode** | When you open a short map link (`maps.app.goo.gl`, `goo.gl/maps`, `g.co`) shared from another app and tap **Open** on the question, or always with Settings › **Always open short links** on (off by default) | Google's own link hosts only | The short link itself: one HTTPS `GET` per redirect, at most 5, following redirects only to Google's hosts; only the `Location` header of each answer is read, nothing is stored. A generic browser User-Agent (`Mozilla/5.0 (Linux; Android 14) …`, the same text on every phone, not this phone's), no cookies, no referrer. The long link it ends at is then read on the phone. The link service learns that someone opened that link, from your IP address |
@@ -128,9 +163,9 @@ Routing set to **Always online**.
 | Help improve the map — **only when you tap Send, not in Private mode** | When you tap **Send … to OpenStreetMap (goes online)** in Settings › Offline maps › **Help improve the map** for the answers waiting there (since 2026-12-09). Answering a question (on a place card or in that list) only saves the answer on the phone; the questions are worked out on the phone from your downloaded regions, when you open a place card or that page, never in the background. Nothing is retried by itself; in Private mode nothing is sent and the answers stay on the phone | `api.openstreetmap.org` | The same request as **Report a problem**, one per answer: an anonymous, public OpenStreetMap note at the place's position (6 decimals; the place, not where you stand) with a text shown to you before you save it: the place's name and kind, your answer, the tag a mapper could add and a link to that spot on openstreetmap.org. No account, no cookies, the same User-Agent. Listed under **Map report** in Went online. The note is public on openstreetmap.org |
 | Timetable check — **also in Private mode** | When you tap **Check for timetables** on the public transport sheet | The pack server above | A request for `packs.json`, to see whether the region has a timetable file; User-Agent `Orbit (+https://github.com/namanwtf/orbit)`; nothing else |
 | Timetable download — **also in Private mode** | When you then tap **Download timetables** | The pack server above | A request for the region's timetable file; nothing else |
-| Update check — **release builds only, not in Private mode** | At most once a day, when Orbit starts or comes back to the foreground, and only with Settings › Updates › **Check for updates** on (the default); not while navigating, and not before the first-run screen is closed. Also when you tap **Check now** (works with the daily check off, never in Private mode). Every release build has the updater: the official build (`org.orbitmaps.app`) checks the **official releases** feed, the test builds (`org.orbitmaps.app.beta`) the **android-test-latest** pre-release. Debug builds have no update check at all | `github.com` (official: `/namanwtf/orbit/releases/latest/download/update.json`, the latest non-prerelease release; test: `/namanwtf/orbit/releases/download/android-test-latest/update.json`), redirected to GitHub's asset host as above; on test builds the address is a setting (**Update server**), empty for none; the official build always uses the official feed (since 2026-12-07; before, a typed address was used until the next restart), and **Check for updates** off is how to stop its checks | Nothing but a plain `GET` of `update.json`, the same file for everyone: no query parameters, no cookies, User-Agent `Orbit (+https://github.com/namanwtf/orbit)` without the version (your IP address, as with any HTTPS request). The installed version is not sent: the file's `versionCode` is compared with it on the phone |
+| Update check — **release builds only; on a tap, or with Check for updates automatically on (off by default); not in Private mode** | At most once a day, when Orbit starts or comes back to the foreground, and only with Settings › Updates › **Check for updates automatically** on (off by default since 2026-12-11; before, on by default); not while navigating, and not before the first-run screen is closed. Also when you tap **Check now** (works with the daily check off, never in Private mode). Every release build has the updater: the official build (`org.orbitmaps.app`) checks the **official releases** feed, the test builds (`org.orbitmaps.app.beta`) the **android-test-latest** pre-release. Debug builds have no update check at all | `github.com` (official: `/namanwtf/orbit/releases/latest/download/update.json`, the latest non-prerelease release; test: `/namanwtf/orbit/releases/download/android-test-latest/update.json`), redirected to GitHub's asset host as above; on test builds the address is a setting (**Update server**), empty for none; the official build always uses the official feed (since 2026-12-07; before, a typed address was used until the next restart), and **Check for updates automatically** off (the default) is how to stop its daily checks | Nothing but a plain `GET` of `update.json`, the same file for everyone: no query parameters, no cookies, User-Agent `Orbit (+https://github.com/namanwtf/orbit)` without the version (your IP address, as with any HTTPS request). The installed version is not sent: the file's `versionCode` is compared with it on the phone |
 | Update download — **release builds only, not in Private mode** | When you tap **Update** on the "Orbit update available" banner or Settings › Updates, then **Download and install** | The URL `update.json` gives for your phone's processor (today under `github.com/namanwtf/orbit/releases/…`, redirected as above) | A request for that one APK (an interrupted download resumes with a `Range` request), same User-Agent, nothing else. It is checked against the size and SHA-256 in `update.json` and handed to Android's installer, which asks you before it installs; it is deleted after the install or at the next start |
-| Map glyphs — **only if you set a glyph URL** (blank by default), **not in Private mode** (since 2026-12-07; before, a glyph URL you set was still used in Private mode) | When the map needs label glyphs the app does not bundle (with a glyph URL set, also inside downloaded regions) | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
+| Map glyphs — **only if you set a glyph URL** (blank by default) **and Online map outside downloaded regions is on** (since 2026-12-11), **not in Private mode** (since 2026-12-07; before, a glyph URL you set was still used in Private mode) | When the map needs label glyphs the app does not bundle (with a glyph URL set, also inside downloaded regions) | The glyph server you entered | Requests for font ranges (font name and character range); nothing else |
 
 Every request above but the short link carries the same User-Agent, `Orbit (+https://github.com/namanwtf/orbit)`: the app and where its source is, never the app's version, the Android version, the phone's model or its processor. The app's HTTP client (`AppHttp`) and the map's (`map/MapHttp`) both put it on every request, whatever a library would have sent, and a unit test fails if code builds an HTTP client without it (since 2026-12-07). The short link lookup keeps its generic browser User-Agent, so Google's link service is not told the link was opened in Orbit.
 
@@ -152,7 +187,8 @@ lookups Android makes for these hosts, and anything outside Orbit's process.
 
 Not using the network, in either mode: the map (at zoom 5 or closer),
 place search (unless you tap **Search online**) and routing (unless Routing
-is **Always online**) inside downloaded regions, the world map, world place
+is **Always online**) inside downloaded regions, the map outside them
+unless you turned the online map on, the world map, world place
 search and region borders bundled in the app (read from the APK; once a
 build bundles them), which region lies under the map or along a route,
 category and along-route search, rerouting in
@@ -166,11 +202,12 @@ notification and simulation. Ferrostar's own HTTP client in on-device mode
 refuses every request, and the Valhalla config the app writes next to the
 pack's routing tiles has no tile URL, no traffic file and no elevation
 source, so it cannot fetch anything; the online fallback is a separate
-client that the route provider calls only when no region covers the route
-and Private mode is off. There is no background network activity besides a
-region download you started, in release builds the update check above (at
-most once a day, when the app is opened; off in Settings), and, only if you
-turned it on, the weekly map update check; no polling. Debug builds
+client that the route provider calls only when no region covers the route,
+Private mode is off, and you tapped **Get this route online** or turned on
+**Use online routing automatically**. There is no background network
+activity besides a region download you started and, only if you turned them
+on, the update check above (at most once a day, when the app is opened) and
+the weekly map update check; no polling. Debug builds
 have no update check.
 
 Not Orbit's network calls, but started from it: the About screen's links
@@ -192,7 +229,7 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 
 | Permission | Why |
 | --- | --- |
-| `INTERNET` | The calls in the table above: started by you, or (outside Private mode) by the map showing an area with no downloaded region |
+| `INTERNET` | The calls in the table above: started by you, or (outside Private mode) by a switch you turned on, such as the online map outside your downloaded regions |
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider only; the network location provider is never used) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off, and a track you record with the screen off (one "Recording a track" notification with Stop, started from the screen when you start recording, so no background location permission is asked for) |
 | `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
@@ -341,8 +378,9 @@ to `main`. Details and limits:
   the platform's test location provider. The app routes and reroutes **on
   the device** over the test pack's routing tiles, as for users; no routing
   server runs. The test turns **Private mode** on before the app starts, so
-  no online map, search or routing fallback is used (the default hybrid mode
-  is covered by unit tests against a loopback server, not by this session). The app's TCP and UDP sockets are sampled every 0.5 s for the
+  no online map, search or routing fallback is used (the switches that open
+  them, all off by default, are covered by unit tests against a loopback
+  server and of `privacy/OnlinePolicy`, not by this session). The app's TCP and UDP sockets are sampled every 0.5 s for the
   whole session and may reach only the test pack server and loopback; during
   the drive, the scenarios' routing and the reroute the app may open no
   connection and send no byte (`TrafficStats`). It passed end to end on the

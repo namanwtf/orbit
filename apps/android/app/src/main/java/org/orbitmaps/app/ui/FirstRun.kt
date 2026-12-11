@@ -125,7 +125,7 @@ fun FirstStartCard(vm: AppViewModel) {
                     Point(
                         Glyph.ROUTE,
                         "The whole world",
-                        "Map, search and directions everywhere, from open OpenStreetMap servers. No account, no ads, no tracking.",
+                        "A built-in world map everywhere; online map, search and routes only when you ask. No account, no ads, no tracking.",
                     )
                     Point(Glyph.PACKS, "Works offline", "Download a region once: its map, search and directions then run on your phone, with no network.")
                     Point(Glyph.LOCATE, "Private mode", "Turn it on and nothing goes online: only downloaded regions are used. You can change it any time in Settings.")
@@ -237,7 +237,7 @@ internal fun PrivateModeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("Private mode", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                if (on) "On: only downloaded regions, nothing online" else "Off: online map, search and directions where you have no region",
+                if (on) "On: only downloaded regions, nothing online" else "Off: online only when you tap something that says so",
                 color = colors.muted, fontSize = 13.sp,
             )
         }

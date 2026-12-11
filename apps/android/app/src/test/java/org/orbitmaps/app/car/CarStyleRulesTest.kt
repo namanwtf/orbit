@@ -25,7 +25,9 @@ class CarStyleRulesTest {
 
     @Test
     fun noOnlineTilesInPrivateModeOrBeforeTheFirstRunScreenIsClosed() {
-        val s = OrbitSettings()
+        // Off by default (offline first): no online tiles on the car screen either.
+        assertNull(CarStyleRules.tiles(OrbitSettings(), onboardingSeen = true))
+        val s = OrbitSettings(onlineMap = true)
         assertEquals(s.tilesUrl, CarStyleRules.tiles(s, onboardingSeen = true))
         assertNull(CarStyleRules.tiles(s, onboardingSeen = false))
         assertNull(CarStyleRules.tiles(s.copy(privateMode = true), onboardingSeen = true))
@@ -34,7 +36,7 @@ class CarStyleRulesTest {
 
     @Test
     fun privateModeThemeAndGlyphsChangeTheInputsOtherSettingsDoNot() {
-        val s = OrbitSettings()
+        val s = OrbitSettings(onlineMap = true)
         val base = CarStyleRules.inputs(s, onboardingSeen = true)
         assertNotEquals(base, CarStyleRules.inputs(s.copy(privateMode = true), onboardingSeen = true))
         assertNotEquals(base, CarStyleRules.inputs(s, onboardingSeen = false))

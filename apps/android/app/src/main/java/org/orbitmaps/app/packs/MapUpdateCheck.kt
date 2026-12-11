@@ -27,7 +27,10 @@ object MapUpdateCheck {
         lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= MIN_GAP_MS
 
     /** Whether a check may go online at all: switched on, and never in Private mode. */
-    fun mayCheck(enabled: Boolean, privateMode: Boolean): Boolean = enabled && !privateMode
+    fun mayCheck(enabled: Boolean, privateMode: Boolean): Boolean = org.orbitmaps.app.privacy.OnlinePolicy.allows(
+        org.orbitmaps.app.privacy.OnlineService.MAP_UPDATE_CHECK,
+        org.orbitmaps.app.privacy.OnlineSwitches(privateMode = privateMode, autoMapUpdateCheck = enabled),
+    )
 
     /**
      * The installed regions the manifest has newer files for, in the order of [installed]. What counts is

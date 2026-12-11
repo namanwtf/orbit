@@ -27,9 +27,11 @@
 Orbit is a maps and navigation app for the whole world that does its work on
 your phone. Download a region once and the map, search and turn-by-turn directions
 run offline from open data (OpenStreetMap and open timetables). Everywhere else
-they still work online from open, self-hostable servers. There are no accounts,
-ads, trackers or Google Play Services, and one switch, **Private mode**, turns
-every online feature off.
+a world map built into the app shows the way, with a one-tap download for the
+region, and Orbit stays offline unless you tap something that says it goes
+online (**Search online**, **Get this route online**) or turn on the online map,
+search or routes in Settings. There are no accounts, ads, trackers or Google
+Play Services, and one switch, **Private mode**, turns every online feature off.
 
 > **Install it from the [latest release](https://github.com/namanwtf/orbit/releases/latest).**
 > Orbit runs on Android today; an iPhone app is planned.
@@ -123,11 +125,12 @@ every online feature off.
    who want the development builds can instead use the rolling
    **android-test-latest** pre-release, `org.orbitmaps.app.beta`; see
    [docs/releasing.md](docs/releasing.md).)
-4. **Updates:** the app can check once a day for a newer version and install it
-   from inside the app (Settings › **Updates**) — the official build from the
-   project's official releases, a test build from the test pre-release. It is off
-   in Private mode, and it only ever fetches from the project's GitHub releases;
-   debug builds have no update check at all.
+4. **Updates:** tap **Check now** in Settings › **Updates** to look for a newer
+   version and install it from inside the app — the official build from the
+   project's official releases, a test build from the test pre-release.
+   **Check for updates automatically** (off until you turn it on) checks once a
+   day. It is off in Private mode, and it only ever fetches from the project's
+   GitHub releases; debug builds have no update check at all.
 
 `SHA256SUMS.txt` sits next to the APKs. More about builds, signing and the
 release checklist: [docs/releasing.md](docs/releasing.md).
@@ -199,7 +202,8 @@ open data for them and Orbit does not invent numbers.
 ## Worldwide coverage
 
 Orbit is not tied to one market. The map, search and directions work anywhere
-on Earth from the first start (online, outside Private mode); offline, a region
+on Earth from the first start (the built-in world map; the online map, search
+and routes when you ask or turn them on, outside Private mode); offline, a region
 is a download of its map, search index, road features and routing tiles. The
 region **catalogue** is built from Geofabrik's extract index, so every country
 is one region and big countries are split into states, provinces or zones. It
@@ -239,31 +243,34 @@ Oceania, Europe, North America and the rest of Asia. The pack builder runs on
 GitHub Actions and needs no server of Orbit's own. Anyone can build a pack for
 a place Orbit does not publish yet ([below](#region-packs)).
 
-Outside downloaded regions the online fallbacks apply (map, search and routes,
-all labelled, none of them in Private mode), so a trip across a border works
-as soon as you are online.
+Outside downloaded regions the route sheet offers **Download maps along the
+route** (the regions and their size) and **Get this route online**; the online
+map, search and routes are each one tap or one switch away (all labelled, none
+of them in Private mode), so a trip across a border works as soon as you are
+online.
 
 ## Privacy at a glance
 
 [Binding commitments](docs/privacy-charter.md), checked in CI where they can
 be: **0 trackers** and a permission list enforced on every build, no accounts,
 no ads or affiliate links, offline never paywalled, location stays on the
-device, Private mode, every server address a setting. The commitment to Private
-mode changed on 2026-11-29 (the online map is on by default); the change is
-open for comment in [issue #3](https://github.com/namanwtf/orbit/issues/3).
+device, Private mode, every server address a setting. Since 2026-12-11 Orbit
+stays offline unless you ask: nothing goes online unless you tap something that
+says it does or turn on a switch, all off by default (an install that had them
+on gets a one-time card with **Keep them on as before**).
 
-| Network call | Host (a setting) | With Private mode on |
-| --- | --- | --- |
-| Online map tiles outside downloaded regions | `tiles.openfreemap.org` | Never |
-| Online search while typing outside regions | `photon.komoot.io` (query, rounded map centre) | Never |
-| Online route where no region covers the trip | `valhalla1.openstreetmap.de` (start, destination, mode) | Never |
-| Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download |
-| Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Never |
-| Weekly map update check (only if you turn it on) | `github.com` release assets (`packs.json`) | Never |
-| Short map links shared from other apps | the link's own host, one request, after you agree (or turn on "Always open short links") | Never |
-| Report a problem on a place | `api.openstreetmap.org` (one anonymous note you read first and send yourself) | Never |
-| Help improve the map: answers to questions about nearby places | `api.openstreetmap.org` (one anonymous note per answer, saved on the phone until you tap Send) | Never |
-| Label glyphs for scripts the app does not bundle | none by default | Never |
+| Network call | Host (a setting) | By default | How to turn it on | With Private mode on |
+| --- | --- | --- | --- | --- |
+| Online map tiles outside downloaded regions | `tiles.openfreemap.org` | Off: the built-in world map and a Download button | Settings › Privacy › **Online map outside downloaded regions** | Never |
+| Online search | `photon.komoot.io` (query, rounded map centre) | Only when you tap **Search online** | Also as you type: Settings › Privacy › **Also search online as you type** | Never |
+| Online route where no region covers the trip | `valhalla1.openstreetmap.de` (start, destination, mode) | Only when you tap **Get this route online** (then its reroutes too) | Automatically: Settings › Privacy › **Use online routing automatically** | Never |
+| Region list and pack downloads | `github.com` release assets | Only when you open Offline regions or start a download | — | Only when you open Offline regions or start a download |
+| Update check and download (release builds) | `github.com` release assets (official: latest release; test: `android-test-latest`) | Only when you tap **Check now** | Daily: Settings › Updates › **Check for updates automatically** | Never |
+| Weekly map update check | `github.com` release assets (`packs.json`) | Off | Settings › Offline maps › **Check for map updates** | Never |
+| Short map links shared from other apps | the link's own host, one request | After you agree | Settings › Privacy › **Always open short links** | Never |
+| Report a problem on a place | `api.openstreetmap.org` (one anonymous note you read first and send yourself) | Only when you tap Send | — | Never |
+| Help improve the map: answers to questions about nearby places | `api.openstreetmap.org` (one anonymous note per answer, saved on the phone until you tap Send) | Only when you tap Send | — | Never |
+| Label glyphs for scripts the app does not bundle | none by default | Off | Set a glyph server in Advanced, with the online map on | Never |
 
 Inside a downloaded region the map, search and routing use no network at all
 (search goes online only when you tap **Search online**), and nothing is sent

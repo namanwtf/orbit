@@ -66,7 +66,7 @@ object UpdatePolicy {
      * The URL to check now, at app start or when the app comes to the
      * foreground, or null: not in a build without the updater, not in Private
      * mode or with no server ([OnlineAccess.updates] is null then), not with
-     * "Check for updates" off, not while navigating, not before the first-run
+     * "Check for updates automatically" off (the default), not while navigating, not before the first-run
      * onboarding was finished or skipped ([firstRunDone]: Private mode can be
      * chosen there, before anything goes online), and not before a day has
      * passed since the last check.
@@ -80,7 +80,8 @@ object UpdatePolicy {
         lastCheckMs: Long,
         firstRunDone: Boolean = true,
     ): String? {
-        if (!updaterBuilt || !settings.checkUpdates || navigating || !firstRunDone) return null
+        // "Check for updates automatically" (off by default) through privacy/OnlinePolicy, as every online service.
+        if (!updaterBuilt || !settings.checkUpdates || !access.autoUpdates || navigating || !firstRunDone) return null
         val url = access.updates ?: return null
         return url.takeIf { due(nowMs, lastCheckMs) }
     }

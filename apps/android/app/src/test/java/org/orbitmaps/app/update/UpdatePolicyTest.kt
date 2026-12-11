@@ -18,8 +18,8 @@ class UpdatePolicyTest {
     @Test
     fun noAutomaticCheckWhileTheFirstRunScreenIsOpen() {
         // Private mode can still be turned on there: nothing goes online before it is closed.
-        assertNull(auto(OrbitSettings(), last = 0, firstRunDone = false))
-        assertTrue(auto(OrbitSettings(), last = 0, firstRunDone = true) != null)
+        assertNull(auto(OrbitSettings(checkUpdates = true), last = 0, firstRunDone = false))
+        assertTrue(auto(OrbitSettings(checkUpdates = true), last = 0, firstRunDone = true) != null)
     }
 
     @Test
@@ -45,12 +45,13 @@ class UpdatePolicyTest {
         // Unit tests build with no channel, so the default feed is the official releases one.
         assertEquals(
             "https://github.com/namanwtf/orbit/releases/latest/download/update.json",
-            auto(OrbitSettings()),
+            auto(OrbitSettings(checkUpdates = true)),
         )
-        // On by default, so a user gets updates without opening Settings.
-        assertTrue(OrbitSettings().checkUpdates)
-        assertNull(auto(OrbitSettings(), now = t0 + day - 1))
-        assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, auto(OrbitSettings(), last = 0))
+        // Off by default (offline first): with no tap and the switch untouched, no check.
+        assertFalse(OrbitSettings().checkUpdates)
+        assertNull(UpdatePolicy.autoCheckUrl(OrbitSettings(), OnlineAccess.of(OrbitSettings(), updater = true, channel = ""), true, false, t0 + day, t0, true))
+        assertNull(auto(OrbitSettings(checkUpdates = true), now = t0 + day - 1))
+        assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, auto(OrbitSettings(checkUpdates = true), last = 0))
     }
 
     @Test
@@ -71,20 +72,20 @@ class UpdatePolicyTest {
     @Test
     fun neverInPrivateModeWithNoServerOffOrWhileNavigating() {
         // Private mode closes it through OnlineAccess, whatever the other settings say.
-        assertNull(auto(OrbitSettings(privateMode = true)))
+        assertNull(auto(OrbitSettings(checkUpdates = true, privateMode = true)))
         assertNull(OnlineAccess.of(OrbitSettings(privateMode = true), updater = true).updates)
         // On a test channel build, a blank server address closes just the updater.
-        assertNull(auto(OrbitSettings(updatesUrl = "  "), channel = "beta"))
-        assertEquals("https://tiles.openfreemap.org/planet", OnlineAccess.of(OrbitSettings(updatesUrl = ""), updater = true, channel = "beta").tiles)
+        assertNull(auto(OrbitSettings(checkUpdates = true, updatesUrl = "  "), channel = "beta"))
+        assertEquals("https://tiles.openfreemap.org/planet", OnlineAccess.of(OrbitSettings(updatesUrl = "", onlineMap = true), updater = true, channel = "beta").tiles)
         // "Check for updates" off.
         assertNull(auto(OrbitSettings(checkUpdates = false)))
         // Not during a trip.
-        assertNull(auto(OrbitSettings(), navigating = true))
+        assertNull(auto(OrbitSettings(checkUpdates = true), navigating = true))
         // A build without the updater (debug, a real release, a store build) never checks.
-        assertNull(auto(OrbitSettings(), built = false))
+        assertNull(auto(OrbitSettings(checkUpdates = true), built = false))
         assertNull(OnlineAccess.of(OrbitSettings(), updater = false).updates)
         // On a test channel build, a self-hosted address is used as it is, trimmed.
-        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(updatesUrl = " https://mirror.example/update.json "), channel = "beta"))
+        assertEquals("https://mirror.example/update.json", auto(OrbitSettings(checkUpdates = true, updatesUrl = " https://mirror.example/update.json "), channel = "beta"))
     }
 
     @Test
@@ -92,10 +93,10 @@ class UpdatePolicyTest {
         // Whatever is in the settings for the session (a typed feed, blank, the test feed), the
         // official build (no channel) checks the official feed; "Check for updates" off stops it.
         for (saved in listOf("https://mirror.example/update.json", "", "  ", OrbitSettings.BETA_UPDATES_URL)) {
-            assertEquals(OrbitSettings.OFFICIAL_UPDATES_URL, auto(OrbitSettings(updatesUrl = saved), channel = ""))
+            assertEquals(OrbitSettings.OFFICIAL_UPDATES_URL, auto(OrbitSettings(checkUpdates = true, updatesUrl = saved), channel = ""))
             assertEquals(OrbitSettings.OFFICIAL_UPDATES_URL, OnlineAccess.of(OrbitSettings(updatesUrl = saved), updater = true, channel = "").updates)
             assertNull(auto(OrbitSettings(updatesUrl = saved, checkUpdates = false), channel = ""))
-            assertNull(auto(OrbitSettings(updatesUrl = saved, privateMode = true), channel = ""))
+            assertNull(auto(OrbitSettings(checkUpdates = true, updatesUrl = saved, privateMode = true), channel = ""))
         }
     }
 

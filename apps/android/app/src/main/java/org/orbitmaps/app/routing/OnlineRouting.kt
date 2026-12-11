@@ -116,10 +116,12 @@ class ValhallaHttpServer(
 }
 
 /**
- * Online routing where no downloaded region covers a route (the hybrid
- * default). [fallback] is null in Private mode or with no server set: then
- * routes outside the downloaded regions fail with a message saying what to
- * download, as before. The view model keeps it in step with the settings;
+ * Online routing where no downloaded region covers a route: only after the
+ * user tapped "Get this route online", or with "Use online routing
+ * automatically" on ([serverFor]). [fallback] is null otherwise, in Private
+ * mode and with no server set: then routes outside the downloaded regions
+ * fail with a message saying what to download, and the route sheet offers
+ * the download and the online route. The view model keeps it in step with the settings;
  * the route provider reads it on every request, so a reroute follows the
  * same rule as the first route.
  *
@@ -129,6 +131,15 @@ class ValhallaHttpServer(
 object OnlineRouting {
     @Volatile
     var fallback: RouteServer? = null
+
+    /**
+     * The server [fallback] may use (pure, unit-tested): [access]'s routing server, by itself only
+     * with "Use online routing automatically" on ([OnlineAccess.autoRouting]), else once the user
+     * tapped "Get this route online" ([asked]) for the destination on screen and its trip. None in
+     * Private mode ([OnlineAccess.routing] is null then).
+     */
+    fun serverFor(access: org.orbitmaps.app.settings.OnlineAccess, asked: Boolean): String? =
+        access.routing?.takeIf { access.autoRouting || asked }
 
     /**
      * The longest a route request to the online server may take, from connecting to

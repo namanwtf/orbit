@@ -8,14 +8,46 @@ import org.junit.Test
 
 class OnlineAccessTest {
     @Test
-    fun hybridByDefaultWithOpenServers() {
+    fun offlineFirstByDefaultWithOpenServersOnATap() {
         val d = OrbitSettings()
         assertFalse(d.privateMode)
-        val a = OnlineAccess.of(d)
-        assertEquals("https://tiles.openfreemap.org/planet", a.tiles)
+        val a = OnlineAccess.of(d, updater = true)
+        // No online map without its switch (there is no tap for the map).
+        assertNull(a.tiles)
+        // Search, routes and the update check: their servers, for a tap only.
         assertEquals("https://photon.komoot.io/api", a.search)
         assertEquals("https://valhalla1.openstreetmap.de", a.routing)
+        assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, a.updates)
+        assertFalse(a.searchAsYouType)
+        assertFalse(a.autoRouting)
+        assertFalse(a.autoUpdates)
         assertFalse(a.none)
+    }
+
+    @Test
+    fun eachSwitchOpensItsOwnServiceOnly() {
+        val map = OnlineAccess.of(OrbitSettings(onlineMap = true), updater = true)
+        assertEquals("https://tiles.openfreemap.org/planet", map.tiles)
+        assertFalse(map.searchAsYouType || map.autoRouting || map.autoUpdates)
+        val search = OnlineAccess.of(OrbitSettings(searchAsYouType = true), updater = true)
+        assertTrue(search.searchAsYouType)
+        assertNull(search.tiles)
+        assertFalse(search.autoRouting || search.autoUpdates)
+        val routing = OnlineAccess.of(OrbitSettings(autoOnlineRouting = true), updater = true)
+        assertTrue(routing.autoRouting)
+        assertFalse(routing.searchAsYouType || routing.autoUpdates)
+        val updates = OnlineAccess.of(OrbitSettings(checkUpdates = true), updater = true)
+        assertTrue(updates.autoUpdates)
+        assertFalse(updates.searchAsYouType || updates.autoRouting)
+        // A switch with no server set opens nothing.
+        assertFalse(OnlineAccess.of(OrbitSettings(searchAsYouType = true, searchUrl = "")).searchAsYouType)
+        assertNull(OnlineAccess.of(OrbitSettings(onlineMap = true, tilesUrl = " ")).tiles)
+    }
+
+    @Test
+    fun privateModeWinsOverEverySwitch() {
+        val all = OrbitSettings(privateMode = true, onlineMap = true, searchAsYouType = true, autoOnlineRouting = true, checkUpdates = true)
+        assertEquals(OnlineAccess.NONE, OnlineAccess.of(all, updater = true))
     }
 
     @Test
@@ -32,7 +64,7 @@ class OnlineAccessTest {
 
     @Test
     fun aBlankServerTurnsOffJustThatFeature() {
-        val a = OnlineAccess.of(OrbitSettings(tilesUrl = "", searchUrl = "   ", valhallaUrl = " https://route.example "))
+        val a = OnlineAccess.of(OrbitSettings(onlineMap = true, tilesUrl = "", searchUrl = "   ", valhallaUrl = " https://route.example "))
         assertNull(a.tiles)
         assertNull(a.search)
         assertEquals("https://route.example", a.routing)
@@ -58,10 +90,13 @@ class OnlineAccessTest {
     }
 
     @Test
-    fun aGlyphServerTheUserSetIsNotUsedInPrivateMode() {
+    fun aGlyphServerTheUserSetIsNotUsedInPrivateModeOrWithTheOnlineMapOff() {
         val glyphs = "https://glyphs.example/{fontstack}/{range}.pbf"
-        assertEquals(glyphs, OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs)))
-        assertEquals("", OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs, privateMode = true)))
+        assertEquals(glyphs, OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs, onlineMap = true)))
+        // Part of the online map: off with its switch (the default), so no glyph request goes online.
+        assertEquals("", OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs)))
+        assertEquals(org.orbitmaps.app.map.OrbitStyle.BUNDLED_GLYPHS, org.orbitmaps.app.map.OrbitStyle.glyphs(OnlineAccess.of(OrbitSettings()).tiles, OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs))))
+        assertEquals("", OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs, onlineMap = true, privateMode = true)))
         assertEquals("", OnlineAccess.userGlyphs(OrbitSettings()))
         // What the style is then built with: the bundled glyphs, never the user's server.
         assertEquals(
@@ -69,8 +104,8 @@ class OnlineAccessTest {
             org.orbitmaps.app.map.OrbitStyle.glyphs(null, OnlineAccess.userGlyphs(OrbitSettings(glyphsUrl = glyphs, privateMode = true))),
         )
         // The car screen restyles when Private mode turns on (its style inputs change).
-        val off = org.orbitmaps.app.car.CarStyleRules.inputs(OrbitSettings(glyphsUrl = glyphs, tilesUrl = ""), onboardingSeen = true)
-        val on = org.orbitmaps.app.car.CarStyleRules.inputs(OrbitSettings(glyphsUrl = glyphs, tilesUrl = "", privateMode = true), onboardingSeen = true)
+        val off = org.orbitmaps.app.car.CarStyleRules.inputs(OrbitSettings(glyphsUrl = glyphs, tilesUrl = "", onlineMap = true), onboardingSeen = true)
+        val on = org.orbitmaps.app.car.CarStyleRules.inputs(OrbitSettings(glyphsUrl = glyphs, tilesUrl = "", onlineMap = true, privateMode = true), onboardingSeen = true)
         assertEquals(glyphs, off.glyphsUrl)
         assertEquals("", on.glyphsUrl)
         assertTrue(off != on)

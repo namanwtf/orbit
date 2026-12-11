@@ -10,7 +10,8 @@ Download a region pack (map, place search, road features and routing tiles) once
 <li>No trackers, analytics, crash reporters or ads, and no Google Play Services.</li>
 <li>No account.</li>
 <li>Your location, routes and searches stay on the phone.</li>
-<li>The app only goes online when you ask it to: to list and download regions, to check for timetables, or to use an online routing server if you choose one in Settings (off by default). It sends nothing while you navigate with the default settings.</li>
+<li>The app stays offline unless you tap something that says it goes online: listing and downloading regions, checking for timetables or updates, Search online, or Get this route online. The online map outside your regions, online search as you type and automatic online routing are off by default and can be turned on in Settings. It sends nothing while you navigate with the default settings.</li>
+<li>Private mode turns every online feature off.</li>
 <li>Location comes from the phone's GPS only.</li>
 </ul>
 Every network call is listed in the privacy charter in the source repository.

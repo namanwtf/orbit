@@ -795,9 +795,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         engine.offlineRegions = { _packs.value.installed }
-        // Online routing outside the downloaded regions follows the settings (none in Private mode).
+        // Online routing where no offline route is possible: by itself only with "Use online routing
+        // automatically" on, else after "Get this route online" (none in Private mode; privacy/OnlinePolicy).
         viewModelScope.launch {
-            online.collect { a -> OnlineRouting.fallback = a.routing?.let { ValhallaHttpServer(it, orbit.http, userAgent) } }
+            online.collect { applyOnlineRouting() }
         }
         viewModelScope.launch {
             combine(settings, routingMode, travel) { _, _, t -> t }.collect { t -> engine.configure(routingConfig(t.mode)) }
@@ -1124,20 +1125,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the browse map last came to rest (centre and zoom), for the "Download this region?" banner. */
     val mapRest: StateFlow<org.orbitmaps.app.ui.regions.MapRest?> = _mapRest.asStateFlow()
 
-    private var regionListAsked = false
-
-    /**
-     * The region list for the download helpers when none is loaded yet:
-     * loaded once per app start, and only outside Private mode (the same
-     * packs.json for everyone; the position is not sent). In Private mode the
-     * helpers use the list only once Offline regions has loaded it.
-     */
-    fun loadRegionListForHelpers() {
-        val p = _packs.value
-        if (regionListAsked || p.manifest != null || p.loading || online.value.none || _nav.value.active) return
-        regionListAsked = true
-        refreshManifest()
-    }
+    // The download helpers (map banner, route sheet, place card) use the region list built into the app
+    // ([regionList]) until Offline regions is opened: packs.json is read only there, or on a tapped download.
 
     private val _regionBorders = MutableStateFlow<RegionBorders?>(null)
     private val bordersAsked = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1203,6 +1192,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where a route from here would start (the GPS fix, else the map centre). */
     fun routeStart(): LngLat? = origin()
 
+    private val _routeOnlineAsked = MutableStateFlow(false)
+
+    /** "Get this route online" was tapped for the destination on screen: its routes and the trip's reroutes may go online. */
+    val routeOnlineAsked: StateFlow<Boolean> = _routeOnlineAsked.asStateFlow()
+
+    /** The online routing server the route provider may ask now (routing/OnlineRouting.serverFor). */
+    private fun applyOnlineRouting() {
+        OnlineRouting.fallback = OnlineRouting.serverFor(online.value, _routeOnlineAsked.value)?.let { ValhallaHttpServer(it, orbit.http, userAgent) }
+    }
+
+    /** "Get this route online" in the route sheet: the start and destination go to the routing server, for this trip only. */
+    fun routeOnline() {
+        if (online.value.routing == null) return
+        _routeOnlineAsked.value = true
+        applyOnlineRouting()
+        requestRoutes()
+    }
+
+    /** A new destination, or the trip is over: back to offline-only routing (unless the automatic switch is on). */
+    private fun endRouteOnline() {
+        if (!_routeOnlineAsked.value) return
+        _routeOnlineAsked.value = false
+        applyOnlineRouting()
+    }
+
     /** Private mode on or off (Settings, the first-start card). On: nothing online at all. */
     fun setPrivateMode(on: Boolean) {
         updateSettings { it.copy(privateMode = on) }
@@ -1247,7 +1261,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun routingConfig(travel: TravelMode): RoutingConfig {
         val s = store.value
-        val mode = if (s.privateMode) RoutingMode.ON_DEVICE else routingMode.value
+        val always = routingMode.value == RoutingMode.ONLINE
+        val sw = org.orbitmaps.app.privacy.OnlineSwitches.of(s, alwaysOnlineRouting = always)
+        val mode = if (always && org.orbitmaps.app.privacy.OnlinePolicy.allows(org.orbitmaps.app.privacy.OnlineService.ROUTING, sw)) RoutingMode.ONLINE else RoutingMode.ON_DEVICE
         return RoutingConfig(s.valhallaUrl, Units.systemFor(s.units, java.util.Locale.getDefault().country), mode, travel.costing)
     }
 
@@ -1506,10 +1522,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Search as you type: the offline index of the active region at once,
      * with the bundled world index's places it does not answer under them
-     * ([localHits]; also in Private mode). Then, not in Private mode: outside every downloaded region the online
-     * search server, [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its
-     * hits listed under the offline ones; inside a downloaded region nothing
-     * is sent, the list offers "Search online" instead ([searchOnline]). Each
+     * ([localHits]; also in Private mode). Then, not in Private mode: the list
+     * offers "Search online" ([searchOnline]) and nothing is sent until it is
+     * tapped. Only with "Also search online as you type" on (off by default),
+     * outside every downloaded region, the online search server is asked
+     * [OnlineSearch.DEBOUNCE_MS] after the last keystroke, its hits listed
+     * under the offline ones. Each
      * keystroke cancels the previous query, online request included. A query
      * opened from a link or shared text is never sent unasked, only offered
      * (search/LinkQuery).
@@ -1557,7 +1575,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val offline = localHits(q)
             showOffline(offline)
             if (online.value.search == null || PlaceIndex.normalize(q).length < OnlineSearch.MIN_QUERY) return@launch
-            if (fromLink || OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed)) {
+            // Offline first: online only on a tap, unless "Also search online as you type" is on (privacy/OnlinePolicy).
+            if (fromLink || OnlineSearchPolicy.onTapOnly(_mapCenter.value ?: origin(), _packs.value.installed) || !online.value.searchAsYouType) {
                 _onlineSearch.value = OnlineSearchState.OFFERED
                 return@launch
             }
@@ -2020,6 +2039,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Routing -------------------------------------------------------------
 
     fun choose(place: Place) {
+        endRouteOnline()
         clearSearch()
         _routing.value = RoutingUi(destination = place)
     }
@@ -2260,6 +2280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearDestination() {
+        endRouteOnline()
         autoStartFor = null
         _stopPick.value = false
         categories.closeAlongRoute()
@@ -2491,6 +2512,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopping = true
         try {
             endTripForParking()
+            endRouteOnline()
             detourJob?.cancel()
             categories.closeAlongRoute()
             engine.stop()

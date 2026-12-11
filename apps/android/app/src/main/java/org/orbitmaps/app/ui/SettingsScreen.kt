@@ -351,8 +351,8 @@ private fun buildGroups(
                         ) { m -> vm.setRoutingMode(m) }
                         if (routingMode == RoutingMode.ON_DEVICE) {
                             Hint(
-                                "Online only outside your downloaded regions.",
-                                more = "Downloaded regions route on your phone; elsewhere the online server (in Advanced) gets your start and destination.",
+                                "On your phone; online only when you ask.",
+                                more = "Where no offline route is possible, the route sheet offers the maps to download, and Get this route online sends your start and destination to the online server (in Advanced). Privacy › Use online routing automatically does that by itself.",
                             )
                         } else {
                             Hint(
@@ -454,10 +454,12 @@ private fun buildGroups(
                     if (s.privateMode) {
                         Hint("On: only your downloaded regions, nothing online.", more = "Apart from downloads you start, nothing goes online. $never")
                     } else {
-                        Hint("Off: online map, search and routes outside your regions.", more = "Outside downloaded regions, the map, search and routes use the open servers in Advanced. $never")
+                        Hint("Off: online only when you tap something that says so, or turn on a switch below.", more = "Search online and Get this route online ask each time; the switches below let the map, search and routes go online by themselves outside your regions, to the open servers in Advanced. $never")
                     }
                 },
             )
+            // The offline-first switches, all off by default (ui/OnlineSettings, privacy/OnlinePolicy).
+            addAll(onlineSwitchEntries(s, vm))
             add(
                 SettingsEntry(listOf("Went online", "network", "requests", "servers", "log", "online", "privacy", "data")) {
                     WentOnlineRow(onWentOnline)
@@ -483,7 +485,7 @@ private fun buildGroups(
             )
         },
         Glyph.LOCK,
-        "Private mode, went online, map cache",
+        "Private mode, online switches, went online, map cache",
     )
 
     // Every release build has the updater (BuildConfig.UPDATER: official and test channel); debug builds do not.
@@ -549,7 +551,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 UrlField("Online map (TileJSON)", s.tilesUrl, placeholder = "None: only downloaded regions") { url ->
                     vm.updateSettings { it.copy(tilesUrl = url) }
                 }
-                Hint("Default: OpenFreeMap. Empty: no online map.", more = "OpenFreeMap (tiles.openfreemap.org) is open source, with no key and no tracking.")
+                Hint("Default: OpenFreeMap. Empty: no online map.", more = "OpenFreeMap (tiles.openfreemap.org) is open source, with no key and no tracking. Used only with Privacy › Online map outside downloaded regions on.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("OpenFreeMap") { vm.updateSettings { it.copy(tilesUrl = OrbitSettings.DEFAULT_TILES_URL) } }
                     Chip("None") { vm.updateSettings { it.copy(tilesUrl = "") } }
@@ -561,7 +563,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 UrlField("Online search (Photon)", s.searchUrl, placeholder = "None: offline search only") { url ->
                     vm.updateSettings { it.copy(searchUrl = url) }
                 }
-                Hint("Gets what you type and the map centre.", more = "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only.")
+                Hint("Gets what you type and the map centre.", more = "Default: photon.komoot.io (open source, OpenStreetMap data). Empty: offline search only. Asked when you tap Search online, or as you type with Privacy › Also search online as you type on.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
                     Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
@@ -576,7 +578,7 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 UrlField("Label glyphs", s.glyphsUrl, placeholder = "Bundled Noto Sans (Latin, Greek, Cyrillic)") { url ->
                     vm.updateSettings { it.copy(glyphsUrl = url) }
                 }
-                Hint("Optional, for scripts beyond the bundled set.", more = "A {fontstack}/{range} URL. Empty: the bundled glyphs, plus the online map's server.")
+                Hint("Optional, for scripts beyond the bundled set.", more = "A {fontstack}/{range} URL. Empty: the bundled glyphs, plus the online map's server. Used only with Privacy › Online map outside downloaded regions on.")
             },
         )
     }
@@ -632,14 +634,14 @@ private fun updatesEntries(s: OrbitSettings, updates: Updates, ui: UpdateUi, vm:
     add(
         SettingsEntry(listOf("Check for updates", "update", "version", "upgrade", "daily", "automatic")) {
             val colors = LocalOrbitColors.current
-            Toggle("Check for updates", s.checkUpdates) { v -> vm.updateSettings { it.copy(checkUpdates = v) } }
+            Toggle(OnlineSwitchText.UPDATES, s.checkUpdates) { v -> vm.updateSettings { it.copy(checkUpdates = v) } }
             Hint(
                 if (s.privateMode) {
                     "Private mode is on: Orbit does not check for updates."
                 } else {
-                    "At most once a day; nothing installs without your OK."
+                    "Off by default; Check now works either way."
                 },
-                more = if (s.privateMode) null else "At most once a day on open: a plain request for the public update file; nothing about you is sent, and nothing installs without your OK.",
+                more = if (s.privateMode) null else OnlineSwitchText.updatesHint(s),
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Chip(if (ui.phase == UpdatePhase.CHECKING) "Checking…" else "Check now") { updates.checkNow() }
@@ -851,7 +853,7 @@ internal fun Label(text: String) {
  * the line ends in an info mark and a tap opens the full explanation under it.
  */
 @Composable
-private fun Hint(text: String, more: String? = null) {
+internal fun Hint(text: String, more: String? = null) {
     val colors = LocalOrbitColors.current
     if (more == null) {
         Text(text, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
