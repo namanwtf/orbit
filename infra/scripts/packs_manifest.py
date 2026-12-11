@@ -4,7 +4,7 @@
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--search-index]
              [--gzip KIND]… [--xz KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
-             [--built-at ISO] --packs-dir DIR --out FILE
+             [--built-at ISO] [--keep-published KIND --published packs.json] --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
              "built_at" is the time the entry is written (the files were just
              built), or --built-at.
@@ -21,6 +21,10 @@
              --xz KIND also describes <file>.xz, an xz copy of that kind's file
              (smaller still; only for the kinds in XZ_KINDS, see "xz" below).
              --base-url gives every file (and copy) an absolute "url": URL + name.
+             --keep-published KIND (only kinds in CARRY_KINDS: transit) copies the region's
+             KIND entry from --published (the live packs.json) as it is, with its url and
+             copies, instead of a file built now: see "carried_over" below. Fails when
+             the published manifest has no such file for the region.
     merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json]
              [--applied-out FILE] ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
@@ -35,6 +39,7 @@
              --catalog (world_catalog.py build): a region the catalog has split (its id
              is the "parent" of catalog regions, not a region itself) gets
              "superseded_by", once all of its parts are in the manifest.
+             An entry's "carried_over" note is dropped (it is never published).
     validate packs.json [--files-dir DIR] [--lenient]
              Check the manifest against the contract. With --files-dir, every listed
              file found there is also checked: size, sha256 and format. --lenient: a
@@ -66,8 +71,12 @@
              files). --verify also checks every file and copy as "validate
              --files-dir" does (size, sha256, format) and leaves out a region whose
              files differ from its entry: the publish job checks each downloaded
-             batch this way before it uploads and deletes it. Exit status 1 when a
-             region was left out.
+             batch this way before it uploads and deletes it. The kinds an entry
+             lists in "carried_over" are neither checked on disk nor uploaded, and
+             keep their url: with --published they must be the published region's
+             entry for that kind exactly (else the region is left out); the
+             entries written to --entries-out-dir no longer have the note. Exit
+             status 1 when a region was left out.
 
 Contract (shared by the packs workflow and the Android/iOS apps):
 
@@ -142,6 +151,16 @@ extract URL(s) downloaded], "clip": "none" (the extract is the region) |
 true when the region's own extract could not be downloaded and another
 source covering it was used}. Ids, file names and URLs never depend on it;
 apps ignore it.
+
+"carried_over" (a build note, never in a published manifest): the kinds of
+an entry written by "entry --keep-published" whose file entry is the
+published one, copied unchanged (package-region.sh PACK_KEEP_TRANSIT: a
+region rebuilt with its published transit file as it is). That file is not
+in the build's output and is not uploaded again: the release asset its url
+names stays, and so does everything the file carries (feeds, publishers,
+attribution). "assets" checks the copy against the published manifest and
+drops the note; "merge" drops it too; "validate" refuses a manifest that
+still has one.
 
 "gzip" (optional, on any file) names a gzip-compressed copy of the file, for
 transport only: its "name" is the file's name plus ".gz", its "bytes" and
@@ -218,6 +237,8 @@ GZIP_SUFFIX = ".gz"
 # the apps store as published (search, features and routing are stored compressed from the gzip copy).
 XZ_SUFFIX = ".xz"
 XZ_KINDS = ("search-index-v2", "map", "transit", "terrain", "contours")
+# Kinds a build may carry over unchanged from the published manifest ("carried_over", entry --keep-published).
+CARRY_KINDS = ("transit",)
 # Decoder memory an xz copy may need (the apps refuse more): an LZMA2 dictionary of up to 8 MiB.
 XZ_MEMLIMIT = 16 * 1024 * 1024
 # Must list every kind build_features_index.py writes (test_packs_manifest checks it).
@@ -332,6 +353,13 @@ def cmd_entry(a):
             for d in file_and_copies(f):
                 if d:
                     d["url"] = base + d["name"]
+    carried = []
+    if a.keep_published:
+        for kind, f in carried_files(a.published, a.id, a.keep_published, files).items():
+            files[kind] = f
+            carried.append(kind)
+            print(f"{a.id}: {kind} kept as published: {f['name']}, {f['bytes']} B, sha256 {f['sha256'][:12]}…",
+                  file=sys.stderr)
     path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
     countries = a.countries.split() if a.countries else []
     source = None
@@ -353,6 +381,7 @@ def cmd_entry(a):
         "version": a.version,
         "built_at": a.built_at or utc_now(),
         "files": files,
+        **({"carried_over": carried} if carried else {}),
     }
     errors = check_region(entry)
     if errors:
@@ -361,6 +390,34 @@ def cmd_entry(a):
     total = sum(f["bytes"] for f in files.values())
     print(f"{a.id}: {len(files)} files, {total / 1e6:.1f} MB stored, {download_bytes(entry) / 1e6:.1f} MB"
           f" to download → {a.out}", file=sys.stderr)
+
+
+def carried_files(published_path, rid, kinds, built):
+    """{kind: the published region's file entry} for --keep-published, copied as it is (url, gzip
+    and xz copies included). Exits with an error when a kind cannot be carried: not in CARRY_KINDS,
+    also built now, or not in the published manifest for the region."""
+    if not published_path:
+        sys.exit("--keep-published needs --published (the published packs.json)")
+    try:
+        manifest = load_json(published_path)
+    except (OSError, ValueError) as e:
+        sys.exit(f"--keep-published: cannot read the published manifest {published_path}: {e}")
+    regions = manifest.get("regions") if isinstance(manifest, dict) else None
+    region = next((r for r in regions if isinstance(r, dict) and r.get("id") == rid), None) \
+        if isinstance(regions, list) else None
+    out = {}
+    for kind in kinds:
+        if kind not in CARRY_KINDS:
+            sys.exit(f"--keep-published {kind}: only {', '.join(CARRY_KINDS)} can be kept as published")
+        if kind in built:
+            sys.exit(f"--keep-published {kind}: the {kind} file is also built now (keep one or the other)")
+        files = region.get("files") if isinstance(region, dict) else None
+        f = files.get(kind) if isinstance(files, dict) else None
+        if not isinstance(f, dict):
+            sys.exit(f"--keep-published {kind}: the published manifest {published_path} has no {kind} file "
+                     f"for {rid}, so there is none to keep")
+        out[kind] = json.loads(json.dumps(f))
+    return out
 
 
 def file_and_copies(f):
@@ -446,6 +503,8 @@ def cmd_merge(a):
         errors = check_region(entry)
         if errors:
             sys.exit(f"{path}:\n" + "\n".join(errors))
+        # A build note (files kept as published); the manifest never lists it.
+        entry.pop("carried_over", None)
         old = regions.get(entry["id"])
         if old is not None and build_key(old) > build_key(entry):
             # An earlier run published again (publish_run), or an overlapping scope that finished
@@ -641,6 +700,8 @@ def check_manifest(m, lenient=()):
     for r in regions:
         rid = r.get("id") if isinstance(r, dict) else None
         errors += readable_errors(r) if isinstance(rid, str) and rid in lenient else check_region(r)
+        if isinstance(r, dict) and "carried_over" in r:
+            errors.append(f"region {rid!r}: carried_over is a build note, never part of a manifest")
         if rid in seen:
             errors.append(f"duplicate region id {rid}")
         seen.add(rid)
@@ -726,6 +787,11 @@ def check_region(r):
             if kind not in XZ_KINDS:
                 errors.append(p + f"files.{kind}.xz: only {', '.join(XZ_KINDS)} may have an xz copy")
             errors += check_variant(p + f"files.{kind}.xz", f["xz"], pattern.format(id=rid) + XZ_SUFFIX)
+    if "carried_over" in r:
+        co = r["carried_over"]
+        if not (isinstance(co, list) and co and all(isinstance(k, str) and k in CARRY_KINDS and k in files for k in co)
+                and len(set(co)) == len(co)):
+            errors.append(p + f"carried_over must list kinds of {', '.join(CARRY_KINDS)} the region has (got {co!r})")
     return errors
 
 
@@ -824,9 +890,11 @@ def cmd_assets(a):
     if a.content_names and not (a.download_base and a.entries_out_dir):
         sys.exit("--content-names needs --download-base and --entries-out-dir")
     published = {}
+    published_read = False
     if a.published:
         try:
             published = {r["id"]: r for r in load_json(a.published)["regions"] if isinstance(r, dict) and "id" in r}
+            published_read = True
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"warning: --published {a.published}: {e}; no region skipped as older", file=sys.stderr)
     download_base = a.download_base if a.download_base.endswith("/") else a.download_base + "/"
@@ -840,8 +908,19 @@ def cmd_assets(a):
             print(f"{entry['id']}: skipped ({describe_build(entry)}): the published entry is newer "
                   f"({describe_build(old)})", file=sys.stderr)
             continue
+        carried = carried_kinds(entry) if not problems else set()
+        if carried:
+            if a.published and not published_read:
+                problems.append(f"{', '.join(sorted(carried))} is kept as published, but {a.published} could not "
+                                "be read to check it")
+            else:
+                problems += carried_problems(entry, carried, published if a.published else None, a.published)
         if not problems:
-            for f in entry["files"].values():
+            for kind, f in entry["files"].items():
+                if kind in carried:
+                    print(f"{entry['id']}: {kind} kept as published ({f['name']}, sha256 {f['sha256'][:12]}…): "
+                          "not uploaded", file=sys.stderr)
+                    continue
                 for d in file_and_copies(f):
                     local = os.path.join(a.files_dir, d["name"])
                     if not os.path.isfile(local):
@@ -868,7 +947,7 @@ def cmd_assets(a):
                         d["url"] = folder + asset
                     files.append((release, local, asset, d["sha256"]))
         if not problems and a.verify:
-            problems += verify_files(entry, a.files_dir)
+            problems += verify_files(entry, a.files_dir, skip=carried)
         if not problems and a.content_names:
             problems += check_region(entry)
         if problems:
@@ -877,6 +956,7 @@ def cmd_assets(a):
         if a.entries_out_dir:
             os.makedirs(a.entries_out_dir, exist_ok=True)
             out = os.path.join(a.entries_out_dir, os.path.basename(path))
+            entry.pop("carried_over", None)
             write_json(out, entry)
             path = out
         kept.append(path)
@@ -893,11 +973,41 @@ def cmd_assets(a):
         sys.exit(1)
 
 
-def verify_files(entry, files_dir):
+def carried_kinds(entry):
+    """The kinds a built entry keeps as published ("carried_over"; check_region has checked it)."""
+    return set(entry.get("carried_over") or ())
+
+
+def carried_problems(entry, kinds, published, published_path):
+    """Why a built entry's carried-over files cannot go out as they are: with the published manifest
+    (`published`: {id: region}), each must be the published region's entry for its kind exactly, the
+    same file (sha256, bytes) at the same url with the same copies. Without one there is nothing to
+    compare with here; the manifest step checks that the asset is in its release."""
+    if published is None:
+        return []
+    old = published.get(entry["id"])
+    problems = []
+    for kind in sorted(kinds):
+        mine = entry["files"][kind]
+        theirs = ((old or {}).get("files") or {}).get(kind)
+        if theirs is None:
+            problems.append(f"{kind} is kept as published, but {published_path} has no {kind} file for "
+                            f"{entry['id']} any more")
+        elif theirs != mine:
+            problems.append(f"{kind} is kept as published, but it is not the published one: built with "
+                            f"sha256 {mine.get('sha256')} ({mine.get('url', mine.get('name'))}), {published_path} "
+                            f"has {theirs.get('sha256')} ({theirs.get('url', theirs.get('name'))})")
+    return problems
+
+
+def verify_files(entry, files_dir, skip=()):
     """Every file and gzip or xz copy of a region entry, checked against the entry
-    (size, sha256, format), as "validate --files-dir" checks a manifest."""
+    (size, sha256, format), as "validate --files-dir" checks a manifest. Kinds in
+    `skip` (kept as published, not in files_dir) are not checked."""
     errors = []
     for kind, f in entry["files"].items():
+        if kind in skip:
+            continue
         path = os.path.join(files_dir, f["name"])
         errors += [f"{f['name']}: {e}" for e in check_file(kind, f, path, entry["id"])]
         if f.get("gzip"):
@@ -1245,6 +1355,9 @@ def main():
     e.add_argument("--source-clip", choices=SOURCE_CLIPS, help="how the region was cut out of it")
     e.add_argument("--source-fallback", action="store_true", help="the region's own extract was not available")
     e.add_argument("--built-at", default="", help="when the files were built, YYYY-MM-DDTHH:MM:SSZ (default: now)")
+    e.add_argument("--keep-published", action="append", default=[], choices=CARRY_KINDS, metavar="KIND",
+                   help="copy the region's KIND entry from --published as it is (repeatable; transit)")
+    e.add_argument("--published", default="", help="the published packs.json (for --keep-published)")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")
