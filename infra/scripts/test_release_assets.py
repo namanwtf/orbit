@@ -467,13 +467,25 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertIn("not removing old region files", log)
         self.assertEqual(len(f.names("packs-africa")), 4)
 
+    def test_xz_copies_are_region_files(self):
+        """prune looks at .xz copies too (a superseded one goes; one a manifest names stays)."""
+        for name in ("kenya-search-v2.bin.xz", "kenya-search-v2-0123456789ab.bin.xz", "kenya-search-v2.bin.gz"):
+            self.assertRegex(name, ra.PACK_ASSET_RE)
+        self.assertNotRegex("kenya-search-v2.bin.zst", ra.PACK_ASSET_RE)
+
     def test_file_assets(self):
         r = self.region("kenya", "packs-africa", {"map": ("kenya.pmtiles", b"k")})
         r["files"]["routing"] = {"name": "kenya-valhalla.tar", "sha256": "a" * 64,
                                  "gzip": {"name": "kenya-valhalla.tar.gz", "sha256": "b" * 64,
                                           "url": "https://github.com/O/R/releases/download/packs-africa/x.tar.gz"}}
         r["files"]["search"] = {"name": "kenya-search.json", "url": "https://example.org/kenya-search.json"}
+        r["files"]["search-index-v2"] = {"name": "kenya-search-v2.bin", "sha256": "c" * 64,
+                                         "gzip": {"name": "kenya-search-v2.bin.gz", "sha256": "d" * 64},
+                                         "xz": {"name": "kenya-search-v2.bin.xz", "sha256": "e" * 64}}
         refs = ra.file_assets(r, REPO, "packs-latest")
+        # Both transport copies are named, so prune keeps them.
+        self.assertIn(("packs-latest", "kenya-search-v2.bin.gz", "d" * 64), refs)
+        self.assertIn(("packs-latest", "kenya-search-v2.bin.xz", "e" * 64), refs)
         self.assertIn(("packs-latest", "kenya-valhalla.tar", "a" * 64), refs)
         self.assertIn(("packs-africa", "x.tar.gz", "b" * 64), refs)  # owner/repo compared without case
         self.assertIn(None, refs)  # another host

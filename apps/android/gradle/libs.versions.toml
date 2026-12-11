@@ -11,6 +11,8 @@ junit = "4.13.2"
 orgJson = "20260814"
 desugar = "2.1.5"
 okhttp = "5.3.2"
+# Decoder for the xz copies of region pack files (XZ for Java, 0BSD): tukaani.org/xz/java.html
+xz = "1.10"
 # On-device routing: Valhalla built for Android (MIT), github.com/Rallista/valhalla-mobile
 valhallaMobile = "0.6.6"
 androidxTestRunner = "1.7.0"
@@ -35,6 +37,7 @@ ferrostar-core = { module = "com.stadiamaps.ferrostar:core", version.ref = "ferr
 junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+xz = { module = "org.tukaani:xz", version.ref = "xz" }
 valhalla-mobile = { module = "io.github.rallista:valhalla-mobile", version.ref = "valhallaMobile" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }

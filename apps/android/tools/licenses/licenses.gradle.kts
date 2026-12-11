@@ -120,7 +120,7 @@ fun jsonString(s: String?): String = Json.str(s)
 
 /** SPDX-style ids whose full text is in src/main/assets/licenses/<id>.txt. Keep in sync with the assets. */
 val bundledTexts = setOf(
-    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "OFL-1.1", "GPL-2.0-with-classpath-exception",
+    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "OFL-1.1", "GPL-2.0-with-classpath-exception",
 )
 
 /**
@@ -140,6 +140,8 @@ fun spdxOf(name: String?, url: String?): String? {
             "apache.org/licenses/license-2.0" in u || u.endsWith("opensource.org/licenses/apache-2.0") -> "Apache-2.0"
         n == "mit" || n == "mit license" || n == "the mit license" ||
             "opensource.org/licenses/mit" in u || "mit-license.org" in u -> "MIT"
+        n == "0bsd" || nameHas("zero-clause bsd") || nameHas("bsd zero clause") ||
+            u.endsWith("opensource.org/licenses/0bsd") || "spdx.org/licenses/0bsd" in u -> "0BSD"
         n == "bsd-2-clause" || nameHas("bsd", "2-clause") || nameHas("simplified bsd") ||
             "bsd-2-clause" in u -> "BSD-2-Clause"
         n == "bsd-3-clause" || nameHas("bsd", "3-clause") || nameHas("new bsd") || nameHas("revised bsd") ||

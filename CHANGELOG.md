@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Offline search downloads are smaller again once your region is updated: Amsterdam's is 8.5 MB instead of 10.4 MB, Tokyo's 9.7 MB instead of 12.9 MB. The search file on your phone and searching are unchanged. (2026-12-11)
+
 ### Fixed
 - Region pack builds: the search index writer is built and the published pack list is read once per run, instead of in every region job, so large runs no longer fail on download limits ("too many requests") or plan against a missing pack list. (2026-12-10)
 - Region pack builds keep the search index writer's build downloads between runs, so a busy download server no longer stops a run before it starts. (2026-12-10)

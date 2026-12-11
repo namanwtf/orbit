@@ -151,7 +151,10 @@ structure comes out as it does from the file.
 - **Size.** Amsterdam's index is 19.7 MB (version 1: 46.9 MB; the JSON: 57 MB), Delhi NCR's
   8.4 MB (version 1: 18.4 MB). Most of the saving is in not repeating what the index already has:
   rows are read from their entries, attribute combinations and names are kept once, and columns
-  are bit-packed. It is published gzipped (10.4 MB for Amsterdam) and stored plain on the phone.
+  are bit-packed. It is published with a gzip copy (10.4 MB for Amsterdam) and an xz copy (8.5 MB,
+  `<region>-search-v2.bin.xz`, which apps that know it download instead; `infra/README.md`, "Pack
+  size"), and stored plain on the phone: the download is decompressed once, as it streams in, into
+  exactly this file.
 - **No checksum over the data.** Checking the file on every open would read all of it, which is
   what the format avoids; downloads are checked against the manifest's SHA-256, the header has a
   CRC, every read is bounds-checked, and a failure marks the region for an update.

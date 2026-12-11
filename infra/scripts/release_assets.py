@@ -27,7 +27,7 @@ through the GitHub REST API (gh api). Standard library only.
             directly. Checks that NAME is there with FILE's sha256 at the end;
             exit 1 otherwise.
     present --out-entries FILE ENTRY.json…
-            Check that every file and gzip copy of each entry is in its release
+            Check that every file and gzip or xz copy of each entry is in its release
             (the asset its url names, with the entry's sha256). An entry with a
             missing file is left out with an error: it keeps its published
             entry. Exit 3 when one was left out.
@@ -36,7 +36,7 @@ through the GitHub REST API (gh api). Standard library only.
             Delete region files no manifest given with --keep refers to: in the
             releases those manifests use, the assets shaped like region files
             (never packs.json, packs.json.gz, region-index.json) that no
-            region's file or gzip copy names (its url, or its name next to the
+            region's file or copy names (its url, or its name next to the
             manifest in TAG), uploaded more than --min-age-hours ago (so files
             of a publish still running are never touched). The publish job
             keeps the manifest it just published and the one it replaced, so a
@@ -61,8 +61,8 @@ import tempfile
 import time
 
 ASSET_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)$")
-# Region files (packs_manifest.py FILES/OPTIONAL_FILES, their .gz copies, plain or content_name).
-PACK_ASSET_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pmtiles|json|tar|bin)(?:\.gz)?$")
+# Region files (packs_manifest.py FILES/OPTIONAL_FILES, their .gz and .xz copies, plain or content_name).
+PACK_ASSET_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pmtiles|json|tar|bin)(?:\.gz|\.xz)?$")
 # Never deleted by prune, whatever references them.
 PROTECTED = {"packs.json", "packs.json.gz", "region-index.json"}
 HTTP_STATUS_RE = re.compile(r"\(HTTP (\d{3})\)")
@@ -380,12 +380,12 @@ def cmd_put(gh, a):
 # --- references --------------------------------------------------------------
 
 def file_assets(region, repo, default_release):
-    """(release, asset name, sha256) of every file and gzip copy of a manifest region: from its url
+    """(release, asset name, sha256) of every file and gzip or xz copy of a manifest region: from its url
     (a release download URL of `repo`), else its name next to the manifest. Other hosts: None."""
     out = []
     files = region.get("files") if isinstance(region, dict) else None
     for f in (files.values() if isinstance(files, dict) else []):
-        for d in (f, f.get("gzip") if isinstance(f, dict) else None):
+        for d in (f, *((f.get("gzip"), f.get("xz")) if isinstance(f, dict) else ())):
             if not isinstance(d, dict) or not isinstance(d.get("name"), str):
                 continue
             url = d.get("url")

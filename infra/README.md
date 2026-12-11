@@ -177,6 +177,7 @@ Output in `infra/data/packs/`, laid out like the release:
 | `<id>.region.json` | This region's manifest entry (CI merges these) |
 | `packs.json` | Manifest of every region packaged here |
 | `<file>.gz` | gzip copy of a file, for a smaller download: by default of `-search.json`, `-search-v2.bin`, `-features.json` and `-valhalla.tar` (`PACK_GZIP`, see [Pack size](#pack-size)). Apps decompress it while it downloads to check it; the Android app then keeps search and features as the `.gz` copy and the routing tiles as a folder of compressed tiles (see [Pack size](#pack-size)) |
+| `<file>.xz` | xz copy of a file the apps store as published, smaller than its `.gz`: by default of `-search-v2.bin` only (`PACK_XZ`, see [Pack size](#pack-size)). Apps that know it download it instead of the `.gz` and decompress it into the plain file while it downloads; the phone keeps and opens the same `-search-v2.bin` as before |
 
 `package-region.sh` runs the region pipeline first where needed (`BUILD=auto`,
 the default: a step runs only when its output is missing or older than its
@@ -222,12 +223,23 @@ checked by `packs_manifest.py validate`):
   library); older apps ignore it and download the plain file, which is always
   published too. Release assets are served without `Content-Encoding`, so the
   compression has to be a separate file.
+- `xz` (optional, only on `map`, `transit`, `search-index-v2`, `terrain`,
+  `contours`: the files the apps store uncompressed): an xz copy,
+  `<name>.xz`, described like `gzip`. One `.xz` stream (LZMA2) that decodes
+  within 16 MiB (`package-region.sh` uses an 8 MiB dictionary, about 9 MiB to
+  decode; `validate` refuses a copy that needs more). Apps that know the
+  field download it instead of the `gzip` copy and decompress it as it
+  streams in into the plain file, checked against the file's own `bytes` and
+  `sha256` (Android: XZ for Java, 0BSD). Older apps ignore it and keep
+  downloading the `gzip` copy, which stays published. Search, features and
+  routing get none: the app keeps them compressed in a form made from their
+  gzip copy.
 - `validate --files-dir` also opens each file: PMTiles v3 header, index
   shapes, the Valhalla tar layout, and for transit the ORTP v1 header, its
   section directory, the sections the router needs and a `META` section
-  naming the same region. A `.gz` copy found there is checked against its own
-  size and checksum and must decompress to exactly the listed file.
-- `url` (optional, on any file **and** on its `gzip` copy): the absolute
+  naming the same region. A `.gz` or `.xz` copy found there is checked against
+  its own size and checksum and must decompress to exactly the listed file.
+- `url` (optional, on any file **and** on its `gzip` and `xz` copies): the absolute
   `https://` (or `http://`) URL to download that file from. See
   [File URLs](#file-urls-for-the-apps) below.
 - `continent`, `parent`, `path`, `countries` (optional, world-catalog
@@ -299,8 +311,8 @@ region; for files that do not sit next to it, the entry says where they are:
 - For each file `F` of a region (`files.map`, `files.search`, …) the app
   downloads from `F.url` when present, otherwise from
   `<manifest base URL> + "/" + F.name` (today: `PackStore.join(baseUrl, F.name)`).
-- For its gzip copy `G = F.gzip`: from `G.url` when present, otherwise from
-  `<manifest base URL> + "/" + G.name`.
+- For its gzip copy `G = F.gzip` (and its xz copy `F.xz` alike): from `G.url`
+  when present, otherwise from `<manifest base URL> + "/" + G.name`.
 - `F.name` stays what it was: the bare file name, unique per region, under
   which the app stores the file; `bytes` and `sha256` are checked exactly as
   before. A `url` ends with `"/" + name`, or with `"/" +` the file's content
@@ -607,7 +619,8 @@ use.
 | `MAP_PLANETILER_FLAGS` | `--exclude-ids=true --boundary-country-names=false` | No style reads feature ids or the country codes beside borders (`adm0_l`/`adm0_r`). −8.4 % of Planetiler's output on Noord-Holland; nothing more once slimmed (the slim step drops both too), but Planetiler then writes and merges less |
 | `MAP_EXCLUDE_LAYERS` | `aeroway,aerodrome_label` | OpenMapTiles layers left out of the tiles: the ones no Orbit style draws (checked: `map_layers.py` lists the `source-layer`s of the Android styles and the web style, test files aside, and `build-pmtiles.sh` stops if an excluded layer is drawn). POIs are kept since the styles draw them (see [Pack size](#pack-size)); the styles now draw peaks (`mountain_peak`, name and height) and house numbers from zoom 17, so those are kept (house numbers add about a quarter to a dense city). Empty keeps all layers. |
 | `PACK_VALHALLA_CONFIG_ARGS` | `--mjolnir-data-processing-build-bounding-circles False` | Extra `valhalla_build_config` flags for pack routing tiles (not the dev tileset). Edge bounding circles only speed up the search for edges near a location; routes are identical without them. |
-| `PACK_GZIP` | `search features routing` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
+| `PACK_GZIP` | `search features routing search-index-v2` | Kinds published with a `.gz` copy (`PACK_GZIP_LEVEL` 9). A copy saving less than `PACK_GZIP_MIN_SAVING` (10 %) is not published. |
+| `PACK_XZ` | `search-index-v2` | Kinds (of `map transit search-index-v2`) also published with an `.xz` copy (`xz -9e`, 8 MiB dictionary), which apps that know it download instead of the `.gz`. A copy not at least `PACK_XZ_MIN_SAVING` (5 %) smaller than the `.gz` (or the file) is not published. Measured below. |
 
 With `BUILD=auto`, a change of the map settings (layers, flags, tolerance,
 slim mode and rules) or of the routing flags rebuilds the tiles (the
@@ -649,6 +662,36 @@ Routing after = the split folder's file bytes (Amsterdam 6 tiles, the largest
 regions of `packs.json` (estimate from the copies' sizes): 96 regions fit in
 50 MB as published, 175 compact. Below 50 MB for a region like Delhi NCR
 would take dropping routing data (which changes routes) or a smaller map.
+
+**Download of the binary search index**, gzip and xz copies of the published
+`-search-v2.bin` files (packs-latest, 2026-12-11; bytes; xz 5.4 `-9e -T1`
+with an 8 MiB dictionary, as `package-region.sh` makes it; the old
+`-search.json.gz` for comparison):
+
+| Region | `-search-v2.bin` | `.gz` (gzip -9) | `.xz` | xz vs gz | old `-search.json.gz` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Amsterdam | 19,722,760 | 10,357,858 | 8,504,080 | −17.9 % | 7,137,906 |
+| Tokyo | 26,364,784 | 12,885,841 | 9,674,612 | −24.9 % | 7,214,032 |
+| São Paulo | 21,780,000 | 10,907,126 | 8,487,540 | −22.2 % | 6,539,334 |
+| Mexico City | 13,203,048 | 6,792,507 | 5,323,416 | −21.6 % | 4,118,649 |
+| Shenzhen | 9,073,616 | 4,453,468 | 3,412,804 | −23.4 % | 2,283,212 |
+| Nairobi | 3,587,880 | 1,879,559 | 1,462,988 | −22.2 % | 887,071 |
+
+Other codecs tried on the same files: `zstd -19 --long` (and `--ultra -22`)
+10-12 % over xz, `brotli -q 11 -w 24` 3-6 % over xz; xz with a delta filter
+or other `lc`/`lp`/`pb` settings was larger; a 64 MiB dictionary saves under
+0.1 %. The index stays above the old JSON download: it holds what the phone
+used to build from the JSON (word lists, postings, typo trees), and that is
+not redundancy a compressor can remove. Reordering its sections (the reader
+finds them through the section table) changed the xz copy by under 1.5 %, so
+the writer is unchanged. Decoding on a desktop JVM (XZ for Java 1.10,
+SHA-256 included): Amsterdam 0.63 s, Tokyo 0.70 s, Nairobi 0.11 s, in about
+10 MB of heap; a phone takes a few times longer, once per download, while the
+file streams in. Other Amsterdam files (gzip -9 → xz): the map 18.50 → 18.50
+MB (tiles are compressed already), transit 0.73 → 0.72 MB, features 0.21 →
+0.16 MB, routing tar 15.36 → 10.42 MB (−32 %; not used yet: the app splits
+the routing tar into gzip tiles while its gzip copy downloads, and features
+are kept as their gzip copy).
 
 **Before / after** on a 4-CPU sandbox, from the same OSM clips
 (openstreetmap.fr extracts downloaded 2026-11-28, Valhalla 3.9.3, Planetiler

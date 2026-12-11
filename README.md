@@ -221,7 +221,8 @@ installed all of them):
 | **Kenya**: the country, plus a Nairobi city pack | 2 | 299 MB; Nairobi 20 MB |
 
 Download sizes are the map, the gzip copies of search, road features and
-routing tiles, from the manifest; timetables are a separate, small download.
+routing tiles (the xz copy of the binary search index once a region is
+rebuilt with one), from the manifest; timetables are a separate, small download.
 The ten regions that were re-cut (the Netherlands, Mexico, Brazil's Nordeste,
 Sudeste and Sul, India's Central, Northern, Eastern, Western and Southern
 Zones, and Japan's Kantō and Chubu) stay in the manifest marked as replaced by
