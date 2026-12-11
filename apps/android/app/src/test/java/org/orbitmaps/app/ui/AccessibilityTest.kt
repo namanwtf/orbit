@@ -92,6 +92,18 @@ class HudAnnouncerTest {
     }
 
     @Test
+    fun inAlertsOnlyTheStepsAreAnnouncedButNotTheCameraTheVoiceSays() {
+        val a = HudAnnouncer()
+        a.update(Step("Turn left", "A", 2_000.0, "300 m"), false, "400 m", voiceSpeaks = false, voiceSaysCameras = true)
+        assertEquals(1, a.count)
+        assertEquals("Turn left, A, in 300 m", a.text)
+        // Muted: the voice says no camera either, so the live region does.
+        val m = HudAnnouncer()
+        m.update(Step("Turn left", "A", 2_000.0, "300 m"), false, "400 m", voiceSpeaks = false, voiceSaysCameras = false)
+        assertEquals("Turn left, A, in 300 m. Speed camera ahead, in 400 m", m.text)
+    }
+
+    @Test
     fun nothingIsSaidBeforeTheFirstStep() {
         val a = HudAnnouncer()
         assertNull(a.update(null, false, null))

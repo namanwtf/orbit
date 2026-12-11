@@ -29,6 +29,7 @@ import org.orbitmaps.app.drive.NotificationThrottle
 import org.orbitmaps.app.nav.GuidanceNotice
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.nav.NavigationServiceManager
+import org.orbitmaps.app.nav.SoundMode
 import org.orbitmaps.app.ui.LruMemo
 import org.orbitmaps.app.ui.ManeuverPainter
 import org.orbitmaps.app.ui.NotificationTile
@@ -68,8 +69,8 @@ class NavigationService : Service() {
         val free = DriveNotices.free.value
         val firstCard = free ?: NotificationCards.starting(getString(R.string.navigating), NavigationServiceManager.destinationName)
         lastCard = firstCard
-        // The Mute label of the first card is already right: no second post for it.
-        shownMuted = OrbitApp.instance.navigation.muted
+        // The sound action's label of the first card is already right: no second post for it.
+        shownSound = OrbitApp.instance.navigation.soundMode
         val first = build(firstCard, null)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
@@ -97,10 +98,10 @@ class NavigationService : Service() {
             DriveNotices.free.collect { card -> if (card != null) post(nm, card, null) }
         }
         scope.launch {
-            // Muted or unmuted (here, on the phone's HUD or the car screen): the action's label follows at once.
-            OrbitApp.instance.navigation.mutedState.collect { muted ->
-                if (muted == shownMuted) return@collect
-                shownMuted = muted
+            // Sound mode changed (here, on the phone's HUD or the car screen): the action's label follows at once.
+            OrbitApp.instance.navigation.soundModeState.collect { mode ->
+                if (mode == shownSound) return@collect
+                shownSound = mode
                 val card = lastCard ?: return@collect
                 nm.notify(NOTIFICATION_ID, build(card, lastManeuver))
             }
@@ -114,9 +115,9 @@ class NavigationService : Service() {
             DriveNotices.requestStop()
             stopSelf()
         } else if (intent?.action == ACTION_MUTE) {
-            // The same voice mute as the HUD's and the car screen's button.
+            // The same cycle as the HUD's and the car screen's button: Voice → Alerts only → Mute → Voice.
             val engine = OrbitApp.instance.navigation
-            engine.muted = !engine.muted
+            engine.soundMode = engine.soundMode.next
         }
         // A recreated service would have no session to show.
         return START_NOT_STICKY
@@ -136,10 +137,10 @@ class NavigationService : Service() {
         nm.notify(NOTIFICATION_ID, build(card, maneuver))
     }
 
-    /** The card last posted, posted again when only the Mute action's label changes. */
+    /** The card last posted, posted again when only the sound action's label changes. */
     private var lastCard: NotificationCard? = null
     private var lastManeuver: Maneuver? = null
-    private var shownMuted: Boolean? = null
+    private var shownSound: SoundMode? = null
 
     private fun turnCard(n: GuidanceNotice): NotificationCard {
         val units = OrbitApp.instance.units()
@@ -184,7 +185,7 @@ class NavigationService : Service() {
             Intent(this, NavigationService::class.java).setAction(ACTION_MUTE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val muted = OrbitApp.instance.navigation.muted
+        val sound = OrbitApp.instance.navigation.soundMode
         val free = DriveNotices.free.value != null
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_orbit)
@@ -195,7 +196,7 @@ class NavigationService : Service() {
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setVisibility(visibility)
             .setContentIntent(open)
-            .addAction(0, getString(muteLabel(muted)), mute)
+            .addAction(0, getString(soundLabel(sound)), mute)
             .addAction(0, getString(if (free) R.string.stop_drive else R.string.end_navigation), stop)
             .setContentTitle(card.title)
         publicVersion?.let { b.setPublicVersion(it) }
@@ -243,7 +244,14 @@ class NavigationService : Service() {
         var running: Boolean = false
             private set
 
-        /** The voice action says what a tap does: Mute while the voice speaks, Unmute while muted. */
-        fun muteLabel(muted: Boolean): Int = if (muted) R.string.voice_unmute else R.string.voice_mute
+        /**
+         * The sound action says what a tap does, the next step of the speaker button's cycle: Alerts only
+         * while the voice speaks, Mute in Alerts only, Unmute (back to Voice) while muted.
+         */
+        fun soundLabel(mode: SoundMode): Int = when (mode.next) {
+            SoundMode.ALERTS -> R.string.voice_alerts_only
+            SoundMode.MUTE -> R.string.voice_mute
+            SoundMode.VOICE -> R.string.voice_unmute
+        }
     }
 }

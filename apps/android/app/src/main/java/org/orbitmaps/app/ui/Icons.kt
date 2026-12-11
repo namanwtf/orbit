@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.nav.Maneuver
 
 /** The few UI glyphs Orbit needs, drawn with paths (no icon library in the APK). */
-enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, EMERGENCY, DRIVE, MORE, TUNE, CHEVRON_DOWN, MAP, LOCK, INFO, UPDATE }
+enum class Glyph { SEARCH, CLOSE, SETTINGS, PACKS, LOCATE, VOLUME, MUTED, VOLUME_ALERTS, PLAY, BACK, ROUTE, TRASH, CHECK, CAMERA, SATELLITE, TOLL, SERVICES, PARKING, OVERVIEW, LIGHTS, FLAG, HOTEL, TRACK, SHARE, STOP, PLUS, MINUS, EMERGENCY, DRIVE, MORE, TUNE, CHEVRON_DOWN, MAP, LOCK, INFO, UPDATE }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
@@ -63,11 +63,15 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
             drawCircle(c, 2.2f, Offset(12f, 12f))
             path { moveTo(12f, 2f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 22f); moveTo(2f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(22f, 12f) }
         }
-        Glyph.VOLUME, Glyph.MUTED -> {
+        Glyph.VOLUME, Glyph.MUTED, Glyph.VOLUME_ALERTS -> {
             drawPath(Path().apply { moveTo(4f, 9.5f); lineTo(8f, 9.5f); lineTo(13f, 5f); lineTo(13f, 19f); lineTo(8f, 14.5f); lineTo(4f, 14.5f); close() }, c, style = st)
             if (g == Glyph.VOLUME) {
                 path { moveTo(16.5f, 9f); quadraticTo(18.5f, 12f, 16.5f, 15f) }
                 path { moveTo(19f, 6.5f); quadraticTo(22.5f, 12f, 19f, 17.5f) }
+            } else if (g == Glyph.VOLUME_ALERTS) {
+                // Alerts only: the speaker with a "!" (warnings still sound, the talking does not).
+                path { moveTo(18.5f, 7f); lineTo(18.5f, 13f) }
+                drawCircle(c, 1.3f, Offset(18.5f, 16.8f))
             } else {
                 path { moveTo(16f, 9f); lineTo(22f, 15f); moveTo(22f, 9f); lineTo(16f, 15f) }
             }
