@@ -85,6 +85,9 @@ class MapGate {
 
         /** Where the driven part ends and the see-through route starts, under the car (MapController.setTrail). */
         const val ROUTE_AHEAD = "route-ahead"
+
+        /** The route's one colour while navigating (map/RouteInk), after the trip's route changes travel mode. */
+        const val ROUTE_INK = "route-ink"
         const val TRANSIT = "transit"
         fun source(id: String) = "source:$id"
     }

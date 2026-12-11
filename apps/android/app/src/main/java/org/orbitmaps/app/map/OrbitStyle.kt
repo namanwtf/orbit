@@ -127,6 +127,15 @@ object OrbitStyle {
     /** The layers that draw the route's line itself (its colour, on any level): what a route on screen is. */
     val ROUTE_LINE_IDS: List<String> = listOf(ROUTE, ROUTE_PIECES, ROUTE_TUNNEL, ROUTE_RAISED, ROUTE_BRIDGE)
 
+    /** The route's rims, on every level: white by day while navigating ([RouteInk]), else [routeCasing]. */
+    val CASING_IDS: List<String> = listOf("$ROUTE-casing", ROUTE_RAISED_CASING, ROUTE_BRIDGE_CASING, ROUTE_TUNNEL_CASING)
+
+    /** The layers drawn in each piece's own colour ([PIECE_COLOR]); in the one route colour while navigating ([RouteInk]). */
+    val PIECE_IDS: List<String> = listOf(ROUTE_PIECES, ROUTE_BRIDGE, ROUTE_TUNNEL, ROUTE_XRAY)
+
+    /** A piece's own colour (its speed colour), as the style draws it. */
+    val PIECE_COLOR: String = """["get","${RouteLevels.COLOR}"]"""
+
     /** The layers [MapController] gives the route's line gradient: the whole line's, on either level. */
     val GRADIENT_IDS: List<String> = listOf(ROUTE, ROUTE_RAISED)
 
@@ -210,6 +219,9 @@ object OrbitStyle {
         val json: String get() = style.toString()
         val layers: List<JSONObject> get() = style.getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val sources: Map<String, JSONObject> get() = style.getJSONObject("sources").let { s -> s.keys().asSequence().associateWith { s.getJSONObject(it) } }
+
+        /** The driving version of this style ([DrivingMap]), read off its browse values when first asked for. */
+        val driving: DrivingMap by lazy(LazyThreadSafetyMode.NONE) { DrivingMap.of(style) }
     }
 
     /**
@@ -429,7 +441,7 @@ object OrbitStyle {
     }
 
     /** Filter: features of [kind] on [level] ([RouteLevels]). */
-    private fun on(level: RouteLevel, kind: String) =
+    fun on(level: RouteLevel, kind: String) =
         JSONArray("""["all",["==",["get","${RouteLevels.KIND}"],"$kind"],["==",["get","${RouteLevels.LEVEL}"],"${level.code}"]]""")
 
     /** Filter: the whole line or a stretch, on [level]: what a casing, a gloss or the chevrons follow. */
@@ -463,7 +475,7 @@ object OrbitStyle {
         fun casingWidth() = w(6.0, 16.0, 38.0)
         // Slightly narrower than the casing, so the dark casing shows as a crisp rim (depth).
         fun routeWidth() = w(4.0, 11.0, 29.0)
-        fun pieceColor() = JSONArray("""["get","${RouteLevels.COLOR}"]""")
+        fun pieceColor() = JSONArray(PIECE_COLOR)
         fun line(id: String, source: String, filter: JSONArray, paint: JSONObject, layout: JSONObject = round) =
             JSONObject().put("id", id).put("type", "line").put("source", source).put("filter", filter)
                 .put("layout", JSONObject(layout.toString())).put("paint", paint)
