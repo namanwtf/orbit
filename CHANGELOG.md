@@ -13,6 +13,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Fixed
+- Directions now tell you to follow the road around a sharp bend before the next turn ("Follow the road right, then turn left"), on the turn card, the junction picture, the voice, the notification and the car screen, instead of showing only the turn that comes after it. (2026-12-11)
 - Region pack builds: the search index writer is built and the published pack list is read once per run, instead of in every region job, so large runs no longer fail on download limits ("too many requests") or plan against a missing pack list. (2026-12-10)
 - Region pack builds keep the search index writer's build downloads between runs, so a busy download server no longer stops a run before it starts. (2026-12-10)
 

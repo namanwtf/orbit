@@ -38,6 +38,8 @@ data class Maneuver(
             "fork" -> if (side.isNotEmpty()) "Keep $side" else "Keep straight"
             "merge" -> if (side.isNotEmpty()) "Merge $side" else "Merge"
             "end of road" -> if (side.isNotEmpty()) "At the end, turn $side" else "At the end of the road"
+            // A sharp bend with no junction before the maneuver (RouteBends): the road turns, the driver follows it.
+            BEND -> if (side.isNotEmpty()) "Follow the road $side" else "Follow the road"
             // A continue/new-name step can still carry a real turn: label the modifier, never a flat "Continue".
             "continue", "new name" -> when {
                 m == "uturn" -> "Make a U-turn"
@@ -65,6 +67,9 @@ data class Maneuver(
     }
 
     companion object {
+        /** Not an OSRM type: a sharp bend of the road before the step's maneuver ([RouteBends], [BendCue]). */
+        const val BEND = "bend"
+
         /**
          * The banner's primary text as a road or place for "onto X" / "towards X",
          * or null. Valhalla puts a whole sentence there ("Turn left onto the
@@ -106,7 +111,7 @@ data class Maneuver(
             val types = listOf(
                 "turn", "new name", "depart", "arrive", "merge", "on ramp", "off ramp",
                 "fork", "end of road", "continue", "roundabout", "rotary",
-                "roundabout turn", "notification", "exit roundabout", "exit rotary",
+                "roundabout turn", "notification", "exit roundabout", "exit rotary", BEND,
             )
             val modifiers = listOf(
                 null, "uturn", "sharp right", "right", "slight right", "straight",

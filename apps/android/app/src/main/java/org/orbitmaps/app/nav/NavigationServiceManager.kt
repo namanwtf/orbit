@@ -42,10 +42,12 @@ data class NoticeLanes(val lanes: List<Lane>, val estimated: Boolean)
  * default one) so the notification can be rate-limited: it is rebuilt only
  * when its text changes, not on every 1 Hz fix (docs/battery.md).
  *
- * [guidance] is the guidance of the route being driven, when built (for its estimated lanes).
+ * [guidance] is the guidance of the route being driven, when built (for its estimated lanes);
+ * [bends] the sharp bends of that route ([RouteBends]), when the trip's travel mode says them.
  */
 class NavigationServiceManager(
     private val context: Context,
+    private val bends: () -> RouteBends? = { null },
     private val guidance: () -> RouteGuidance? = { null },
 ) : ForegroundServiceManager {
     private var total = 0.0
@@ -71,32 +73,52 @@ class NavigationServiceManager(
         val trip = state.tripState as? TripState.Navigating ?: return
         // The first distance seen is the trip's length; a reroute that is longer raises it.
         total = maxOf(total, trip.progress.distanceRemaining)
-        val step = trip.remainingSteps.firstOrNull()
-        val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
-        // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
-        // the notification and the car screen say which exit, as the turn card does.
-        val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
-        val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
-        val lanes = noticeStrip(
-            (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
-            guidance(),
-            trip.remainingSteps.size,
-        )
-        notice.value = GuidanceNotice(
-            maneuver = maneuver,
-            distanceToNext = trip.progress.distanceToNextManeuver,
-            road = Maneuver.roadText(content?.text).orEmpty(),
-            remainingM = trip.progress.distanceRemaining,
-            remainingS = trip.progress.durationRemaining,
-            totalM = total,
-            lanes = lanes.lanes,
-            lanesEstimated = lanes.estimated,
-        )
+        notice.value = notice(trip, total, guidance(), bends())
     }
 
     companion object {
         private val notice = MutableStateFlow<GuidanceNotice?>(null)
         val guidance: StateFlow<GuidanceNotice?> = notice.asStateFlow()
+
+        /**
+         * The notice for [trip]: the maneuver ending the current step, or a sharp bend of the road
+         * before it ([bends], [RouteBends.ahead]), as the turn card shows it ([BendCue]).
+         */
+        fun notice(trip: TripState.Navigating, total: Double, guidance: RouteGuidance?, bends: RouteBends?): GuidanceNotice {
+            val step = trip.remainingSteps.firstOrNull()
+            val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
+            // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
+            // the notification and the car screen say which exit, as the turn card does.
+            val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
+            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
+            val toNext = trip.progress.distanceToNextManeuver
+            val bend = if (step != null && bends != null) bends.ahead(bends.stepCount - trip.remainingSteps.size, toNext) else null
+            if (bend != null) {
+                return GuidanceNotice(
+                    maneuver = BendCue.maneuver(bend, maneuver.leftHandTraffic),
+                    distanceToNext = (toNext - bend.beforeManeuverM).coerceAtLeast(0.0),
+                    road = "",
+                    remainingM = trip.progress.distanceRemaining,
+                    remainingS = trip.progress.durationRemaining,
+                    totalM = total,
+                )
+            }
+            val lanes = noticeStrip(
+                (trip.visualInstruction?.subContent?.laneInfo ?: content?.laneInfo).orEmpty().map { Lane(it.directions, it.active, it.activeDirection) },
+                guidance,
+                trip.remainingSteps.size,
+            )
+            return GuidanceNotice(
+                maneuver = maneuver,
+                distanceToNext = toNext,
+                road = Maneuver.roadText(content?.text).orEmpty(),
+                remainingM = trip.progress.distanceRemaining,
+                remainingS = trip.progress.durationRemaining,
+                totalM = total,
+                lanes = lanes.lanes,
+                lanesEstimated = lanes.estimated,
+            )
+        }
 
         @Volatile
         var destinationName: String? = null

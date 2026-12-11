@@ -1,0 +1,298 @@
+{
+ "code": "Ok",
+ "routes": [
+  {
+   "geometry": "malju@sdxsrCq^toAaKd\\eC`IiDrIjApBP~AS~BcU|n@m@~@_AFsAs@kJyE{Aq@yIgFmFyBs@UmC}@uOiFiBm@cAhGmIjZ]|A}Uhy@{@hCaWlz@aGgD`Vcy@f@yBpUox@`@{A~I_\\rCeIrE}OeCkAiAuBcDaH[q@_@BoACuAXkCEaGuA}F_E",
+   "distance": 1140.52,
+   "duration": 176.073,
+   "legs": [
+    {
+     "distance": 1140.52,
+     "duration": 176.073,
+     "steps": [
+      {
+       "geometry": "malju@sdxsrCq^toAaKd\\eC`IiDrI",
+       "distance": 224.806,
+       "duration": 20.233,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "depart",
+        "location": [
+         77.410906,
+         28.498471
+        ],
+        "bearing_before": 0,
+        "bearing_after": 294,
+        "instruction": "Drive northwest."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "turn",
+          "modifier": "left",
+          "text": "Turn left.",
+          "components": [
+           {
+            "text": "Turn left.",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 224.806
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>Drive northwest. Then Turn left.</speak>",
+         "announcement": "Drive northwest. Then Turn left.",
+         "distanceAlongGeometry": 224.8
+        },
+        {
+         "ssmlAnnouncement": "<speak>Turn left.</speak>",
+         "announcement": "Turn left.",
+         "distanceAlongGeometry": 111.1
+        }
+       ]
+      },
+      {
+       "geometry": "qvmju@abtsrCjApBP~AS~BcU|n@m@~@_AFsAs@kJyE{Aq@yIgFmFyBs@UmC}@uOiFiBm@",
+       "distance": 231.0,
+       "duration": 41.77,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "turn",
+        "modifier": "left",
+        "location": [
+         77.408817,
+         28.499321
+        ],
+        "bearing_before": 299,
+        "bearing_after": 251,
+        "instruction": "Turn left."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "turn",
+          "modifier": "left",
+          "text": "Turn left.",
+          "components": [
+           {
+            "text": "Turn left.",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 231.0
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>In 200 meters, Turn left.</speak>",
+         "announcement": "In 200 meters, Turn left.",
+         "distanceAlongGeometry": 193.7
+        },
+        {
+         "ssmlAnnouncement": "<speak>Turn left.</speak>",
+         "announcement": "Turn left.",
+         "distanceAlongGeometry": 55.5
+        }
+       ]
+      },
+      {
+       "geometry": "_kpju@wessrCcAhGmIjZ]|A}Uhy@{@hCaWlz@",
+       "distance": 276.0,
+       "duration": 27.489,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "turn",
+        "modifier": "left",
+        "location": [
+         77.408364,
+         28.500672
+        ],
+        "bearing_before": 21,
+        "bearing_after": 286,
+        "instruction": "Turn left."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "continue",
+          "modifier": "uturn",
+          "text": "शाहिद मंगल पांडेय मार्ग",
+          "components": [
+           {
+            "text": "शाहिद मंगल पांडेय मार्ग",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 276.0
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>Make a right U-turn onto शाहिद मंगल पांडेय मार्ग.</speak>",
+         "announcement": "Make a right U-turn onto शाहिद मंगल पांडेय मार्ग.",
+         "distanceAlongGeometry": 111.1
+        }
+       ]
+      },
+      {
+       "geometry": "kirju@aensrCaGgD`Vcy@f@yBpUox@`@{A~I_\\rCeIrE}O",
+       "distance": 323.0,
+       "duration": 39.684,
+       "name": "शाहिद मंगल पांडेय मार्ग",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "continue",
+        "modifier": "uturn",
+        "location": [
+         77.405793,
+         28.50167
+        ],
+        "bearing_before": 295,
+        "bearing_after": 114,
+        "instruction": "Make a right U-turn onto शाहिद मंगल पांडेय मार्ग."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "turn",
+          "modifier": "left",
+          "text": "Turn left.",
+          "components": [
+           {
+            "text": "Turn left.",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 323.0
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>In 300 meters, Turn left.</speak>",
+         "announcement": "In 300 meters, Turn left.",
+         "distanceAlongGeometry": 312.3
+        },
+        {
+         "ssmlAnnouncement": "<speak>Turn left. Then Turn left.</speak>",
+         "announcement": "Turn left. Then Turn left.",
+         "distanceAlongGeometry": 110.6
+        }
+       ]
+      },
+      {
+       "geometry": "gkpju@w|ssrCeCkAiAuBcDaH[q@",
+       "distance": 35.0,
+       "duration": 37.235,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "turn",
+        "modifier": "left",
+        "location": [
+         77.408732,
+         28.500676
+        ],
+        "bearing_before": 114,
+        "bearing_after": 39,
+        "instruction": "Turn left."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "turn",
+          "modifier": "left",
+          "text": "Turn left.",
+          "components": [
+           {
+            "text": "Turn left.",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 35.0
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>Turn left. Then, in 50 meters, Your destination will be on the right.</speak>",
+         "announcement": "Turn left. Then, in 50 meters, Your destination will be on the right.",
+         "distanceAlongGeometry": 1.0
+        }
+       ]
+      },
+      {
+       "geometry": "wwpju@mmtsrC_@BoACuAXkCEaGuA}F_E",
+       "distance": 50.714,
+       "duration": 9.663,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "turn",
+        "modifier": "left",
+        "location": [
+         77.408999,
+         28.500876
+        ],
+        "bearing_before": 57,
+        "bearing_after": 353,
+        "instruction": "Turn left."
+       },
+       "bannerInstructions": [
+        {
+         "primary": {
+          "type": "arrive",
+          "modifier": "right",
+          "text": "Your destination is on the right.",
+          "components": [
+           {
+            "text": "Your destination is on the right.",
+            "type": "text"
+           }
+          ]
+         },
+         "distanceAlongGeometry": 50.714
+        }
+       ],
+       "voiceInstructions": [
+        {
+         "ssmlAnnouncement": "<speak>Your destination is on the right.</speak>",
+         "announcement": "Your destination is on the right.",
+         "distanceAlongGeometry": 50.7
+        }
+       ]
+      },
+      {
+       "geometry": "irqju@outsrC??",
+       "distance": 0.0,
+       "duration": 0.0,
+       "name": "",
+       "driving_side": "left",
+       "maneuver": {
+        "type": "arrive",
+        "modifier": "right",
+        "location": [
+         77.409128,
+         28.501301
+        ],
+        "bearing_before": 34,
+        "bearing_after": 0,
+        "instruction": "Your destination is on the right."
+       },
+       "bannerInstructions": [],
+       "voiceInstructions": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
