@@ -21,6 +21,8 @@ enum class PackStorage(val key: String) {
      * The published gzip copy, kept as downloaded ("amsterdam-search.json.gz"). The search
      * index and road features are read whole when used, so [PackFiles.open] inflates them as
      * they are read; on the phone they take about a ninth (search) and a fifth (features).
+     * A file that came through its xz copy is gzip-compressed on the phone as it inflates
+     * ([CompactStorage.GZIP_LEVEL]): the same content, read the same way, about the same size.
      */
     GZIP("gzip"),
 
@@ -47,16 +49,17 @@ object CompactStorage {
     const val TILES_SUFFIX = ".tiles"
 
     /**
-     * Kinds whose xz copy ([PackFile.xz]) the store downloads: the ones it keeps as published (the binary
-     * search index, the map, transit, terrain). Search, features and routing are kept in a form made from
-     * their gzip copy ([GZIP_KINDS], [PackStorage.TILES]), so their xz copy, if a manifest lists one, is not used.
+     * Compression level of a file kept as gzip ([PackStorage.GZIP]) that came through its xz copy: the
+     * level the packs' gzip copies are made with (gzip -9), so it takes what the copy would have (measured:
+     * Amsterdam's road features 211,633 bytes for the published copy's 211,998). Paid once per download.
      */
-    fun takesXz(kind: PackKind): Boolean = kind !in GZIP_KINDS && kind != PackKind.ROUTING
+    const val GZIP_LEVEL = 9
 
     /**
      * Bytes of the compressed copy of [file] held next to it while it downloads and inflates (until the
      * file checks out), for the storage check: the xz or gzip copy the store fetches, or none when the
-     * copy is itself what is kept ([PackStorage.GZIP]) or the plain file is downloaded.
+     * copy is itself what is kept ([PackStorage.GZIP]) or the plain file is downloaded. Whichever copy
+     * comes in, the file is kept in the same form ([choose]).
      */
     fun transientCopyBytes(kind: PackKind, file: PackFile): Long = when {
         file.xz != null -> file.xz.bytes
@@ -65,8 +68,8 @@ object CompactStorage {
     }
 
     /**
-     * The form [file] of [kind] is stored in when its download goes through its gzip copy.
-     * Without a copy (or when the copy is not on the server) the plain file is stored.
+     * The form [file] of [kind] is stored in when its download goes through its gzip or xz copy
+     * (the same for both). Without a gzip copy (or when no copy is on the server) the plain file is stored.
      */
     fun choose(kind: PackKind, file: PackFile): PackStorage = when {
         file.gzip == null -> PackStorage.PLAIN

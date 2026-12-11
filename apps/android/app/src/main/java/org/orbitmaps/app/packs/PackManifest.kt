@@ -108,10 +108,10 @@ enum class PackKind(val key: String) {
  * One pack file: [name], [bytes] and [sha256] describe the file as published,
  * uncompressed. [gzip], when the manifest lists one, is a gzip copy published next
  * to it for a smaller download; the store fetches that instead, decompresses it as
- * it arrives and still checks [bytes] and [sha256] of the result. [xz] is an xz copy
- * of a file the store keeps as published ([CompactStorage.takesXz]): smaller than the
- * gzip copy, so the store fetches it first, decompresses it into the plain file the
- * same way and falls back to the gzip copy when it is not on the server.
+ * it arrives and still checks [bytes] and [sha256] of the result. [xz] is an xz copy:
+ * smaller than the gzip copy, so the store fetches it first, decompresses it the same
+ * way into the same stored form ([CompactStorage.choose]) and falls back to the gzip
+ * copy when it is not on the server or does not check out.
  *
  * In region.json (a region on the phone) [name] is the name the file is stored
  * under and [stored] the form it is kept in ([PackStorage]; plain for every file
@@ -127,8 +127,7 @@ data class PackFile(
     /** How the file is kept on the phone (region.json only; the store decides it when it downloads the file). */
     val stored: PackStorage = PackStorage.PLAIN,
     /**
-     * The manifest's xz copy ("xz"), for kinds the store keeps as published ([CompactStorage.takesXz]; ignored
-     * on the others when parsed). Downloaded before [gzip] when both are listed.
+     * The manifest's xz copy ("xz"). Downloaded before [gzip] when both are listed.
      */
     val xz: PackFile? = null,
 ) {
@@ -171,8 +170,7 @@ data class PackFile(
         fun parseUrl(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { it.matches(URL) }
 
         /**
-         * File [o] of [kind]. The xz copy is read only for kinds the store keeps as published
-         * ([CompactStorage.takesXz]); null [kind] (a copy, or a file of a kind this app does not know) reads none.
+         * File [o] of [kind]. Null [kind] (a copy, or a file of a kind this app does not know) reads no xz copy.
          */
         fun fromJson(o: JSONObject, kind: PackKind? = null): PackFile {
             val name = o.getString("name")
@@ -183,7 +181,7 @@ data class PackFile(
                     .getOrNull()
             }
             val gzip = copy("gzip")?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
-            val xz = if (kind != null && CompactStorage.takesXz(kind)) copy("xz")?.takeIf { it.name != name && it.bytes > 0 } else null
+            val xz = if (kind != null) copy("xz")?.takeIf { it.name != name && it.bytes > 0 } else null
             return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz)
         }
     }

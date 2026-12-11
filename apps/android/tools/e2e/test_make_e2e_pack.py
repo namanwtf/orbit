@@ -106,14 +106,21 @@ class MakeE2EPackTest(unittest.TestCase):
         self.assertEqual(f["gzip"]["name"], "amsterdam-search-v2.bin.gz")
         with open(os.path.join(pack, f["gzip"]["name"]), "rb") as gz:
             self.assertEqual(gzip.decompress(gz.read()), b"search-index-v2")
-        # and an xz copy, which the app downloads first; nothing else gets one
+        # and an xz copy, which the app downloads first; so do features and routing, the search file gets none
         copy = f["xz"]
         self.assertEqual(copy["name"], "amsterdam-search-v2.bin.xz")
         with open(os.path.join(pack, copy["name"]), "rb") as xz:
             data = xz.read()
         self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (copy["bytes"], copy["sha256"]))
         self.assertEqual(lzma.LZMADecompressor(memlimit=16 << 20).decompress(data), b"search-index-v2")
-        self.assertEqual([k for k, v in region["files"].items() if "xz" in v], ["search-index-v2"])
+        self.assertEqual(sorted(k for k, v in region["files"].items() if "xz" in v), ["features", "routing", "search-index-v2"])
+        for kind in ("features", "routing"):
+            copy = region["files"][kind]["xz"]
+            self.assertEqual(copy["name"], region["files"][kind]["name"] + ".xz")
+            with open(os.path.join(pack, copy["name"]), "rb") as xz:
+                data = xz.read()
+            self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (copy["bytes"], copy["sha256"]))
+            self.assertEqual(lzma.LZMADecompressor(memlimit=16 << 20).decompress(data), kind.encode())
         # the search file stays listed, as in the published manifest, for apps that do not read the binary index
         self.assertIn("search", region["files"])
         # a pack published before the binary index, or with only its first layout: the test pack has none

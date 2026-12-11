@@ -236,17 +236,20 @@ PACK_RELEASE="${PACK_RELEASE:-packs-latest}"
 PACK_URL_BASE="${PACK_URL_BASE:-}"
 PACK_GZIP_MIN_SAVING="${PACK_GZIP_MIN_SAVING:-10}"
 # Pack files also published xz-compressed as <file>.xz ("xz" in packs.json;
-# apps that know it download it instead of the gzip copy and store the plain
-# file). Only kinds the apps store as published: map, transit,
+# apps that know it download it instead of the gzip copy and store the same
+# file as from the gzip copy). Kinds: map features routing transit
 # search-index-v2 (packs_manifest.py XZ_KINDS). LZMA2 with an 8 MiB dictionary
 # (xz -9e would use 64 MiB, which a phone would have to allocate to decode;
 # 8 MiB makes the copy 0.1 % larger). Measured 2026-12 on the published
-# packs: the binary search index is 18-25 % smaller than its gzip -9 copy
-# (Amsterdam 10.4 → 8.5 MB, Tokyo 12.9 → 9.7 MB); the map gains nothing
-# (its tiles are compressed) and transit about 1 %, so neither is on by
-# default. A copy that is not at least PACK_XZ_MIN_SAVING percent smaller
-# than the gzip copy (or the file, without one) is not published.
-PACK_XZ="${PACK_XZ-search-index-v2}"
+# packs, smaller than the gzip -9 copy: the binary search index 18-25 %
+# (Amsterdam 10.4 → 8.5 MB, Tokyo 12.9 → 9.7 MB), routing 32 % (Amsterdam
+# 15.4 → 10.4 MB) and features 24 % (Amsterdam 212 → 162 kB). The map gains
+# nothing (its tiles are compressed) and transit about 1 %, so neither is on
+# by default. Making the routing copy takes about 1 s per MB of tar on one
+# core (Amsterdam's 45 MB: 43 s). A copy that is not at least
+# PACK_XZ_MIN_SAVING percent smaller than the gzip copy (or the file, without
+# one) is not published.
+PACK_XZ="${PACK_XZ-search-index-v2 features routing}"
 PACK_XZ_MIN_SAVING="${PACK_XZ_MIN_SAVING:-5}"
 # The binary search index <id>-search-v2.bin (build-search-binary.sh,
 # packages/search-core/FORMAT.md): 1 writes it (needs Java 17+), 0 leaves it out.
