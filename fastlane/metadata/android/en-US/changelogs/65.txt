@@ -1,0 +1,7 @@
+- Roads with no name are now called out: "onto the service road", "up the flyover"
+- The speed sign shows the limit of the road you are really on
+- Estimated limits no longer turn the speed circle red
+- "Rerouting…" replaces the old turn while a new route is found
+- Speaker button: Voice, Alerts only or Mute
+- Nearby regions are now the really nearby ones
+- Smaller directions downloads; less battery for satellite details
