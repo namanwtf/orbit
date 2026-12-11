@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Region pack builds can now update a region's map, place search, road features and routing while keeping its published public transport timetables exactly as they are, so a region whose timetables cannot be rebuilt right now still gets its other updates. (2026-12-11)
 - Navigation: the satellite panel opens by itself once when you start a trip on your phone's GPS, under the turn card, and closes itself after 10 seconds (a touch starts the count again; with TalkBack on it waits for you). It does not open again on a reroute, when you come back to the app or after you close it, nor on a simulated drive; the satellite chip still opens and closes it. (2026-12-11)
 - Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
 
