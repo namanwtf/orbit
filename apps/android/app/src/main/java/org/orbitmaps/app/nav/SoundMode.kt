@@ -7,7 +7,7 @@ package org.orbitmaps.app.nav
  *
  * - [VOICE]: everything, turn by turn included.
  * - [ALERTS]: only the [SoundKind.ALERT] sounds of [SoundSource] (speed cameras, the over-limit tone,
- *   average-speed checks, location off); no turn-by-turn. The speech engine is not kept bound for the
+ *   average-speed checks, railway crossings, location off); no turn-by-turn. The speech engine is not kept bound for the
  *   trip: an alert binds it, says its few words and it is freed again once idle (nav/VoiceLifecycle).
  * - [MUTE]: nothing at all.
  */
@@ -83,11 +83,12 @@ enum class SoundKind { GUIDANCE, ALERT }
  * | [SPEED_CAMERA]       | alert    | "Speed camera ahead, limit 60" (trips and free drive)                | AppViewModel, drive/FreeDriveController |
  * | [OVER_LIMIT_TONE]    | alert    | one short beep when over a posted limit                              | nav/SpeedWatch, nav/Chime.play    |
  * | [AVERAGE_SPEED_ZONE] | alert    | "Average speed check for 5 km", and the average on the way out       | features/ZoneTracker              |
+ * | [RAIL_CROSSING]      | alert    | "Railway crossing ahead", once per mapped crossing on the route      | AppViewModel, nav/RailCrossingWatch |
  * | [LOCATION_OFF]       | alert    | "Location is off. Turn it on to keep guiding."                       | nav/GpsSignal                     |
  *
  * Silent on purpose, so in no mode: the limit-change cue (the sign shows the new limit large for a
- * few seconds) and the over-limit glow are visual, and TalkBack reads them; there are no railway
- * crossing or other hazard warnings yet (when they come, they are [SoundKind.ALERT]).
+ * few seconds) and the over-limit glow are visual, and TalkBack reads them. Other hazard warnings,
+ * when they come, are [SoundKind.ALERT] like the railway crossing.
  */
 enum class SoundSource(val kind: SoundKind) {
     TURN_PROMPT(SoundKind.GUIDANCE),
@@ -103,5 +104,6 @@ enum class SoundSource(val kind: SoundKind) {
     SPEED_CAMERA(SoundKind.ALERT),
     OVER_LIMIT_TONE(SoundKind.ALERT),
     AVERAGE_SPEED_ZONE(SoundKind.ALERT),
+    RAIL_CROSSING(SoundKind.ALERT),
     LOCATION_OFF(SoundKind.ALERT),
 }
