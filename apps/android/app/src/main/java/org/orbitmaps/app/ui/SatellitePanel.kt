@@ -213,10 +213,11 @@ object CloseCountdown {
  * strongest satellites (System, ID, Az, Elev, MHz, Fix, Signal); at the foot "Using
  * 32 of 38 satellites · 6 NavIC" and the satellites in the fix per system.
  *
- * It opens only from the satellite chip on the turn card, never by itself. It closes
- * by the pill, Back, or after [CloseCountdown.SECONDS] without a touch (a touch starts
- * the count again); with TalkBack on it waits for the user instead. The countdown is
- * one coroutine that lives while the panel is open, one tick a second.
+ * It opens from the satellite chip on the turn card, and by itself once when a real
+ * trip starts ([SatelliteAutoOpen]; never on a simulated drive). It closes by the pill,
+ * Back (when the user opened it), or after [CloseCountdown.SECONDS] without a touch (a
+ * touch starts the count again); with TalkBack on it waits for the user instead. The
+ * countdown is one coroutine that lives while the panel is open, one tick a second.
  *
  * [snapshot] is the drive screen's one satellite status reading (no listener of its
  * own); the panel recomposes with it, about once a second at most, and draws no

@@ -528,9 +528,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // and the puck/camera pair only shifts when the HUD layout really changes.
             val free = hudGeometry.frame?.free
             val mapH = c.view.height.toDouble()
-            focalY.floatValue = if (free != null && mapH > 0.0) {
-                val top = hudGeometry.origin.y + free.y
-                CameraModel.focalY(top.toDouble(), (hudGeometry.origin.y + free.bottom).toDouble(), mapH).toFloat()
+            // Heading-up (the drive's normal view) the car sits low, just above the trip bar, with most of
+            // the map ahead of it (CameraModel.headingUpFocalY); north-up and on foot as before. The
+            // mini-map window has no trip bar: a fixed place a little below the middle.
+            focalY.floatValue = if (compact) {
+                CameraModel.PIP_FOCAL_Y.toFloat()
+            } else if (free != null && mapH > 0.0) {
+                val top = (hudGeometry.origin.y + free.y).toDouble()
+                val bottom = (hudGeometry.origin.y + free.bottom).toDouble()
+                if (!northUp && nav.mode.headingUp) {
+                    CameraModel.headingUpFocalY(top, bottom, mapH, CameraModel.CAR_CLEAR_DP * c.view.resources.displayMetrics.density).toFloat()
+                } else {
+                    CameraModel.focalY(top, bottom, mapH).toFloat()
+                }
             } else {
                 FOCAL_Y
             }

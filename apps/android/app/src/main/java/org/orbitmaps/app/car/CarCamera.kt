@@ -48,8 +48,12 @@ object CarCamera {
         return Insets(l, t + extra, r, b)
     }
 
-    /** The share of the free height the car is moved down by while following. */
-    const val LOWER_SHARE = 0.25
+    /**
+     * The share of the free height the car is moved down by while following: its centre then sits
+     * (1 + share) / 2 = 70 % of the way down the free area, 30 % above its bottom, like the phone's
+     * heading-up drive (CameraModel.headingUpFocalY) on the car screen's shorter, wider map.
+     */
+    const val LOWER_SHARE = 0.4
 
     private fun normalize(deg: Double): Double = ((deg % 360) + 360) % 360
 }

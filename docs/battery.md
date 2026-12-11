@@ -43,7 +43,8 @@ compositor interpolates instead of JavaScript.
 ### Panels and extras
 
 - The satellite panel recomputes its (simulated) sky once a second and only
-  while it is open; it opens by itself for the first 10 s of a ride.
+  while it is open; it opens by itself once when a real trip starts and closes
+  itself after 10 s untouched (one tick a second while open, nothing after).
 - The 3D car costs no per-frame 3D work: three.js renders Orbit's low-poly car
   once into a small transparent image with an orthographic camera tilted like
   the map, and a MapLibre marker shows that image. It is re-rendered only when

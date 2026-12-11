@@ -109,7 +109,7 @@ class FollowGlideTest {
         assertTrue(g.needsSeed)
         g.onFix(on(100.0, 0.0), 0)
         val live = CameraPose(p(30.0, 100.0), 40.0, 15.0, 0.0)
-        g.rebase(live, 0)
+        g.rebase(live, 0, keepZoom = true)
         assertTrue(!g.needsSeed)
         val first = g.frame(0)!!
         assertTrue("starts where the camera was", dist(first.pose.center, live.center) < 0.5)
@@ -119,10 +119,45 @@ class FollowGlideTest {
         repeat(90) { t += 33; g.frame(t)?.let { f = it } }
         assertTrue("then on the car", dist(f.pose.center, p(0.0, 100.0)) < 0.5)
         assertEquals(0.0, angleDelta(0.0, f.pose.bearing), 0.5)
-        // The zoom on screen is kept until the next fix asks for its own.
+        // The zoom the user's hand set is kept until the next fix asks for its own.
         assertEquals(15.0, f.pose.zoom, 0.01)
         g.onFix(on(100.0, 0.0), t)
         repeat(150) { t += 33; g.frame(t)?.let { f = it } }
+        assertEquals(17.0, f.pose.zoom, 0.01)
+    }
+
+    @Test
+    fun aTripStartedStandingStillComesDownFromTheRoutePreviewToStreetLevel() {
+        // The trip starts from the route preview, fitted to the whole 33 km trip (about zoom 9), with
+        // the car standing: one fix, then the stationary deadband holds the car and no fix follows.
+        val g = FollowGlide()
+        g.onFix(on(0.0, 0.0), 0)
+        g.rebase(CameraPose(p(0.0, 0.0), 0.0, 9.2, 0.0), 0, keepZoom = false)
+        g.hold(0)
+        var t = 0L
+        var f = g.frame(0)!!
+        assertEquals("starts from the zoom on screen, no jump", 9.2, f.pose.zoom, 0.01)
+        repeat(300) { t += 33; g.frame(t)?.let { f = it } }
+        assertEquals("the follow zoom, without a second fix", 17.0, f.pose.zoom, 0.01)
+        assertEquals(45.0, f.pose.pitch, 0.01)
+        // Then it settles: no frames while the car stands.
+        assertNull(g.frame(t + 33))
+    }
+
+    @Test
+    fun backFromTheOverviewAtAStopItZoomsBackIn() {
+        // Following, then the overview (the follow resets), then back to following at a red light.
+        val g = FollowGlide()
+        g.onFix(on(100.0, 10.0), 0)
+        var t = 0L
+        repeat(30) { t += 33; g.frame(t) }
+        g.reset()
+        assertTrue(g.needsSeed)
+        g.onFix(on(120.0, 0.0), t)
+        g.rebase(CameraPose(p(0.0, 120.0), 0.0, 11.0, 0.0), t, keepZoom = false)
+        g.hold(t)
+        var f = g.frame(t)!!
+        repeat(300) { t += 33; g.frame(t)?.let { f = it } }
         assertEquals(17.0, f.pose.zoom, 0.01)
     }
 

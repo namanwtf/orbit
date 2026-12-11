@@ -63,7 +63,7 @@ class BackPolicyTest {
     fun aHiddenPanelNeverSwallowsBack() {
         // Left out of the alert column for room: Back asks to end navigation instead.
         assertNull(panel(satByUser = true, satShown = false))
-        // Not opened by the user (the panel never opens by itself any more): nothing to close.
+        // Opened by itself at the start of a real trip, not by the user: Back goes on to "End navigation?".
         assertNull(panel(satByUser = false, satShown = true))
         // Under a full-screen page: the page closes.
         assertNull(panel(onMap = false, satByUser = true, overview = true))
