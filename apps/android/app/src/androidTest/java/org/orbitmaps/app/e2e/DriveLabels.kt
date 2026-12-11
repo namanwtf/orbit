@@ -261,6 +261,11 @@ object DriveLabels {
         var zoom = Double.NaN
         fun names(l: LabelsDrawn) = l.byLayer.filter { !DriveLabelInk.appLayer(it.first) }.sumOf { it.second }
         fun readZoom() = Device.instrumentation.runOnMainSync { frames.map?.let { zoom = it.cameraPosition.zoom } }
+        // Whether a frame newer than [frame] has finished, once the main thread has passed on MapLibre's frame callbacks.
+        fun newerThan(frame: Long): Boolean {
+            Device.instrumentation.runOnMainSync {}
+            return frames.lastFrameStartUptime() != frame
+        }
 
         val began = SystemClock.uptimeMillis()
         val framesBefore = frames.fullFrames.get() + frames.partialFrames.get()
@@ -277,7 +282,7 @@ object DriveLabels {
             if (frame == 0L || frame == lastRead) return@waitFor false
             val l = LabelsDrawn.read(frames) ?: return@waitFor false
             // A newer frame finished while reading: read that one.
-            if (frames.lastFrameStartUptime() != frame) return@waitFor false
+            if (newerThan(frame)) return@waitFor false
             lastRead = frame
             read++
             labels = l
@@ -285,7 +290,7 @@ object DriveLabels {
             if (settled(before, beforeStart, l.streetNames, frame)) {
                 readZoom()
                 ink = DriveLabelInk.now(frames)
-                if (frames.lastFrameStartUptime() == frame) {
+                if (!newerThan(frame)) {
                     kept = before!!.count { it in l.streetNames }
                     judgedAt = SystemClock.uptimeMillis() - began
                     return@waitFor true
