@@ -1,0 +1,13 @@
+{"edges":[
+{"lane_count":3,"road_class":"primary","use":"road","traversability":"forward","begin_shape_index":0,"end_shape_index":2,"density":10,
+ "end_node":{"intersecting_edges":[{"lane_count":1,"driveability":"both","use":"driveway","road_class":"service_other","begin_heading":95}]}},
+{"lane_count":3,"road_class":"primary","use":"road","traversability":"forward","begin_shape_index":2,"end_shape_index":3,"density":10,
+ "end_node":{"intersecting_edges":[
+  {"lane_count":3,"driveability":"forward","use":"road","road_class":"primary","begin_heading":0},
+  {"lane_count":1,"driveability":"both","use":"road","road_class":"residential","begin_heading":90},
+  {"lane_count":2,"driveability":"backward","use":"road","road_class":"secondary","begin_heading":270},
+  {"lane_count":1,"driveability":"both","use":"parking_aisle","road_class":"service_other","begin_heading":300},
+  {"lane_count":1,"driveability":"both","use":"road","road_class":"tertiary"}
+ ]}},
+{"lane_count":2,"road_class":"primary","use":"road","traversability":"forward","begin_shape_index":3,"end_shape_index":5,"density":10}
+]}

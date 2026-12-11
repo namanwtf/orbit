@@ -21,8 +21,9 @@ data class SPoint(val x: Float, val y: Float)
  * any unit: only proportions matter). [extent] is the half-size of a square
  * that holds the route, for scaling.
  *
- * [JunctionSchematic.from] builds one from the route geometry alone (no
- * branches). [JunctionSchematic.fromCore] maps guidance-core's richer
+ * [JunctionSchematic.from] builds one from the route geometry, with the
+ * junction's other roads as straight stubs when their headings are known.
+ * [JunctionSchematic.fromCore] maps guidance-core's richer
  * schematic (every road at the junction, unit box, junction at its `center`)
  * onto this by subtracting the center from each point, with an extent of 0.5.
  *
@@ -77,24 +78,47 @@ object JunctionSchematic {
     enum class Source {
         /** guidance-core's schematic: the route through the junction plus its other roads. */
         CORE,
-        /** The route's own path through the junction, from the route geometry ([from]). */
+        /** The route's own path through the junction, from the route geometry ([from]), with the other roads beside it. */
         ROUTE,
     }
 
     /**
      * Which drawing the junction card uses for the next maneuver, or null
      * for no card. A guidance-core schematic ([hasCore]: the HUD carries one
-     * for this maneuver, forks and exits) wins, in the same distance window
-     * as the route-only drawing; the route-only drawing is the fallback for
-     * the other complex maneuvers. None on foot or by bike ([motorised] false):
-     * a close-up of a road junction is for drivers at speed, and on a footpath
-     * it shows a crossing as a motorway exit.
+     * for this fork or exit) wins, in the same distance window as the
+     * route-path drawing; the route-path drawing is for the other complex
+     * maneuvers, and only when [branchesKnown]: the map data names other
+     * roads at the junction, or it is a fork or exit whose other branch is
+     * placed where it usually is. A card with nothing but the route's own
+     * turn repeats the map, so an ordinary turn with no other road there gets
+     * none. None on foot or by bike ([motorised] false): a close-up of a road
+     * junction is for drivers at speed, and on a footpath it shows a crossing
+     * as a motorway exit.
      */
-    fun source(m: Maneuver, distanceToManeuver: Double, thenFollowsClosely: Boolean, hasCore: Boolean, motorised: Boolean = true): Source? = when {
+    fun source(
+        m: Maneuver,
+        distanceToManeuver: Double,
+        thenFollowsClosely: Boolean,
+        hasCore: Boolean,
+        motorised: Boolean = true,
+        branchesKnown: Boolean = false,
+    ): Source? = when {
         !motorised -> null
         hasCore && distanceToManeuver in 5.0..SHOW_WITHIN_M -> Source.CORE
-        shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
+        branchesKnown && shouldShow(m, distanceToManeuver, thenFollowsClosely) -> Source.ROUTE
         else -> null
+    }
+
+    /**
+     * The junction's other roads for the route-path drawing: their compass
+     * headings when the map data has them ([CoreJunction.branchHeadings]),
+     * and whether the card may show at all ([source]'s `branchesKnown`): with
+     * such roads, or at a fork or exit ([CoreJunction.split]).
+     */
+    fun branchesFor(view: CoreJunction?): Pair<List<Double>, Boolean> {
+        if (view == null) return emptyList<Double>() to false
+        val real = if (view.branchesInferred) emptyList() else view.branchHeadings
+        return real to (real.isNotEmpty() || view.split)
     }
 
     /**
@@ -125,9 +149,11 @@ object JunctionSchematic {
     /**
      * Schematic of the route around [at] m along [line] (cumulative distances
      * [cum]), from [before] metres before it ([beforeFor]); null when the route
-     * is too short there to draw anything.
+     * is too short there to draw anything. [branchHeadings] are the compass
+     * headings of the junction's other roads (map data), drawn as straight
+     * stubs from the junction at their real angles to the approach.
      */
-    fun from(line: List<LngLat>, cum: DoubleArray, at: Double, before: Double = BEFORE_M): Schematic? {
+    fun from(line: List<LngLat>, cum: DoubleArray, at: Double, before: Double = BEFORE_M, branchHeadings: List<Double> = emptyList()): Schematic? {
         if (line.size < 2 || cum.isEmpty()) return null
         val total = cum.last()
         val center = at.coerceIn(0.0, total)
@@ -152,8 +178,22 @@ object JunctionSchematic {
         val approach = slice(line, cum, from, center).map(::project)
         val exit = slice(line, cum, center, to).map(::project)
         val extent = (approach + exit).maxOf { max(kotlin.math.abs(it.x), kotlin.math.abs(it.y)) }.coerceAtLeast(20f)
-        return Schematic(approach, exit, extent)
+        // Heading-up like the route: a road at the approach's own heading points straight up the card.
+        val reach = extent * BRANCH_REACH
+        val branches = branchHeadings.mapNotNull { h ->
+            val rel = Math.toRadians(h - heading)
+            // One leaving back the way the car came is the road it arrives on (or its other carriageway).
+            if (kotlin.math.abs(Math.toDegrees(kotlin.math.atan2(sin(rel), cos(rel)))) > 180 - BACK_DEG) return@mapNotNull null
+            listOf(SPoint(0f, 0f), SPoint((reach * sin(rel)).toFloat(), (-reach * cos(rel)).toFloat()))
+        }
+        return Schematic(approach, exit, extent, branches, branchesInferred = false)
     }
+
+    /** How far a road stub reaches, as a share of the drawing's half-size. */
+    private const val BRANCH_REACH = 0.9f
+
+    /** A road leaving within this many degrees of straight back is not drawn. */
+    private const val BACK_DEG = 8.0
 
     /**
      * The distance window of the prominent junction enlargement (the big

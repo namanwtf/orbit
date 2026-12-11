@@ -92,13 +92,32 @@ class GuidanceUiTest {
         val fork = Maneuver("fork", "slight right")
         val turn = Maneuver("turn", "left")
         assertEquals(JunctionSchematic.Source.CORE, JunctionSchematic.source(fork, 300.0, false, hasCore = true))
-        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(fork, 300.0, false, hasCore = false))
-        // Same window as the route-only card: not 800 m out, not once past the junction.
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(fork, 300.0, false, hasCore = false, branchesKnown = true))
+        // Same window as the route-path card: not 800 m out, not once past the junction.
         assertNull(JunctionSchematic.source(fork, 700.0, false, hasCore = true))
         assertNull(JunctionSchematic.source(fork, 2.0, false, hasCore = true))
         // Plain turns get no card unless another maneuver follows closely.
-        assertNull(JunctionSchematic.source(turn, 150.0, false, hasCore = false))
-        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(turn, 150.0, true, hasCore = false))
+        assertNull(JunctionSchematic.source(turn, 150.0, false, hasCore = false, branchesKnown = true))
+        assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(turn, 150.0, true, hasCore = false, branchesKnown = true))
+    }
+
+    @Test
+    fun noCardThatOnlyRepeatsTheRoutesOwnTurn() {
+        // "Turn left, then U-turn" at a junction with no other road a car can take: the card would show only the route.
+        val turn = Maneuver("turn", "left")
+        assertNull(JunctionSchematic.source(turn, 150.0, true, hasCore = false, branchesKnown = false))
+        assertNull(JunctionSchematic.source(Maneuver("turn", "uturn"), 150.0, false, hasCore = false))
+        assertNull(JunctionSchematic.source(Maneuver("fork", "slight right"), 300.0, false, hasCore = false))
+        // No view for the step at all: nothing known, no card.
+        assertEquals(emptyList<Double>() to false, JunctionSchematic.branchesFor(null))
+    }
+
+    @Test
+    fun branchesForTheRoutePathCard() {
+        val real = coreExit(inferred = false).copy(branchHeadings = listOf(0.0, 90.0), split = false)
+        assertEquals(listOf(0.0, 90.0) to true, JunctionSchematic.branchesFor(real))
+        // A fork or exit whose other branch is placed where it usually is: the card may show, with no real roads drawn.
+        assertEquals(emptyList<Double>() to true, JunctionSchematic.branchesFor(coreExit(inferred = true)))
     }
 
     // ---- Camera edge pulse ---------------------------------------------------------
