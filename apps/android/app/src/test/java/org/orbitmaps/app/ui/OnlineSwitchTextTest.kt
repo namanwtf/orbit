@@ -28,4 +28,13 @@ class OnlineSwitchTextTest {
         for (name in listOf("Organic", "OsmAnd", "Google")) assertFalse(all.contains(name))
         assertEquals("Keep them on as before", OfflineFirstText.KEEP)
     }
+
+    @Test
+    fun theOnboardingLineKeepsTheWelcomeHeight() {
+        // The welcome scrolls, so a longer line pushes "Skip for now" below the fold on a small
+        // screen (the emulator run taps it): no longer than the switch text it replaced.
+        val replaced = "Off: online map, search and directions where you have no region"
+        assertTrue(Onboarding.OFFLINE_FIRST_LINE.length <= replaced.length)
+        assertTrue(Onboarding.OFFLINE_FIRST_LINE.startsWith("Off: "))
+    }
 }

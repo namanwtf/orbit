@@ -172,9 +172,12 @@ object Onboarding {
      */
     fun mapTiles(tiles: String?, onboardingSeen: Boolean): String? = tiles?.takeIf { onboardingSeen }
 
-    /** The onboarding's one line on offline first (an upgrade gets the one-time card instead, ui/OfflineFirstCard). */
-    const val OFFLINE_FIRST_LINE =
-        "Orbit stays offline unless you tap something that says it goes online. The online map, search and routes can be turned on in Settings › Privacy."
+    /**
+     * The onboarding's one line on offline first, the Private mode switch's "off" text under the welcome
+     * (an upgrade gets the one-time card instead, ui/OfflineFirstCard). No longer than the text it
+     * replaced, so the welcome keeps its height and "Skip for now" stays on screen.
+     */
+    const val OFFLINE_FIRST_LINE = "Off: offline unless you tap something that says it goes online"
 }
 
 /**
@@ -316,8 +319,6 @@ fun OnboardingScreen(vm: AppViewModel, onRequestLocation: () -> Unit, finish: ()
                         color = colors.muted,
                         fontSize = 16.sp,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(Onboarding.OFFLINE_FIRST_LINE, color = colors.muted, fontSize = 14.sp)
                     Spacer(Modifier.height(24.dp))
                     Panel {
                         Column(Modifier.padding(18.dp)) {

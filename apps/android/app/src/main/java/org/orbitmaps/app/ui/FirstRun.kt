@@ -237,7 +237,7 @@ internal fun PrivateModeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("Private mode", color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                if (on) "On: only downloaded regions, nothing online" else "Off: online only when you tap something that says so",
+                if (on) "On: only downloaded regions, nothing online" else Onboarding.OFFLINE_FIRST_LINE,
                 color = colors.muted, fontSize = 13.sp,
             )
         }
