@@ -72,7 +72,11 @@ data class HudFrame(
  *
  * Every constant is in dp and multiplied by [dp] (the density in px per dp).
  */
-class HudLayout(private val dp: Float = 1f) {
+class HudLayout(
+    private val dp: Float = 1f,
+    /** Whether the trip rail runs down the right edge; without it the map buttons sit at the edge. */
+    private val rail: Boolean = true,
+) {
     val margin = 12f * dp
     val gap = 8f * dp
     val railWidth = 28f * dp
@@ -115,10 +119,11 @@ class HudLayout(private val dp: Float = 1f) {
      */
     fun roadLimitMaxWidth(width: Float, height: Float, buttonsWidth: Float): Float {
         val buttons = if (buttonsWidth > 0.1f) buttonsWidth + gap else 0f
+        val railRoom = if (rail) railWidth + gap else 0f
         val limit = if (isLandscape(width, height)) {
-            width - margin - railWidth - gap - buttons - (margin + columnWidth(width, height) + gap)
+            width - margin - railRoom - buttons - (margin + columnWidth(width, height) + gap)
         } else {
-            width - 2 * margin - railWidth - gap - buttons
+            width - 2 * margin - railRoom - buttons
         }
         return limit.coerceAtLeast(0f)
     }
@@ -190,7 +195,7 @@ class HudLayout(private val dp: Float = 1f) {
         val top = turn.bottom + gap
         val bottom = pill.y - gap
         val midH = (bottom - top).coerceAtLeast(0f)
-        val rail = if (midH >= minRail) Slot(width - margin - railWidth, top, railWidth, midH) else null
+        val rail = if (rail && midH >= minRail) Slot(width - margin - railWidth, top, railWidth, midH) else null
         val rightEdge = rail?.let { it.x - gap } ?: (width - margin)
         val buttons = if (buttonsH in 0.1f..midH && rightEdge - buttonsW >= margin) {
             Slot(rightEdge - buttonsW, bottom - buttonsH, buttonsW, buttonsH)
@@ -244,7 +249,7 @@ class HudLayout(private val dp: Float = 1f) {
         val stackTop = turn.bottom + gap
         val stack = Slot(margin, stackTop, col, (pill.y - gap - stackTop).coerceAtLeast(0f))
         val fullH = height - 2 * margin
-        val rail = if (fullH >= minRail) Slot(width - margin - railWidth, margin, railWidth, fullH) else null
+        val rail = if (rail && fullH >= minRail) Slot(width - margin - railWidth, margin, railWidth, fullH) else null
         val rightEdge = rail?.let { it.x - gap } ?: (width - margin)
         val freeX = margin + col + gap
         val buttons = if (buttonsH in 0.1f..fullH && rightEdge - buttonsW >= freeX) {

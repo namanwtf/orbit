@@ -6,8 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +87,7 @@ private const val SAT_PRIORITY = 2
 private const val HIGHWAY_PRIORITY = 3
 
 /**
- * In-drive HUD: turn card, trip pill, rail, speed circle, limit and road pill,
+ * In-drive HUD: turn card, trip bar, the speed pill with its one hazard note,
  * map buttons and the alert column, placed by [HudLayout] so that none of them overlap in portrait,
  * landscape or on small screens. Recomposes once per GPS fix at most; camera
  * motion never recomposes it.
@@ -225,8 +223,18 @@ fun NavigationOverlay(
     }
 
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
-    // A mapped railway level crossing ahead (nav/RailCrossingWatch): its sign, under the camera chip.
+    // A mapped railway level crossing ahead (nav/RailCrossingWatch): a note above the speed pill.
     val railAheadM = hud?.let { h -> nav.nextRailCrossing?.let { it.at - h.travelled } }?.takeIf { it > 0 }
+    // The one note above the speed pill (ui/DriveNotes): the nearest of the camera, the start of an
+    // average-speed check, the railway crossing and the speed breakers ahead.
+    val zones = remember(features) { org.orbitmaps.app.features.SpeedZones.along(features) }
+    val zoneAhead = if (hud != null && nav.mode.motorised) DriveNotes.nextZoneStart(zones, hud.travelled) else null
+    val note = DriveNotes.pick(
+        cameraAlert?.let { DriveNotes.camera(it, units) } ?: DriveNotes.farCamera(nav.alerts.callout, units),
+        railAheadM?.let { DriveNotes.rail(it, units) },
+        nav.speedBreakers?.let { DriveNotes.breaker(it, units) },
+        if (zoneAhead != null && hud != null) DriveNotes.zoneStart(zoneAhead, hud.travelled, units) else null,
+    )
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
     // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
@@ -388,16 +396,15 @@ fun NavigationOverlay(
                     },
                 )
             } else {
-                TripPill(
+                DriveTripBar(
                     hud = hud,
                     units = units,
-                    arrived = false,
-                    sound = nav.sound,
                     simulating = nav.simulating,
                     simSpeed = simSpeed,
+                    // The whole trip: what earlier routes of it (reroutes, legs) drove stays driven (nav/TripProgress).
+                    progress = route?.let { org.orbitmaps.app.nav.TripProgress.fraction(nav.progressBeforeM, it.length, hud?.remainingM) },
                     // The same question as Back ("End navigation?"), so a stray tap does not end the trip.
                     onEnd = vm::requestEndNavigation,
-                    onSound = vm::setSoundMode,
                     onSimSpeed = onSimSpeed,
                     modifier = Modifier.hudOrder(HudOrder.PILL),
                     stopLine = stopLine,
@@ -405,65 +412,48 @@ fun NavigationOverlay(
             }
         },
         attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
-        rail = {
-            if (route != null) {
-                // Slides off the right edge (and fades) while a full-width panel is open, so the two never overlap.
-                val railStill = LocalReduceMotion.current
-                AnimatedVisibility(
-                    visible = !gpsDetails,
-                    enter = slideInHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeIn(OrbitMotion.spec(railStill)),
-                    exit = slideOutHorizontally(OrbitMotion.spec(railStill)) { it * 2 } + fadeOut(OrbitMotion.spec(railStill)),
-                ) {
-                    // The whole trip: what earlier routes of it (reroutes, legs) drove stays driven (nav/TripProgress).
-                    val railFraction = org.orbitmaps.app.nav.TripProgress.fraction(nav.progressBeforeM, route.length, hud?.remainingM)
-                    ProgressRail(route.runs, route.length, railFraction, Modifier.hudOrder(HudOrder.RAIL), before = nav.progressBeforeM)
-                }
-            }
-        },
-        speed = {
-            val limit = hud?.shownSpeedLimit
-            Box(Modifier.hudOrder(HudOrder.SPEED)) {
-                // The speed circle, top-left under the turn card. Over the limit it turns red and grows
-                // downward with the average speed and the distance left.
-                // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
-                val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
-                SpeedCircle(
-                    nav.speed, units, limit,
-                    over = alerts.red && live, zone = alerts.zone,
-                    drivenM = nav.drivenM, elapsedS = nav.tripTimeS,
-                    remainingM = SpeedCluster.remainingM(hud?.routeLength, hud?.travelled),
-                    live = live,
-                )
-                // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
-                SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
-                val zoneText = when (val e = alerts.zoneEvent) {
-                    is ZoneTracker.Event.Entered -> SpeedText.zoneEntered(alerts.zone, e, units)
-                    is ZoneTracker.Event.Left -> SpeedText.zoneLeft(e, units)
-                    null -> null
-                }
-                SpeedAnnouncement(alerts.zoneSeq, zoneText)
-            }
-        },
+        // The trip's progress is the line along the trip bar's top edge now, so the right-edge rail is not drawn
+        // (HudLayout(rail = false)); the speed sits in the one speed pill, in the roadLimit slot.
+        rail = {},
+        speed = {},
         roadLimit = {
             Column(Modifier.hudOrder(HudOrder.ROAD_LIMIT), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // The next camera (until the camera chip takes over) or limit change within 1.5 km.
-                alerts.callout?.let { CalloutPill(it, units) }
-                // The limit sign with the road being driven, above the trip pill.
-                RoadLimitPill(hud?.shownSpeedLimit, RoadSigns.speedSign(country), hud?.road.orEmpty(), limitCue = limitCue)
+                // One hazard note at a time, directly above the speed pill.
+                if (note != null) DriveNoteView(note)
+                val limit = hud?.shownSpeedLimit
+                Box {
+                    // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
+                    val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
+                    DriveSpeedPill(
+                        nav.speed, units, limit, RoadSigns.speedSign(country),
+                        over = SpeedPill.redFill(alerts, live), live = live,
+                        secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units),
+                        limitCue = limitCue,
+                    )
+                    // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
+                    SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+                    val zoneText = when (val e = alerts.zoneEvent) {
+                        is ZoneTracker.Event.Entered -> SpeedText.zoneEntered(alerts.zone, e, units)
+                        is ZoneTracker.Event.Left -> SpeedText.zoneLeft(e, units)
+                        null -> null
+                    }
+                    SpeedAnnouncement(alerts.zoneSeq, zoneText)
+                }
             }
         },
         buttons = {
             Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+                // Overview and sound always; the others only when the map is panned (ui/DriveButtons).
+                val shown = DriveButtons.of(following, overview, northUp)
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
-                // Compass: tap to swing the map north-up, or back to heading-up, in one eased move while
-                // staying in follow (Amap's orientation toggle). Shown while following; when panned, the
-                // re-center button takes its place below.
-                if (following && !overview) {
-                    CompassButton(cameraBearing, if (northUp) "Follow your heading" else "Reset map to north", onCompass)
-                }
-                if (!following && !overview) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
                 // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
-                HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
+                if (shown.search) HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
+                // Compass: points a panned map north (re-centering then follows north-up), or takes a
+                // north-up follow back to heading-up, in one eased move.
+                if (shown.compass) CompassButton(cameraBearing, DriveButtons.compassLabel(following, northUp), onCompass)
+                if (shown.locate) HudButton(Glyph.LOCATE, "Re-center on your position", onClick = onRecenter)
+                // Voice, Alerts only or Mute: a tap goes to the next (SoundMode.next).
+                HudButton(SoundModeUi.glyph(nav.sound), SoundModeUi.description(nav.sound)) { vm.setSoundMode(nav.sound.next) }
             }
         },
         wideStack = gpsDetails,
@@ -474,7 +464,7 @@ fun NavigationOverlay(
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
                 // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card, then the
-                // camera chip and the other signs below it. The junction picture and the GPS line are on the turn card.
+                // other cards below it. The junction picture and the GPS line are on the turn card.
                 if (gpsDetails) {
                     SatellitePanel(
                         snapshot = { gnss.value },
@@ -486,9 +476,6 @@ fun NavigationOverlay(
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 }
-                if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
-                if (railAheadM != null) RailCrossingChip(railAheadM, units, Modifier.priority(0))
-                nav.speedBreakers?.let { SpeedBreakerChip(it, units, Modifier.priority(0)) }
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY), note = evNote)
                 }
@@ -544,7 +531,7 @@ private fun HudScaffold(
     wideStack: Boolean = false,
 ) {
     val density = LocalDensity.current.density
-    val rules = remember(density) { HudLayout(density) }
+    val rules = remember(density) { HudLayout(density, rail = false) }
     val reserve = remember { IntArray(1) }
     val stackContent: @Composable () -> Unit = { stack { reserve[0] } }
     Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stackContent, roadLimit), modifier = modifier) { m, c ->

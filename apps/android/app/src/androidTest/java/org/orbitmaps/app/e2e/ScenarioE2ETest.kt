@@ -1237,8 +1237,8 @@ class ScenarioE2ETest {
 
     /**
      * End navigation as a person does: Done once arrived, otherwise the trip
-     * pill's red button, which asks "End navigation?" as Back does
-     * (ui/NavHud.kt TripPill → AppViewModel.requestEndNavigation); the
+     * bar's End button, which asks "End navigation?" as Back does
+     * (ui/DriveTripBar.kt → AppViewModel.requestEndNavigation); the
      * question is answered with End.
      */
     private fun endNavigation() = report.step("end navigation") {
