@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import org.orbitmaps.app.nav.Maneuver
 
 /**
@@ -18,11 +19,11 @@ object ManeuverPainter {
 
     fun angleFor(modifier: String?): Double = ManeuverGlyph.angleFor(modifier)
 
-    /** Paint [m] into a square of [size] px at the canvas origin. */
-    fun draw(canvas: Canvas, m: Maneuver, size: Float, color: Int, junction: Boolean = false) {
+    /** Paint [m] into a square of [size] px at the canvas origin; [numbered]: a roundabout's exit number in its ring. */
+    fun draw(canvas: Canvas, m: Maneuver, size: Float, color: Int, junction: Boolean = false, numbered: Boolean = false) {
         canvas.save()
         canvas.scale(size / ManeuverGlyph.GRID, size / ManeuverGlyph.GRID)
-        drawParts(canvas, ManeuverGlyph.parts(m, junction), color)
+        drawParts(canvas, ManeuverGlyph.parts(m, junction, numbered), color)
         canvas.restore()
     }
 
@@ -54,6 +55,16 @@ object ManeuverPainter {
                     paint.strokeWidth = p.width
                     p.alpha?.let { paint.alpha = it }
                     canvas.drawCircle(p.cx, p.cy, p.r, paint)
+                }
+                is GlyphPart.Label -> {
+                    paint.style = Paint.Style.FILL
+                    paint.typeface = Typeface.DEFAULT_BOLD
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.fontFeatureSettings = "tnum"
+                    paint.textSize = p.size
+                    // Centred on its ink: the baseline below the centre by half the digits' height.
+                    val fm = paint.fontMetrics
+                    canvas.drawText(p.text, p.cx, p.cy - (fm.ascent + fm.descent) / 2f, paint)
                 }
             }
         }

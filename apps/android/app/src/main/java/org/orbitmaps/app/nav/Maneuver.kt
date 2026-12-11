@@ -28,6 +28,12 @@ data class Maneuver(
      * [target] when the road has no name: "onto the service road", "up the flyover".
      */
     val roadKind: RoadKind? = null,
+    /**
+     * At a roundabout, the exit's real angle from straight on (degrees, right positive), from the
+     * route's line ([RoundaboutExitAngle]); null when the line does not say. The turn card draws
+     * the exit there.
+     */
+    val exitAngle: Double? = null,
 ) {
     /** A U-turn turns to the left: the route's own bend when known, else towards the centre of the road. */
     val uturnToLeft: Boolean get() = uturnLeft ?: !leftHandTraffic
@@ -224,7 +230,9 @@ data class Maneuver(
 
         /**
          * [current] is the step driving up to the maneuver and [next] the step starting at it: for a
-         * U-turn their lines say which way it turns ([UTurnSide]).
+         * U-turn their lines say which way it turns ([UTurnSide]). At a roundabout [afterExit] is the
+         * step after [next], which starts at the exit taken: with [current] it gives the exit's angle
+         * ([RoundaboutExitAngle]).
          */
         fun from(
             content: VisualInstructionContent,
@@ -232,14 +240,17 @@ data class Maneuver(
             exit: Int? = null,
             current: RouteStep? = null,
             next: RouteStep? = null,
+            afterExit: RouteStep? = null,
         ): Maneuver {
             val modifier = modifierName(content.maneuverModifier)
+            val type = typeName(content.maneuverType)
             return Maneuver(
-                type = typeName(content.maneuverType),
+                type = type,
                 modifier = modifier,
                 leftHandTraffic = drivingSide == DrivingSide.LEFT,
                 exit = exit ?: content.exitNumbers.firstOrNull()?.toIntOrNull(),
                 uturnLeft = if (modifier == "uturn") UTurnSide.of(current, next) else null,
+                exitAngle = if (isRoundabout(type)) RoundaboutExitAngle.of(current, afterExit) else null,
             )
         }
     }

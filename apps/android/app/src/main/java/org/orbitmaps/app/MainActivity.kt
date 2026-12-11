@@ -56,6 +56,7 @@ import org.orbitmaps.app.ui.ScreenOnPolicy
 import org.orbitmaps.app.ui.SettingsScreen
 import org.orbitmaps.app.ui.ThemeHold
 import org.orbitmaps.app.ui.ThemeSwitch
+import org.orbitmaps.app.ui.TurnCardBar
 import org.orbitmaps.app.ui.theme.OrbitTheme
 import org.orbitmaps.app.ui.update.UpdateDialogHost
 import org.orbitmaps.app.update.Updates
@@ -142,12 +143,14 @@ class MainActivity : ComponentActivity() {
             val themeHold = remember { ThemeHold() }
             val uiTheme = ThemeSwitch.ui(theme, themeHold.held)
             val isNight = ThemeSwitch.isNight(theme, themeHold.held)
-            LaunchedEffect(isNight) {
+            // While guiding, the dark turn card is behind the status bar: light icons by day too (ui/TurnCardBar).
+            val cardUnderBar = TurnCardBar.underStatusBar(nav.active, nav.arrived, screen == Screen.MAP, inPip)
+            LaunchedEffect(isNight, cardUnderBar) {
                 val bars = if (isNight) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 // Dark icons over a light map, light icons over a dark one.
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !isNight
+                    isAppearanceLightStatusBars = TurnCardBar.darkIcons(isNight, cardUnderBar)
                     isAppearanceLightNavigationBars = !isNight
                 }
             }

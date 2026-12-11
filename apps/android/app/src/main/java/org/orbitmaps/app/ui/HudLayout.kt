@@ -90,6 +90,17 @@ class HudLayout(private val dp: Float = 1f) {
             (width - 2 * margin).coerceAtLeast(0f)
         }
 
+    /**
+     * Width of the turn card: anchored to the top edge, it spans the whole width in portrait; in
+     * landscape it heads the left column ([columnWidth]).
+     */
+    fun turnWidth(width: Float, height: Float): Float =
+        if (isLandscape(width, height)) columnWidth(width, height) else width.coerceAtLeast(0f)
+
+    /** Where the turn card goes: at the top edge (under the status bar), edge to edge in portrait. */
+    fun turnSlot(width: Float, height: Float, turnHeight: Float): Slot =
+        Slot(if (isLandscape(width, height)) margin else 0f, 0f, turnWidth(width, height), turnHeight)
+
     /** Tallest the turn card may be, given the measured pill. */
     fun turnMaxHeight(width: Float, height: Float, pillHeight: Float): Float {
         val room = height - 2 * margin - pillHeight - attributionHeight - pillToAttribution - gap
@@ -151,7 +162,7 @@ class HudLayout(private val dp: Float = 1f) {
         val landscape = isLandscape(width, height)
         val col = columnWidth(width, height)
         val turnH = turnHeight.coerceIn(0f, turnMaxHeight(width, height, pillHeight))
-        val turn = Slot(margin, margin, col, turnH)
+        val turn = turnSlot(width, height, turnH)
         val attribution = Slot(margin, height - attributionHeight, col, attributionHeight)
         val pill = Slot(margin, attribution.y - pillToAttribution - pillHeight, col, pillHeight)
         return if (landscape) {
@@ -345,8 +356,19 @@ object PriorityFit {
  * nothing is out of reach.
  */
 object TurnCardFit {
-    /** [scroll]: the parts shown may not fit; the card scrolls rather than cuts them. */
-    data class Shown(val then: Boolean, val notice: Boolean, val lanes: Boolean, val sub: Boolean, val scroll: Boolean = false)
+    /**
+     * [scroll]: the parts shown may not fit; the card scrolls rather than cuts them. [junction]: the
+     * junction picture hangs under the card. [gps]: the GPS line, never left out.
+     */
+    data class Shown(
+        val then: Boolean,
+        val notice: Boolean,
+        val lanes: Boolean,
+        val sub: Boolean,
+        val scroll: Boolean = false,
+        val junction: Boolean = false,
+        val gps: Boolean = false,
+    )
 
     /** Up to this font scale (the normal sizes) nothing is left out. */
     const val KEEP_ALL_FONT_SCALE = 1.15f
@@ -360,43 +382,66 @@ object TurnCardFit {
     /** The card's top and bottom padding. */
     private const val PADDING_DP = 24f
 
+    /** The junction picture under the card ([TurnCardJunction.HEIGHT_DP]). */
+    const val JUNCTION_DP = TurnCardJunction.HEIGHT_DP.toFloat()
+
     /** The countdown bar with its spacer. */
     private const val COUNTDOWN_DP = 16f
 
     /** Default line height of small text (Material body text, 24 sp); it grows with the font. */
     private const val LINE_SP = 24f
 
-    /** The lane strip with its spacer (cells 40 dp tall, 5 dp padding). */
-    const val LANES_DP = 58f
+    /** The lane row with its spacer (cells 40 dp tall, 5 dp padding). */
+    const val LANES_DP = 60f
 
     private fun line(fontScale: Float) = LINE_SP * fontScale.coerceAtLeast(1f)
 
-    /** Distance, instruction and road (one line each), and the sub-line when [sub]; at least as tall as the arrow. */
+    /**
+     * Distance, the small verb line and the road (one line each), and the sub-line when [sub]; at
+     * least as tall as the arrow.
+     */
     fun coreDp(fontScale: Float, road: Boolean, sub: Boolean): Float {
         val words = fontScale.coerceIn(1f, FontScaleCap.HUD_WORDS)
         var text = GlassTurnLayout.DISTANCE_SP * fontScale.coerceIn(1f, GlassTurnLayout.DISTANCE_CAP) +
-            (GlassTurnLayout.INSTRUCTION_SP + 4f) * words
-        if (road) text += 2f + 21f * words
+            (GlassTurnLayout.ROAD_SP + 4f) * words
+        if (road) text += 2f + (GlassTurnLayout.SMALL_SP + 5f) * words
         if (sub) text += line(fontScale)
         return PADDING_DP + maxOf(GlassTurnLayout.ARROW_DP.toFloat(), text) + COUNTDOWN_DP
     }
 
-    /** The "Then" pill with its spacer. */
-    fun thenDp(fontScale: Float): Float = 16f + maxOf(20f, line(fontScale))
+    /** The "Then" line with its spacer. */
+    fun thenDp(fontScale: Float): Float = 8f + maxOf(22f, line(fontScale))
 
     /** The service-area notice with its spacer. */
     fun noticeDp(fontScale: Float): Float = 18f + maxOf(18f, line(fontScale))
 
+    /** The GPS line with its spacer (at least a touch target tall). */
+    fun gpsDp(fontScale: Float): Float = 8f + maxOf(48f, line(fontScale) + 8f)
+
     /** Estimated height of the card showing [s]. */
     fun heightDp(s: Shown, fontScale: Float, road: Boolean): Float = coreDp(fontScale, road, s.sub) +
-        (if (s.lanes) LANES_DP else 0f) + (if (s.then) thenDp(fontScale) else 0f) + (if (s.notice) noticeDp(fontScale) else 0f)
+        (if (s.lanes) LANES_DP else 0f) + (if (s.then) thenDp(fontScale) else 0f) + (if (s.notice) noticeDp(fontScale) else 0f) +
+        (if (s.gps) gpsDp(fontScale) else 0f) + (if (s.junction) JUNCTION_DP else 0f)
 
     /**
      * The parts to show in [maxHeightDp] (infinite: all of them) for a card with
-     * a road name ([road]), a sub-line ([sub]), [lanes], a [then] pill and a [notice].
+     * a road name ([road]), a sub-line ([sub]), [lanes], a [then] line, a [notice], a
+     * [junction] picture and a [gps] line. The junction picture is left out whenever it would
+     * not fit, at any text size: a picture to scroll to is no help.
      */
-    fun shown(maxHeightDp: Float, fontScale: Float, road: Boolean, sub: Boolean, lanes: Boolean, then: Boolean, notice: Boolean): Shown {
-        var s = Shown(then = then, notice = notice, lanes = lanes, sub = sub)
+    fun shown(
+        maxHeightDp: Float,
+        fontScale: Float,
+        road: Boolean,
+        sub: Boolean,
+        lanes: Boolean,
+        then: Boolean,
+        notice: Boolean,
+        junction: Boolean = false,
+        gps: Boolean = false,
+    ): Shown {
+        var s = Shown(then = then, notice = notice, lanes = lanes, sub = sub, junction = junction, gps = gps)
+        if (s.junction && heightDp(s, fontScale, road) > maxHeightDp) s = s.copy(junction = false)
         if (fontScale > KEEP_ALL_FONT_SCALE) {
             // Lowest priority first.
             val drops = listOf<(Shown) -> Shown>({ it.copy(then = false) }, { it.copy(notice = false) }, { it.copy(lanes = false) }, { it.copy(sub = false) })

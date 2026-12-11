@@ -322,7 +322,7 @@ class OrbitE2ETest {
             monitor?.phase = "drive"
             txAtStart = TrafficStats.getUidTxBytes(uid)
             rxAtStart = TrafficStats.getUidRxBytes(uid)
-            // Early in the trip, still at 1×, the satellite chip on the turn card opens the satellite panel.
+            // Early in the trip, still at 1×, Satellites in the route overview opens the satellite panel.
             // Not after the day theme: with ANGLE's slow frames the car can reach the destination by then.
             SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
             var speed = 1

@@ -101,6 +101,8 @@ fun OverviewSheet(
     onShareEta: (() -> Unit)? = null,
     /** "Skip next stop" under the stop lines: the next stop leaves the trip; no button when null (no stop ahead). */
     onSkipStop: (() -> Unit)? = null,
+    /** "Satellites": opens the satellite panel (the turn card has no satellite chip); no button when null. */
+    onSatellites: (() -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
@@ -148,9 +150,12 @@ fun OverviewSheet(
                 StayToggle(pinned, onStay, Modifier.weight(1f))
                 BackToDriving(secondsLeft, onBack, Modifier.weight(1f))
             }
-            if (onShareEta != null) {
+            if (onShareEta != null || onSatellites != null) {
                 Spacer(Modifier.height(8.dp))
-                ShareEtaButton(onShareEta)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onShareEta != null) ShareEtaButton(onShareEta, Modifier.weight(1f))
+                    if (onSatellites != null) SatellitesButton(onSatellites, Modifier.weight(1f))
+                }
             }
         }
         opening?.let { Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = it }) }

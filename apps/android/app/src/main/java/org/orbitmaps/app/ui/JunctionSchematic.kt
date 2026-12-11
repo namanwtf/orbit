@@ -199,7 +199,7 @@ object JunctionSchematic {
 
     /**
      * The distance window of the prominent junction enlargement (the big
-     * panel, [JunctionEnlargementView]). The schematic itself is carried for
+     * picture under the turn card, [JunctionPicture]). The schematic itself is carried for
      * the whole [SHOW_WITHIN_M] window, but the enlargement is held back to
      * [ENLARGE_WITHIN_M] so it is the final-approach view, and it is let go
      * once the car is within [PASSED_M] of the maneuver — the junction is then

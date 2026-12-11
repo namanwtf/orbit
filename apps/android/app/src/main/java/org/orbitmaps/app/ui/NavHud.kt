@@ -134,17 +134,37 @@ fun CountdownBar(fraction: () -> Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Whether the turn card draws its lane strip. */
+/** Whether the turn card draws its lane row, and how wide the row's cells are. */
 object TurnCardLanes {
     /**
-     * Lanes need at least two to be worth a strip. While the junction card
-     * ([JunctionEnlargementView]) shows the same lanes ([junctionHasLanes]) the
-     * turn card leaves them out, so they appear in one place only.
+     * Lanes need at least two to be worth a row, and they come up on the approach only, as the
+     * lane view on the map does ([org.orbitmaps.app.lanes.LaneView]): within
+     * [org.orbitmaps.app.lanes.LaneView.SHOW_FAST_M] of a motorway-like maneuver ([fast]), within
+     * [org.orbitmaps.app.lanes.LaneView.SHOW_URBAN_M] of another one.
      */
-    fun shown(lanes: List<Lane>, junctionHasLanes: Boolean): Boolean = lanes.size >= 2 && !junctionHasLanes
+    fun shown(lanes: List<Lane>, distanceM: Double, fast: Boolean): Boolean =
+        lanes.size >= 2 && distanceM <= if (fast) org.orbitmaps.app.lanes.LaneView.SHOW_FAST_M else org.orbitmaps.app.lanes.LaneView.SHOW_URBAN_M
 
-    /** The junction card carries lanes when it is up and the maneuver has at least two. */
-    fun junctionHasLanes(junctionShown: Boolean, lanes: List<Lane>?): Boolean = junctionShown && (lanes?.size ?: 0) >= 2
+    /**
+     * A motorway-like approach: a slip road, a fork or a merge, or a road whose limit is
+     * [org.orbitmaps.app.lanes.RouteLanes.FAST_KMH] or more (the lane view's own rule, from what the card knows).
+     */
+    fun fast(m: org.orbitmaps.app.nav.Maneuver, limit: SpeedLimit?): Boolean {
+        if (m.type == "off ramp" || m.type == "on ramp" || m.type == "fork" || m.type == "merge") return true
+        val kmh = limit?.let { if (it.unit == "mph") it.value * 1.609 else it.value.toDouble() } ?: return false
+        return kmh >= org.orbitmaps.app.lanes.RouteLanes.FAST_KMH
+    }
+
+    /** Widest and narrowest lane cell of the card's row. */
+    const val CELL_MAX_DP = 56f
+    const val CELL_MIN_DP = 24f
+
+    /** Lane cell width for [count] lanes across [availableDp], the row's padding, gaps and an estimate's "≈" mark included. */
+    fun cellDp(count: Int, availableDp: Float, estimated: Boolean = false): Float {
+        if (count <= 0) return CELL_MAX_DP
+        val chrome = 12f + 4f * (count - 1) + if (estimated) LaneEstimateStyle.MARK_DP + 4f else 0f
+        return ((availableDp - chrome) / count).coerceIn(CELL_MIN_DP, CELL_MAX_DP)
+    }
 }
 
 /** What TalkBack says for a lane strip (the lane cells themselves are not read one by one). */
@@ -165,12 +185,12 @@ object LaneStripText {
 
 /**
  * Lane guidance, Amap-prominent: a board of per-lane arrows at a comfortable
- * size, the recommended lane(s) lifted onto a bright chip with the arrow in the
- * route's own green, the rest dimmed so the eye goes straight to the lane to
- * take. A lane a car may not use keeps its red ✕ (ws24) and stays dim. Lanes and
- * their validity come from OSM `turn:lanes` via Valhalla; no new data. Works on
- * the card's day and night green alike: the chip is white, the arrow the route
- * green, the dimmed arrows the card's own ink.
+ * size, the recommended lane(s) lifted onto a bright chip, the rest dimmed so
+ * the eye goes straight to the lane to take. A lane a car may not use keeps its
+ * red ✕ (ws24) and stays dim. Lanes and their validity come from OSM
+ * `turn:lanes` via Valhalla; no new data. On the dark turn card ([onGlass]) the
+ * lane to take is a white chip with a dark arrow, the others dark cells with
+ * grey arrows.
  */
 @Composable
 fun LaneStrip(
@@ -182,7 +202,7 @@ fun LaneStrip(
     cellHeight: Dp = 46.dp,
     /** False when a parent card already says the lanes, so TalkBack does not read them twice. */
     describe: Boolean = true,
-    /** On a frosted card (the glass turn card, the junction card): the lane to take lights up in the route blue, the rest sit quiet in the theme's own inks. */
+    /** On the dark turn card: the lane to take is a white chip with a dark arrow, the rest sit quiet in the card's own inks. */
     onGlass: Boolean = false,
     /** Estimated from lane counts, not the router's lanes: dashed cells, a softer chip and a "≈" mark ([LaneEstimateStyle]). */
     estimated: Boolean = false,
@@ -205,11 +225,11 @@ fun LaneStrip(
         for (lane in lanes) {
             val recommended = lane.valid && !lane.closed
             val tint = when {
-                recommended -> if (onGlass) Color.White else recommendedInk
+                recommended -> if (onGlass) LaneOnCard.recommendedInk else recommendedInk
                 lane.closed -> if (onGlass) c.muted.copy(alpha = 0.5f) else c.turnText.copy(alpha = 0.3f)
                 else -> if (onGlass) c.muted else c.turnText.copy(alpha = 0.5f)
             }
-            val chip = if (recommended) (if (onGlass) c.accentFill else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)
+            val chip = if (recommended) (if (onGlass) Color.White else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)
             Box(
                 Modifier
                     .size(width = cellWidth, height = cellHeight)
@@ -1250,166 +1270,5 @@ object JunctionText {
         if (target.isNotBlank()) append(" $target")
         append(". Take the highlighted road.")
         if (lanes.size >= 2) append(" ").append(LaneStripText.description(lanes, lanesEstimated)).append(".")
-    }
-}
-
-/** Sizes of the compact junction card. */
-object JunctionCard {
-    /** The card never grows wider than this, so it reads as a cue, not a takeover. */
-    const val MAX_WIDTH_DP = 300
-
-    /** Height of the schematic (and, with lanes, its width). */
-    const val SCHEMATIC_DP = 100
-
-    /** Widest lane cell; narrower when many lanes share the card. */
-    const val LANE_CELL_DP = 32
-    const val LANE_CELL_MIN_DP = 20
-
-    /** Lane cell width for [laneCount] lanes in [availableDp] of width, strip padding and gaps included. */
-    fun laneCellDp(laneCount: Int, availableDp: Float, estimated: Boolean = false): Float {
-        if (laneCount <= 0) return LANE_CELL_DP.toFloat()
-        // An estimated strip ends with its "≈" mark and one more gap.
-        val chrome = 12f + 3f * (laneCount - 1) + if (estimated) LaneEstimateStyle.MARK_DP + 3f else 0f
-        return ((availableDp - chrome) / laneCount).coerceIn(LANE_CELL_MIN_DP.toFloat(), LANE_CELL_DP.toFloat())
-    }
-}
-
-/**
- * Junction enlargement: a compact cue that drops in on the final approach to a
- * complex fork, ramp or roundabout. A small dark frosted card (not the turn
- * banner's green: it is the junction's shape and lanes, not a second banner),
- * capped at [JunctionCard.MAX_WIDTH_DP] wide: a small muted "Junction" label over
- * a short heading-up schematic. The maneuver and distance are the banner's, not
- * repeated here. It reads as a focused cue, not a takeover. When the route has
- * lane guidance for the maneuver, the lane arrows sit beside the schematic: the
- * lane(s) to take on a bright chip, the rest dimmed ([LaneStrip]). The route's
- * road is a thick accent ribbon with a bold arrow head, the junction's other
- * roads thin and grey (fainter still when guessed rather than mapped).
- * Geometry is reused from [Schematic] (the route's own path, or guidance-core's
- * richer schematic for forks and exits) — no new routing data, no network. One
- * static canvas, drawn once per fix; it appears and dismisses with the distance
- * window ([JunctionSchematic.Enlargement]) with no motion of its own. Reads as
- * one TalkBack item ([JunctionText]).
- */
-@Composable
-fun JunctionEnlargementView(
-    schematic: Schematic,
-    verb: String,
-    target: String,
-    modifier: Modifier = Modifier,
-    lanes: List<Lane> = emptyList(),
-    leftHandTraffic: Boolean = false,
-    /** [lanes] are an estimate ([org.orbitmaps.app.nav.HudState.lanesEstimated]): drawn and said as one. */
-    lanesEstimated: Boolean = false,
-) {
-    val c = LocalOrbitColors.current
-    val road = if (c.night) Color(0xFF3C495C) else Color(0xFF9AA7B8)
-    val casing = if (c.night) Color(0xFF0B1220) else Color(0xFFFFFFFF)
-    val said = JunctionText.description(verb, target, lanes, lanesEstimated)
-    val showLanes = lanes.size >= 2
-    Frosted(modifier.widthIn(max = JunctionCard.MAX_WIDTH_DP.dp), RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = said }) {
-            // Just a quiet label: the banner above already carries the maneuver and its distance.
-            Text(
-                "Junction", color = c.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp),
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Canvas(
-                    (if (showLanes) Modifier.size(JunctionCard.SCHEMATIC_DP.dp) else Modifier.fillMaxWidth().height(JunctionCard.SCHEMATIC_DP.dp))
-                        .clearAndSetSemantics {},
-                ) {
-                val pad = 8.dp.toPx()
-                val half = (minOf(size.width, size.height) / 2 - pad).coerceAtLeast(1f)
-                val k = half / schematic.extent
-                val cx = size.width / 2
-                val cy = size.height / 2
-                fun path(points: List<SPoint>) = Path().apply {
-                    points.forEachIndexed { i, p -> if (i == 0) moveTo(cx + p.x * k, cy + p.y * k) else lineTo(cx + p.x * k, cy + p.y * k) }
-                }
-                val all = schematic.approach + schematic.exit.drop(1)
-                val wide = 14.dp.toPx()
-                val casingStroke = Stroke(wide + 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val roadStroke = Stroke(wide, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                // Other roads first, muted (fainter still when inferred), so the route's road sits on top of them.
-                val branchAlpha = if (schematic.branchesInferred) 0.4f else 0.62f
-                val branchWide = wide * 0.78f
-                val branchStroke = Stroke(branchWide, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val branchCasing = Stroke(branchWide + 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), casing.copy(alpha = branchAlpha), style = branchCasing)
-                drawPath(path(all), casing, style = casingStroke)
-                for (b in schematic.branches) if (b.size >= 2) drawPath(path(b), road.copy(alpha = branchAlpha), style = branchStroke)
-                drawPath(path(all), road, style = roadStroke)
-
-                // The route's road: a soft wide halo, then a thick accent ribbon, so the way out is unmistakable.
-                val exitPath = path(schematic.exit)
-                drawPath(exitPath, c.accent.copy(alpha = 0.22f), style = Stroke(wide + 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                val ribbon = 6.dp.toPx()
-                drawPath(path(schematic.approach), c.accent.copy(alpha = 0.55f), style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(exitPath, c.accent, style = Stroke(ribbon, cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-                // Direction chevrons up the way out, so the schematic reads as travel, not just a line.
-                val e = schematic.exit
-                if (e.size >= 2) {
-                    val pts = e.map { Offset(cx + it.x * k, cy + it.y * k) }
-                    val chevron = 5.dp.toPx()
-                    var acc = 0f
-                    var next = 22.dp.toPx()
-                    for (i in 1 until pts.size) {
-                        val seg = (pts[i] - pts[i - 1])
-                        val len = hypot(seg.x.toDouble(), seg.y.toDouble()).toFloat()
-                        if (len < 0.01f) continue
-                        val a = atan2(seg.y.toDouble(), seg.x.toDouble())
-                        var t = 0f
-                        while (acc + (len - t) >= next) {
-                            t += next - acc
-                            acc = 0f
-                            next = 26.dp.toPx()
-                            val px = pts[i - 1].x + (seg.x) * (t / len)
-                            val py = pts[i - 1].y + (seg.y) * (t / len)
-                            val chev = Path().apply {
-                                moveTo(px + (kotlin.math.cos(a + 2.5) * chevron).toFloat(), py + (kotlin.math.sin(a + 2.5) * chevron).toFloat())
-                                lineTo(px, py)
-                                lineTo(px + (kotlin.math.cos(a - 2.5) * chevron).toFloat(), py + (kotlin.math.sin(a - 2.5) * chevron).toFloat())
-                            }
-                            drawPath(chev, Color.White.copy(alpha = 0.85f), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        }
-                        acc += len - t
-                    }
-                    // A bold arrow head at the way out's tip.
-                    val tip = e.last()
-                    val prev = e.asReversed().firstOrNull { hypot((it.x - tip.x).toDouble(), (it.y - tip.y).toDouble()) * k > 8.dp.toPx() } ?: e[e.size - 2]
-                    val a = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
-                    val tx = cx + tip.x * k
-                    val ty = cy + tip.y * k
-                    val hl = 13.dp.toPx()
-                    val head = Path().apply {
-                        moveTo(tx + (kotlin.math.cos(a) * 5.dp.toPx()).toFloat(), ty + (kotlin.math.sin(a) * 5.dp.toPx()).toFloat())
-                        lineTo(tx + (kotlin.math.cos(a + 2.5) * hl).toFloat(), ty + (kotlin.math.sin(a + 2.5) * hl).toFloat())
-                        lineTo(tx + (kotlin.math.cos(a - 2.5) * hl).toFloat(), ty + (kotlin.math.sin(a - 2.5) * hl).toFloat())
-                        close()
-                    }
-                    drawPath(head, Color.White, style = Stroke(5.dp.toPx(), join = StrokeJoin.Round))
-                    drawPath(head, c.accent)
-                }
-                // The car at the foot of the approach.
-                schematic.approach.firstOrNull()?.let { s ->
-                    val p = Offset(cx + s.x * k, cy + s.y * k)
-                    drawCircle(Color.White, 6.dp.toPx(), p)
-                    drawCircle(c.accent, 4.dp.toPx(), p)
-                }
-                }
-                if (showLanes) {
-                    // The lane arrows beside the picture: the lane(s) to take lifted, the rest dimmed.
-                    BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.Center) {
-                        val cell = JunctionCard.laneCellDp(lanes.size, maxWidth.value, lanesEstimated).dp
-                        LaneStrip(lanes, leftHandTraffic, cellWidth = cell, cellHeight = 40.dp, describe = false, onGlass = true, estimated = lanesEstimated)
-                    }
-                }
-            }
-        }
     }
 }

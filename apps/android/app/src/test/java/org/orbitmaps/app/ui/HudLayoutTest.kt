@@ -295,11 +295,20 @@ class HudLayoutTest {
     }
 
     @Test
-    fun turnCardAndJunctionSlotSpanTheFullWidthInPortrait() {
+    fun theTurnCardIsAnchoredEdgeToEdgeAtTheTopInPortrait() {
         val f = layout.frame(393f, 803f, 132f, pillH, speedW, speedH, buttonsW, buttonsH, wideStack = true)
-        assertEquals(393f - 2 * layout.margin, f.turn.w, 0.01f)
-        assertEquals(f.turn.w, f.stack.w, 0.01f)
-        assertEquals(f.turn.x, f.stack.x, 0.01f)
+        // The card runs the full width from the top edge (it draws behind the status bar itself).
+        assertEquals(0f, f.turn.x, 0.01f)
+        assertEquals(0f, f.turn.y, 0.01f)
+        assertEquals(393f, f.turn.w, 0.01f)
+        // The stack under it keeps the screen margins.
+        assertEquals(393f - 2 * layout.margin, f.stack.w, 0.01f)
+        assertEquals(layout.margin, f.stack.x, 0.01f)
+        // In landscape the card stays in its column at the left.
+        val land = layout.frame(803f, 393f, 132f, pillH, speedW, speedH, buttonsW, buttonsH)
+        assertEquals(layout.margin, land.turn.x, 0.01f)
+        assertEquals(0f, land.turn.y, 0.01f)
+        assertEquals(layout.turnWidth(803f, 393f), land.turn.w, 0.01f)
     }
 
     /** The turn card's room as NavigationOverlay measures it: the pill first (at most a third of the height), then the card. */

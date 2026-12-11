@@ -204,9 +204,9 @@ private fun DrawScope.drawGlyph(g: Glyph, c: Color) {
 
 /** Maneuver glyph via [ManeuverPainter] (shared with the notification icon). */
 @Composable
-fun ManeuverIcon(m: Maneuver, color: Color, size: Dp, modifier: Modifier = Modifier, junction: Boolean = false) {
+fun ManeuverIcon(m: Maneuver, color: Color, size: Dp, modifier: Modifier = Modifier, junction: Boolean = false, numbered: Boolean = false) {
     val argb = color.toArgb()
     Canvas(modifier.size(size)) {
-        drawContext.canvas.nativeCanvas.let { ManeuverPainter.draw(it, m, this.size.width, argb, junction) }
+        drawContext.canvas.nativeCanvas.let { ManeuverPainter.draw(it, m, this.size.width, argb, junction, numbered) }
     }
 }
