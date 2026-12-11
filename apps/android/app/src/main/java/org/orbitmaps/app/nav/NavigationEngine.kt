@@ -143,7 +143,11 @@ class NavigationEngine(
     private val provider = SwitchingLocationProvider(bridged, onFix = ::beforeFix)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
     // The guidance for the route being driven, for the notice's estimated lanes (none until it is built).
-    private val serviceManager = NavigationServiceManager(context.applicationContext) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
+    private val serviceManager = NavigationServiceManager(
+        context.applicationContext,
+        // Sharp bends before a maneuver (RouteBends), said first by car and scooter: found once per route.
+        bends = { currentRoute.value?.takeIf { tripMode.motorised }?.let(RouteBends::of) },
+    ) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
 
     private var config: RoutingConfig? = null
     /** Settings that changed during a session; applied when it ends. */
@@ -231,6 +235,7 @@ class NavigationEngine(
         provided = { voiceGuidance },
         buildOnDemand = false,
         speedMps = { (core.value?.state?.value?.tripState as? TripState.Navigating)?.userLocation?.speed?.value },
+        bends = { r -> if (tripMode.motorised) RouteBends.of(r) else null },
     )
 
     /**
@@ -953,6 +958,8 @@ class TripStopsProvider(
  *  - Valhalla's own text when guidance-core has no phrase (the prompt is not
  *    on the route's steps, or building the guidance failed), without its
  *    "Then You will arrive" tail ([tidyRouterText]);
+ *  - a sharp bend of the road still ahead of the prompt ([RouteBends]) said first, on the
+ *    same prompt: "Follow the road right, then in 200 metres, turn left" ([BendCue.spoken]);
  *  - nothing when the same words for the same maneuver were spoken within
  *    the last [REPEAT_WINDOW_MS] (two of Valhalla's prompts that read the
  *    same once rephrased, or the first prompt after a reroute repeating the
@@ -972,6 +979,8 @@ class VoiceText(
     private val buildOnDemand: Boolean = true,
     /** The current speed (m/s), null when unknown: a prompt a few seconds from the maneuver drops the distance. */
     private val speedMps: () -> Double? = { null },
+    /** The route's sharp bends, null when they are not said (on foot, by bike). */
+    private val bends: (Route) -> RouteBends? = { RouteBends.of(it) },
 ) {
     private var builtFor: Route? = null
     private var builtFeatures: List<RouteFeature>? = null
@@ -1022,7 +1031,10 @@ class VoiceText(
                 g.instruction(i, said, g.lanes(i, g.closedLanes(i, lanes)), route.steps.getOrNull(i + 1)?.distance)?.spoken
             }.getOrNull()
         }?.takeIf { it.isNotBlank() } ?: fallback
-        return "$where|$spoken" to spoken
+        // Said while a sharp bend is still between the prompt and the maneuver: the bend first.
+        val bend = runCatching { bends(route)?.ahead(i, instruction.triggerDistanceBeforeManeuver) }.getOrNull()
+        val said = if (bend != null) BendCue.spoken(bend, spoken) else spoken
+        return "$where|$said" to said
     }
 
     private fun guidanceFor(route: Route): RouteGuidance? {

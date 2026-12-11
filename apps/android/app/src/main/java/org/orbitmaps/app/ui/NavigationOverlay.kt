@@ -289,13 +289,18 @@ fun NavigationOverlay(
     // else the route's own path through the junction.
     val coreView = hud?.junction
     val core = remember(coreView) { coreView?.let(JunctionSchematic::fromCore) }
-    val junction = if (hud != null && route != null) {
-        when (JunctionSchematic.source(hud.maneuver, hud.distanceToNext, hud.then != null, hasCore = core != null, motorised = nav.mode.motorised)) {
+    // A sharp bend before the maneuver (nav/RouteBends): the picture is still of the maneuver, drawn from before the bend.
+    val junctionM = hud?.let { it.bend?.toManeuverM ?: it.distanceToNext }
+    val junction = if (hud != null && route != null && junctionM != null) {
+        val bendBefore = hud.stepBendM
+        val useCore = core != null && JunctionSchematic.beforeFor(bendBefore) == JunctionSchematic.BEFORE_M
+        when (JunctionSchematic.source(hud.bend?.maneuver ?: hud.maneuver, junctionM, hud.then != null || bendBefore != null, hasCore = useCore, motorised = nav.mode.motorised)) {
             JunctionSchematic.Source.CORE -> core
             JunctionSchematic.Source.ROUTE -> {
                 // The maneuver sits at a fixed distance along the route: recompute only when that changes.
-                val at = hud.travelled + hud.distanceToNext
-                remember(route, (at / 10).toInt()) { JunctionSchematic.from(route.line, route.cum, at) }
+                val at = hud.travelled + junctionM
+                val before = JunctionSchematic.beforeFor(bendBefore)
+                remember(route, (at / 10).toInt(), before) { JunctionSchematic.from(route.line, route.cum, at, before) }
             }
             null -> null
         }
@@ -304,7 +309,7 @@ fun NavigationOverlay(
     }
 
     // The junction enlargement is a compact card inside the alert column; only the satellite panel takes the full width.
-    val junctionShown = junction != null && hud != null && JunctionSchematic.Enlargement.visible(hud.distanceToNext)
+    val junctionShown = junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
     HudScaffold(
         modifier = Modifier
             .fillMaxSize()
