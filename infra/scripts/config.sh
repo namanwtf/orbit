@@ -363,11 +363,6 @@ TRANSIT_CACHE_DIR="${TRANSIT_CACHE_DIR:-$SOURCES_DIR/transit}"  # GTFS downloads
 #   1    always fail the pack;  0  always warn and build without the failed feeds
 TRANSIT_STRICT="${TRANSIT_STRICT:-auto}"
 TRANSIT_GTFS_LICENSE="${TRANSIT_GTFS_LICENSE:-}"  # licence (SPDX id) of TRANSIT_GTFS; a pack needs one to be published
-# Region ids (space-separated; empty: none) rebuilt with their published transit
-# file kept as it is: no transit is built and no feed downloaded for them, and
-# their entry lists the file PUBLISHED_MANIFEST lists (the build fails when it
-# lists none). The packs workflow's keep_transit input.
-PACK_KEEP_TRANSIT="${PACK_KEEP_TRANSIT:-}"
 
 # Data checks before a pack is accepted (package-region.sh runs region_checks.py pack;
 # infra/README.md, "Pack data checks"). PUBLISHED_MANIFEST: the live packs.json (the

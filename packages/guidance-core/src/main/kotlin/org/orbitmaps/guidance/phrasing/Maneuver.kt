@@ -69,8 +69,6 @@ public enum class ManeuverKind {
  * @property exitNumber motorway junction number ("12", "5B").
  * @property roundaboutExit exit count at a roundabout (1 = first exit).
  * @property arrivalSide -1 left, +1 right, 0 unknown / ahead.
- * @property roadKind the kind of road the maneuver leads onto; said only when
- *   it has no [roadName] or [roadRef] ("Keep left onto the service road").
  */
 public data class Maneuver(
     val kind: ManeuverKind,
@@ -83,7 +81,6 @@ public data class Maneuver(
     val arrivalSide: Int = 0,
     val landmark: Landmark? = null,
     val lanes: LaneStrip? = null,
-    val roadKind: RoadKind? = null,
 ) {
     public companion object {
         /** Convenience for OSRM-style steps. */

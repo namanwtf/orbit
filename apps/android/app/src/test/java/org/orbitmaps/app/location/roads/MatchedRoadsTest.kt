@@ -97,27 +97,6 @@ class MatchedRoadsTest {
     }
 
     @Test
-    fun eachRoadCarriesWhatItsLimitComesFrom() {
-        val shape = RoadScenes.line(0.0 to 0.0, 0.0 to 300.0, step = 100.0)
-        val edges = JSONArray()
-            .put(JSONObject().put("names", JSONArray().put("Expressway")).put("road_class", "motorway").put("speed_limit", 100).put("speed", 89.0).put("density", 4).put("begin_shape_index", 0).put("end_shape_index", 1))
-            .put(JSONObject().put("road_class", "service_other").put("speed_limit", 0).put("speed", 20.0).put("begin_shape_index", 1).put("end_shape_index", 2))
-            // 255: Valhalla's "unlimited / none tagged".
-            .put(JSONObject().put("road_class", "trunk").put("speed_limit", 255).put("begin_shape_index", 2).put("end_shape_index", 3))
-        val path = MatchedRoads.parse(JSONObject().put("shape", MatchedRoads.encodePolyline(shape)).put("edges", edges).toString())!!
-        val main = path.partAt(50.0)!!
-        assertEquals(100, main.limitKmh)
-        assertEquals(89.0, main.expectedKmh!!, 1e-9)
-        assertEquals(4, main.density)
-        val service = path.partAt(150.0)!!
-        assertNull(service.limitKmh)
-        assertEquals(20.0, service.expectedKmh!!, 1e-9)
-        assertNull(service.density)
-        assertNull(path.partAt(250.0)!!.limitKmh)
-        assertNull(path.partAt(250.0)!!.expectedKmh)
-    }
-
-    @Test
     fun noRoadNoPath() {
         assertNull(MatchedRoads.parse(null))
         assertNull(MatchedRoads.parse(""))

@@ -45,10 +45,7 @@ data class HudState(
     val travelled: Double,
     /** `RouteInfo.lineLength`: [travelled] / [routeLength] is the fraction driven. */
     val routeLength: Double,
-    /**
-     * The posted limit (OSM `maxspeed`); never an inferred one. The route's, from its annotations, unless
-     * the car is settled on a road beside the route: then that road's ([OtherRoadLimit]).
-     */
+    /** The posted limit (OSM `maxspeed` via the route annotations); never an inferred one. */
     val speedLimit: SpeedLimit?,
     val position: LngLat,
     val offRoute: Boolean,
@@ -117,13 +114,12 @@ data class HudState(
             val current: RouteStep? = steps.firstOrNull()
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
             val primary = visual?.primaryContent
-            val i = guidance?.stepIndex(steps.size)
             val maneuver = if (primary != null) {
                 Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), Maneuver.roundaboutExit(primary, steps.getOrNull(1)), current, steps.getOrNull(1))
-                    .copy(roadKind = if (guidance != null && i != null) guidance.roadKind(i) else null)
             } else {
                 Maneuver("arrive")
             }
+            val i = guidance?.stepIndex(steps.size)
             val banner = (visual?.subContent?.laneInfo ?: primary?.laneInfo).orEmpty().map {
                 Lane(it.directions, it.active, it.activeDirection)
             }

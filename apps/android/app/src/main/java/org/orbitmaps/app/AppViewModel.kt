@@ -753,10 +753,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Main road or service road, flyover or the road below, while driving a route (nav/ParallelRoads): matched on the phone. */
     private val parallelRoads = org.orbitmaps.app.nav.ParallelRoads(viewModelScope) { trail -> matchRoads(trail) }
-
-    /** The road beside the route the car is settled on, if any, and the limit sign that follows it (nav/OtherRoadLimit). */
-    private var otherRoad: org.orbitmaps.app.nav.OtherRoad? = null
-    private val otherRoadLimit = org.orbitmaps.app.nav.OtherRoadLimit()
     private var routePath: Pair<RouteInfo, org.orbitmaps.app.location.roads.RoadPath>? = null
     private var lastShown: Positioned? = null
     /**
@@ -2445,7 +2441,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navPositioner = org.orbitmaps.app.location.fusion.PositioningProfile.of(mode).positioner()
         lastShown = null
         parallelRoads.reset()
-        otherRoad = null
         updateBrowseLocation()
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
@@ -2742,8 +2737,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // A measured fix only: not the simulator's, not one dead-reckoned through an outage.
                 if (!ui.simulating && !estimatedFix) noteRealFix(raw.coordinates.lat, raw.coordinates.lng, raw.timestamp.toEpochMilli(), raw.horizontalAccuracy)
                 val p = position(trip, routeInfo, fresh)
-                // The limit of the road the car is on: the route's, or the road beside it the car is settled on.
-                val hud = otherRoadLimit.hud(shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p), fresh, otherRoad, _country.value, units.value.speedUnit)
+                val hud = shownHud(fresh, ui.hud.takeIf { ui.route === routeInfo }, p)
                 val prev = lastTravelled
                 lastTravelled = hud.travelled
                 val speed = if (p.held) {
@@ -2861,7 +2855,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // GNSS time and the phone clock can disagree: a sample from the last 3 s counts as this fix's.
         val reading = compass.reading()?.copy(timeMs = fix.timeMs)
         val other = parallelStep(fix, info, line, along)
-        otherRoad = other?.other
         val p = navPositioner.update(fix, line, Positioner.RouteHint(fresh.position, along, fresh.offRoute, other?.shown, other?.bearing), reading)
         updateCompass()
         return p

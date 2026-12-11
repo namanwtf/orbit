@@ -2,11 +2,9 @@ package org.orbitmaps.app.guidance
 
 import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.geo.LngLat
-import org.orbitmaps.app.lanes.Brunnels
 import org.orbitmaps.app.lanes.JunctionLaneCounts
 import org.orbitmaps.app.lanes.LaneClosures
 import org.orbitmaps.app.lanes.RoadRun
-import org.orbitmaps.app.lanes.RoadRuns
 import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.nav.Lane
 import org.orbitmaps.app.nav.Maneuver
@@ -28,7 +26,6 @@ import org.orbitmaps.guidance.phrasing.FeatureLandmarks
 import org.orbitmaps.guidance.phrasing.Instruction
 import org.orbitmaps.guidance.phrasing.InstructionBuilder
 import org.orbitmaps.guidance.phrasing.ManeuverKind
-import org.orbitmaps.guidance.phrasing.RoadKind
 import org.orbitmaps.guidance.speed.RoadClass
 import org.orbitmaps.guidance.speed.SpeedLimits
 import uniffi.ferrostar.DrivingSide
@@ -117,9 +114,6 @@ class RouteGuidance private constructor(
     fun stepIndex(remainingSteps: Int): Int = (steps.size - remainingSteps).coerceIn(0, (steps.size - 1).coerceAtLeast(0))
 
     fun step(i: Int): GuidedStep? = steps.getOrNull(i)
-
-    /** The kind of the road the maneuver ending step [i] leads onto, for a road with no name ([RoadKinds]). */
-    fun roadKind(i: Int): RoadKind? = steps.getOrNull(i)?.maneuver?.roadKind
 
     /**
      * Turn card and voice text for the maneuver at the end of step [i], at
@@ -278,8 +272,6 @@ class RouteGuidance private constructor(
          * @param junctionLanes lane counts at the route's junctions, for estimated lanes at
          *   splits; by default those of the route's on-device trace ([RouteExtras.junctions]),
          *   none for routes fetched online by Ferrostar itself.
-         * @param roads the roads along the route and [brunnels] its bridges and tunnels, to name
-         *   a road with no name by its kind ([RoadKinds]); by default those of the same trace.
          */
         fun build(
             route: Route,
@@ -294,8 +286,6 @@ class RouteGuidance private constructor(
             landmarksOn: Boolean = true,
             thenWindowM: Double = THEN_WINDOW_M,
             junctionLanes: JunctionLaneCounts? = RouteExtras.of(route)?.junctions,
-            roads: RoadRuns? = RouteExtras.of(route)?.roads,
-            brunnels: Brunnels? = RouteExtras.of(route)?.brunnels,
         ): RouteGuidance {
             val line = route.geometry.map { GLngLat(it.lng, it.lat) }
             val everyday = if (landmarksOn) StreetLandmarks.candidates(streetLandmarks) else emptyList()
@@ -336,9 +326,6 @@ class RouteGuidance private constructor(
             // Estimated lanes at splits, from the lane counts the on-device trace found at each junction.
             val estimates = LaneEstimates.forRoute(route, steps.map { it.maneuver }, steps.map { it.drivingSide }, junctionLanes)
             for (i in steps.indices) estimates.getOrNull(i)?.let { steps[i] = steps[i].copy(estimatedLanes = it) }
-            // A road with no name named by its kind ("onto the service road", "up the flyover"), from the same trace.
-            val kinds = runCatching { RoadKinds.forRoute(route, steps.map { it.maneuver }, roads, brunnels) }.getOrNull().orEmpty()
-            for (i in steps.indices) kinds.getOrNull(i)?.let { steps[i] = steps[i].copy(maneuver = steps[i].maneuver.copy(roadKind = it)) }
             return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures, thenWindowM)
         }
 

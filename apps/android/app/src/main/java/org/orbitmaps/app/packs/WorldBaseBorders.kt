@@ -84,42 +84,21 @@ class BorderRegion(
      * Local flat projection around [p]: good to a few percent within a few
      * hundred kilometres, which is all "Near you" asks of it.
      */
-    fun distanceM(p: LngLat): Double = if (contains(p)) 0.0 else RingDistance.metres(rings, p)
-
-    private val boxArea: Double get() = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
-
-    internal fun area() = boxArea
-
-    override fun toString() = "BorderRegion($id)"
-}
-
-/**
- * Distance from a point to the nearest edge of a region's rings, for "Near
- * you". Local flat projection around the point: good to a few percent within
- * a few hundred kilometres. Plain Kotlin; no allocation per segment.
- */
-internal object RingDistance {
-    /**
-     * Metres from [p] to the nearest edge of [rings] ([lon0, lat0, lon1, lat1, …]
-     * each, closed or not); whether [p] is inside is not checked.
-     */
-    fun metres(rings: List<DoubleArray>, p: LngLat): Double {
+    fun distanceM(p: LngLat): Double {
+        if (contains(p)) return 0.0
         val kx = 111_320.0 * cos(Math.toRadians(p.lat))
         val ky = 110_540.0
         var best = Double.POSITIVE_INFINITY
         for (ring in rings) {
             val n = ring.size / 2
-            if (n == 0) continue
-            // Every edge, the closing one (last point to first) included: zero length on a closed ring.
-            var j = n - 1
-            for (i in 0 until n) {
+            for (i in 0 until n - 1) {
                 // Wrap the segment as a whole, so one that ends either side of the
                 // point's antipode is not drawn across the whole world.
-                val a = lonDelta(ring[2 * j], p.lon)
+                val a = lonDelta(ring[2 * i], p.lon)
                 val ax = a * kx
-                val ay = (ring[2 * j + 1] - p.lat) * ky
-                val bx = (a + lonDelta(ring[2 * i], ring[2 * j])) * kx
-                val by = (ring[2 * i + 1] - p.lat) * ky
+                val ay = (ring[2 * i + 1] - p.lat) * ky
+                val bx = (a + lonDelta(ring[2 * i + 2], ring[2 * i])) * kx
+                val by = (ring[2 * i + 3] - p.lat) * ky
                 val dx = bx - ax
                 val dy = by - ay
                 val len2 = dx * dx + dy * dy
@@ -128,7 +107,6 @@ internal object RingDistance {
                 val ey = ay + t * dy
                 val d = ex * ex + ey * ey
                 if (d < best) best = d
-                j = i
             }
         }
         return sqrt(best)
@@ -141,6 +119,12 @@ internal object RingDistance {
         while (d < -180) d += 360
         return d
     }
+
+    private val boxArea: Double get() = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+
+    internal fun area() = boxArea
+
+    override fun toString() = "BorderRegion($id)"
 }
 
 /**
@@ -247,9 +231,8 @@ class WorldBorders(
 
 /**
  * The bundled borders as the download helpers' [RegionBorders]
- * ([RegionLocator], Near you): a region the file knows by its id is held by
- * its outline (even-odd rings, as [BorderRegion.contains]) and measured to
- * it ([BorderRegion.distanceM]); a region it does not
+ * ([RegionLocator]): a region the file knows by its id is held by its
+ * outline (even-odd rings, as [BorderRegion.contains]); a region it does not
  * know, or only knows by its box ([BorderRegion.approx]), is left to the
  * box in packs.json (null).
  */
@@ -258,13 +241,6 @@ class WorldRegionBorders(private val borders: WorldBorders) : RegionBorders {
         val r = borders.region(regionId) ?: return null
         if (r.approx) return null
         return r.contains(p)
-    }
-
-    /** Metres to the outline (0 inside), as [contains]: null for a region the file does not know or knows only by its box. */
-    override fun distanceM(regionId: String, p: LngLat): Double? {
-        val r = borders.region(regionId) ?: return null
-        if (r.approx) return null
-        return r.distanceM(p)
     }
 }
 

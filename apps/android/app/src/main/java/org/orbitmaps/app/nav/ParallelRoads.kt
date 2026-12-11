@@ -24,8 +24,7 @@ import org.orbitmaps.app.location.roads.Suspicion
  *     road graph on the phone ([match], off the main thread, one at a time),
  *     and the matched path joins the judge's candidates;
  *  3. a car judged on another road is drawn on that road ([Step.shown]) and,
- *     once that is settled, shows that road's speed limit ([Step.other]) and
- *     asks for a new route from there ([ParallelReroute]).
+ *     once that is settled, asks for a new route from there ([ParallelReroute]).
  *
  * Nothing runs while the car is on its route with nothing in doubt except
  * the judge's few projections per fix; no timer, no polling, no network.
@@ -43,22 +42,14 @@ class ParallelRoads(
     /**
      * After one fix: the judge's [verdict]; [shown] and [bearing] where to draw a car judged on
      * another road (null on the route, where the route snapping draws it, and past the end of the
-     * matched road, where the fix is drawn as it is); [reroute] a new route to ask for now; [other] the road
-     * beside the route the car is settled on, whose speed limit the sign shows ([OtherRoadSettle]).
+     * matched road, where the fix is drawn as it is); [reroute] a new route to ask for now.
      */
-    data class Step(
-        val verdict: RoadJudge.Verdict?,
-        val shown: LngLat?,
-        val bearing: Double?,
-        val reroute: ParallelReroute.Ask?,
-        val other: OtherRoad? = null,
-    )
+    data class Step(val verdict: RoadJudge.Verdict?, val shown: LngLat?, val bearing: Double?, val reroute: ParallelReroute.Ask?)
 
     private val judge = RoadJudge()
     private val trigger = MatchTrigger()
     private val suspicion = Suspicion()
     private val reroutes = ParallelReroute()
-    private val settle = OtherRoadSettle()
     private var job: Job? = null
 
     /** A match is being worked out. */
@@ -72,7 +63,6 @@ class ParallelRoads(
         trigger.reset()
         suspicion.reset()
         reroutes.reset()
-        settle.reset()
     }
 
     /**
@@ -87,17 +77,16 @@ class ParallelRoads(
             job = null
             trigger.reset()
             suspicion.reset()
-            settle.reset()
             judge.setRoute(route)
         }
-        if (fix.estimated) return Step(null, null, null, null, settle.update(null, fix.timeMs))
+        if (fix.estimated) return Step(null, null, null, null)
         val v = judge.onFix(fix, near)
         if (trigger.due(fix.timeMs, fix.position, suspicion.update(v, fix))) {
             MatchedRoads.trail(judge.window)?.let { ask(it, fix, route) }
         }
         val ask = reroutes.decide(v, fix.timeMs, fix.speedMps ?: 0.0, busy, fix.courseDeg)
         val other = v?.takeIf { !it.onRoute && ParallelReroute.onPath(it, fix.courseDeg, ParallelReroute.SHOWN_BEYOND_M) }?.measure
-        return Step(v, other?.point, other?.bearing, ask, settle.update(v, fix.timeMs))
+        return Step(v, other?.point, other?.bearing, ask)
     }
 
     private fun ask(trail: List<Fix>, fix: Fix, route: RoadPath) {

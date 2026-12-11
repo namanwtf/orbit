@@ -408,7 +408,7 @@ fun NavigationOverlay(
                 val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
                 SpeedCircle(
                     nav.speed, units, limit,
-                    over = alerts.red && live, zone = alerts.zone,
+                    over = alerts.over && live, zone = alerts.zone,
                     drivenM = nav.drivenM, elapsedS = nav.tripTimeS,
                     remainingM = SpeedCluster.remainingM(hud?.routeLength, hud?.travelled),
                     live = live,

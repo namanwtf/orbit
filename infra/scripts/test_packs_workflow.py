@@ -164,14 +164,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("gh release download", json.dumps(build))
         on = self.wf.get("on", self.wf.get(True))
         self.assertEqual(on["workflow_dispatch"]["inputs"]["allow_shrink"]["default"], "")
-        # Regions rebuilt with their published transit file kept as it is: none unless named
-        # (scheduled and push runs have no inputs, so none).
-        keep = on["workflow_dispatch"]["inputs"]["keep_transit"]
-        self.assertEqual((keep["type"], keep["default"]), ("string", ""))
-        self.assertFalse(keep.get("required", False))
-        self.assertEqual(build["env"]["PACK_KEEP_TRANSIT"], "${{ inputs.keep_transit }}")
-        self.assertEqual(self.step("plan", "Plan")["env"]["KEEP_TRANSIT"], "${{ inputs.keep_transit }}")
-        self.assertIn(".carried_over", self.step("build", "Build and package")["run"])
         self.assertIn("test_region_checks.py", self.step("plan", "Test the manifest tool and the world catalog")["run"])
 
     def test_publish(self):
@@ -419,109 +411,6 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(published["kenya"], k2)
             self.assertIn("kenya: skipped", log)
 
-    def test_kept_transit_stays_published(self):
-        """A region rebuilt with keep_transit, through "Publish the manifest" and "Remove files no
-        manifest names" as written in the workflow: its new files replace the published ones, while its
-        published transit file (a plain-named asset) stays in the manifest and in the release, run after
-        run, and is never uploaded again."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("tpm", os.path.join(HERE, "test_packs_manifest.py"))
-        tpm = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tpm)
-        base_url = "https://github.com/o/r/releases/download/"
-        with tempfile.TemporaryDirectory() as d:
-            bin_dir, rel, work = (os.path.join(d, x) for x in ("bin", "releases", "work"))
-            for x in (bin_dir, os.path.join(rel, "packs-latest"), work):
-                os.makedirs(x)
-            os.makedirs(os.path.join(work, "infra"))
-            os.symlink(HERE, os.path.join(work, "infra", "scripts"))
-            with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as f:
-                f.write(FAKE_GH.replace("@PYTHON@", sys.executable))
-            with open(os.path.join(bin_dir, "sleep"), "w", encoding="utf-8") as f:
-                f.write("#!/bin/sh\nexit 0\n")
-            for x in ("gh", "sleep"):
-                os.chmod(os.path.join(bin_dir, x), 0o755)
-            latest = os.path.join(rel, "packs-latest")
-
-            # Published: Delhi NCR with transit, every file under its plain name (as it is today).
-            first = os.path.join(d, "first")
-            os.makedirs(first)
-            tpm.write_pack(first, "delhi-ncr", transit=True)
-            rc, err = tpm.run("entry", "--id", "delhi-ncr", "--name", "Delhi NCR", "--bbox=76.8,28.3,77.6,28.9",
-                              "--version", "20261207", "--built-at", "2026-12-07T03:02:03Z", "--transit",
-                              "--base-url", base_url + "packs-latest", "--packs-dir", first,
-                              "--out", os.path.join(d, "first.region.json"))
-            self.assertEqual(rc, 0, err)
-            for name in os.listdir(first):
-                shutil.copyfile(os.path.join(first, name), os.path.join(latest, name))
-            old = json.load(open(os.path.join(d, "first.region.json"), encoding="utf-8"))
-            with open(os.path.join(latest, "packs.json"), "w", encoding="utf-8") as f:
-                json.dump({"v": 2, "generated": "2026-12-07T04:00:00Z", "regions": [old]}, f)
-            transit_bytes = open(os.path.join(latest, "delhi-ncr-transit.bin"), "rb").read()
-
-            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], FAKE_RELEASES=rel,
-                       GH_REPO="o/r", GH_TOKEN="x", RELEASE_TAG="packs-latest", GITHUB_SHA="abc",
-                       RELEASE_BACKOFF_SECONDS="0", RELEASE_ATTEMPTS="2",
-                       GITHUB_OUTPUT=os.path.join(d, "out"), GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
-
-            def rebuild(day):
-                """A build keeping the published transit (entry --keep-published against the live
-                packs.json), its files uploaded as publish-packs.sh does (packs_manifest.py assets);
-                then the workflow's manifest and prune steps. Returns (published region, its entry)."""
-                out = os.path.join(d, f"build-{day}")
-                os.makedirs(out)
-                tpm.write_pack(out, "delhi-ncr")
-                with open(os.path.join(out, "delhi-ncr-search.json"), "a", encoding="utf-8") as f:
-                    f.write(" " * day)  # other bytes per build
-                live = os.path.join(d, f"live-{day}.json")
-                shutil.copyfile(os.path.join(latest, "packs.json"), live)
-                entry = os.path.join(out, "delhi-ncr.region.json")
-                rc, err = tpm.run("entry", "--id", "delhi-ncr", "--name", "Delhi NCR", "--bbox=76.8,28.3,77.6,28.9",
-                                  "--version", f"202612{day:02d}", "--built-at", f"2026-12-{day:02d}T10:00:00Z",
-                                  "--keep-published", "transit", "--published", live,
-                                  "--base-url", base_url + "packs-latest", "--packs-dir", out, "--out", entry)
-                self.assertEqual(rc, 0, err)
-                rc, err = tpm.run("assets", "--files-dir", out, "--default-release", "packs-latest", "--verify",
-                                  "--content-names", "--download-base", base_url, "--entries-out-dir",
-                                  os.path.join(out, "entries"), "--published", live,
-                                  "--out-tsv", os.path.join(out, "assets.tsv"),
-                                  "--out-entries", os.path.join(out, "ok.txt"), entry)
-                self.assertEqual(rc, 0, err)
-                with open(os.path.join(out, "assets.tsv"), encoding="utf-8") as f:
-                    rows = [line.rstrip("\n").split("\t") for line in f]
-                self.assertFalse([r for r in rows if "transit" in r[2]], rows)
-                for tag, path, asset, _ in rows:
-                    shutil.copyfile(path, os.path.join(rel, tag, asset))
-                for x in ("packs", "base", "check"):
-                    shutil.rmtree(os.path.join(work, x), ignore_errors=True)
-                os.makedirs(os.path.join(work, "packs"))
-                shutil.copyfile(os.path.join(out, "ok.txt"), os.path.join(work, "entries.txt"))
-                open(env["GITHUB_OUTPUT"], "w").close()
-                for name in ("Publish the manifest", "Remove files no manifest names"):
-                    p = subprocess.run(["bash", "-e", "-c", self.step("publish", name)["run"]], cwd=work, env=env,
-                                       capture_output=True, text=True)
-                    self.assertEqual(p.returncode, 0, f"{name}: {p.stdout}{p.stderr}")
-                with open(os.path.join(latest, "packs.json"), encoding="utf-8") as f:
-                    region = json.load(f)["regions"][0]
-                return region, json.load(open(os.path.join(out, "entries", "delhi-ncr.region.json"), encoding="utf-8"))
-
-            r1, e1 = rebuild(11)
-            self.assertEqual(r1, e1)
-            self.assertEqual(r1["version"], "20261211")
-            self.assertNotIn("carried_over", r1)
-            self.assertEqual(r1["files"]["transit"], old["files"]["transit"])
-            self.assertNotEqual(r1["files"]["search"]["sha256"], old["files"]["search"]["sha256"])
-            # The replaced manifest still names the plain-named files: they stay for now.
-            self.assertIn("delhi-ncr.pmtiles", os.listdir(latest))
-            r2, _ = rebuild(12)
-            self.assertEqual(r2["files"]["transit"], old["files"]["transit"])
-            names = sorted(os.listdir(latest))
-            # Named by neither manifest now: the old plain-named map is removed; the transit file stays,
-            # under its plain name, with the same bytes, and no other transit asset was uploaded.
-            self.assertNotIn("delhi-ncr.pmtiles", names)
-            self.assertEqual([n for n in names if "transit" in n], ["delhi-ncr-transit.bin"])
-            self.assertEqual(open(os.path.join(latest, "delhi-ncr-transit.bin"), "rb").read(), transit_bytes)
-
     def test_publish_run_skips_the_build(self):
         """publish_run: plan (and so build) are skipped; publish runs on the earlier run's artifacts."""
         self.assertIn("!inputs.publish_run", self.jobs["plan"]["if"])
@@ -588,7 +477,7 @@ class WorkflowTest(unittest.TestCase):
                     os.unlink(f.name)
                 self.assertEqual(p.returncode, 0, f"{job} / {s.get('name')}: {p.stderr}")
 
-    def run_plan_step(self, scope, edit_catalog=None, keep_transit=None):
+    def run_plan_step(self, scope, edit_catalog=None):
         """Runs the plan job's "Plan" step as written in the workflow, on a
         catalog built from the fixture index (the extract-size lookup, the
         only network call, is stubbed). Returns (exit status, outputs, log)."""
@@ -617,8 +506,6 @@ class WorkflowTest(unittest.TestCase):
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "EVENT": "workflow_dispatch",
                    "INPUT_SCOPE": scope, "SCHEDULE_SCOPE": "", "DEFAULT_SCOPE": "amsterdam",
                    "GITHUB_OUTPUT": out, "GITHUB_STEP_SUMMARY": summary}
-            if keep_transit is not None:
-                env["KEEP_TRANSIT"] = keep_transit
             p = subprocess.run(["bash", "-c", self.step("plan", "Plan")["run"]], cwd=d, env=env,
                                capture_output=True, text=True)
             outputs = {}
@@ -654,16 +541,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("china-guangdong", ids)
         self.assertIn("hong-kong", ids)
         self.assertIn("macau", ids)
-
-    @unittest.skipIf(shutil.which("jq") is None, "jq is not installed")
-    def test_plan_step_warns_about_keep_transit_regions_it_does_not_build(self):
-        rc, outputs, log = self.run_plan_step("delhi-ncr amsterdam", keep_transit="delhi-ncr tokyo")
-        self.assertEqual(rc, 0, log)
-        self.assertIn("::warning::keep_transit names tokyo, which this run does not build", log)
-        self.assertNotIn("keep_transit names delhi-ncr", log)
-        rc, outputs, log = self.run_plan_step("delhi-ncr", keep_transit="")
-        self.assertEqual(rc, 0, log)
-        self.assertNotIn("keep_transit", log)
 
     @unittest.skipIf(shutil.which("jq") is None, "jq is not installed")
     def test_plan_step_refuses_doubled_ids(self):
