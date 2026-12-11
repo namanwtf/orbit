@@ -298,23 +298,36 @@ class WorkflowTest(unittest.TestCase):
                 shutil.copyfile(src, os.path.join(rel, tag, name))
 
             def build_region(rid, release, built_at, upload=True):
-                """A built region entry with content-addressed urls; its files uploaded unless told not to."""
+                """A built region entry with content-addressed urls; its files uploaded unless told not to.
+                Features and routing carry gzip and xz copies, as package-region.sh publishes them."""
                 out = os.path.join(build, f"{rid}-{built_at[:10]}")
                 os.makedirs(out)
                 tpm.write_pack(out, rid)
                 with open(os.path.join(out, f"{rid}-search.json"), "a", encoding="utf-8") as f:
                     f.write(" " * len(built_at.split("T")[0]) + built_at[8:10] * 3)  # other bytes per build
+                copies = []
+                for kind, name in (("features", f"{rid}-features.json"), ("routing", f"{rid}-valhalla.tar")):
+                    with open(os.path.join(out, name), "rb") as f:
+                        data = f.read()
+                    with open(os.path.join(out, name + ".gz"), "wb") as f:
+                        f.write(tpm.gzip.compress(data, compresslevel=9, mtime=0))
+                    with open(os.path.join(out, name + ".xz"), "wb") as f:
+                        f.write(tpm.lzma.compress(data, format=tpm.lzma.FORMAT_XZ))
+                    copies += ["--gzip", kind, "--xz", kind]
                 path = os.path.join(out, f"{rid}.region.json")
                 rc, err = tpm.run("entry", "--id", rid, "--name", rid.title(), "--bbox=1,2,3,4", "--version",
                                   "20261201", "--built-at", built_at, "--base-url", base_url + release,
-                                  "--packs-dir", out, "--out", path)
+                                  "--packs-dir", out, "--out", path, *copies)
                 self.assertEqual(rc, 0, err)
                 entry = json.load(open(path, encoding="utf-8"))
                 for f in entry["files"].values():
-                    asset = pm.content_name(f["name"], f["sha256"])
-                    if upload:
-                        put_asset(release, asset, os.path.join(out, f["name"]))
-                    f["url"] = base_url + release + "/" + asset
+                    for d in (f, f.get("gzip"), f.get("xz")):
+                        if not d:
+                            continue
+                        asset = pm.content_name(d["name"], d["sha256"])
+                        if upload:
+                            put_asset(release, asset, os.path.join(out, d["name"]))
+                        d["url"] = base_url + release + "/" + asset
                 with open(path, "w", encoding="utf-8") as fh:
                     json.dump(entry, fh)
                 return path, entry
@@ -360,10 +373,10 @@ class WorkflowTest(unittest.TestCase):
                 with open(env["GITHUB_OUTPUT"], encoding="utf-8") as f:
                     return published, f.read(), "\n".join(logs)
 
-            # Run 1: Kenya rebuilt (files uploaded), Ghana's routing upload failed (not in its release).
+            # Run 1: Kenya rebuilt (files uploaded), the upload of Ghana's routing xz copy failed (not in its release).
             k1_path, k1 = build_region("kenya", "packs-africa", "2026-12-01T00:00:00Z")
             gh_path, gh_entry = build_region("ghana", "packs-africa", "2026-12-01T00:00:00Z")
-            os.remove(os.path.join(rel, "packs-africa", gh_entry["files"]["routing"]["url"].rsplit("/", 1)[1]))
+            os.remove(os.path.join(rel, "packs-africa", gh_entry["files"]["routing"]["xz"]["url"].rsplit("/", 1)[1]))
             published, outputs, log = publish(k1_path, gh_path)
             self.assertIn("left_out=true", outputs)
             self.assertIn("::error title=ghana::", log)
@@ -383,11 +396,16 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(published["kenya"], k2)
             africa = sorted(os.listdir(os.path.join(rel, "packs-africa")))
             self.assertNotIn("kenya.pmtiles", africa)
-            want = sorted({u["url"].rsplit("/", 1)[1] for e in (k1, k2) for u in e["files"].values()})
+            def assets(e):
+                return [d["url"].rsplit("/", 1)[1] for f in e["files"].values() for d in (f, f.get("gzip"), f.get("xz")) if d]
+
+            want = sorted({a for e in (k1, k2) for a in assets(e)})
             self.assertEqual(africa, want)
+            # The xz copies of features and routing stay, as their gzip copies do.
+            for kind in ("features", "routing"):
+                self.assertIn(k2["files"][kind]["xz"]["url"].rsplit("/", 1)[1], africa)
             self.assertEqual(sorted(os.listdir(os.path.join(rel, "packs-latest"))),
-                             sorted(["packs.json", "packs.json.gz"]
-                                    + [u["url"].rsplit("/", 1)[1] for u in ams["files"].values()]))
+                             sorted(["packs.json", "packs.json.gz"] + assets(ams)))
             # Run 3: an older build of Kenya (publish_run of an earlier run) does not replace the newer one.
             published, outputs, log = publish(k1_path)
             self.assertEqual(published["kenya"], k2)

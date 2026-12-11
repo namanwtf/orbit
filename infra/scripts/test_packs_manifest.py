@@ -762,7 +762,7 @@ class PacksManifestTest(unittest.TestCase):
         dl = {r["id"]: r["dl"] for r in read_json(self.p("index.json"))["regions"]}
         self.assertEqual(dl["amsterdam"], pm.download_bytes_default(e))
 
-    def test_xz_flag_needs_the_file_and_a_kind_stored_plain(self):
+    def test_xz_flag_needs_the_file_and_a_kind_that_takes_one(self):
         write_pack(self.d, "amsterdam")
         self.search_index("amsterdam")
         base = ["entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",
@@ -773,11 +773,46 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = run(*base, "--xz", "search-index-v2")
         self.assertNotEqual(rc, 0)
         self.assertIn("no search-index-v2 file", err)
-        # Search, features and routing are stored compressed from their gzip copy: no xz copy.
-        self.xz_copy("amsterdam-valhalla.tar")
-        rc, err = run(*base, "--xz", "routing")
+        # The search file (replaced by the binary index where there is one) gets none.
+        self.xz_copy("amsterdam-search.json")
+        rc, err = run(*base, "--xz", "search")
         self.assertNotEqual(rc, 0)
         self.assertIn("invalid choice", err)
+
+    def test_xz_copies_of_features_and_routing(self):
+        # As package-region.sh publishes them: gzip and xz copies of both (apps keep what the gzip copy gives).
+        write_pack(self.d, "amsterdam")
+        for name in ("amsterdam-features.json", "amsterdam-valhalla.tar"):
+            self.gzip_copy(name)
+            self.xz_copy(name)
+        rc, err = run("entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",
+                      "--version", "20261127", "--packs-dir", self.d, "--out", self.p("amsterdam.region.json"),
+                      "--gzip", "features", "--gzip", "routing", "--xz", "features", "--xz", "routing")
+        self.assertEqual(rc, 0, err)
+        e = read_json(self.p("amsterdam.region.json"))
+        self.assertEqual(sorted(k for k, v in e["files"].items() if "xz" in v), ["features", "routing"])
+        for kind, name in (("features", "amsterdam-features.json"), ("routing", "amsterdam-valhalla.tar")):
+            f = e["files"][kind]
+            self.assertEqual(f["xz"]["name"], name + ".xz")
+            self.assertEqual(f["xz"]["sha256"], pm.sha256(self.p(name + ".xz")))
+            self.assertEqual(f["gzip"]["name"], name + ".gz")
+            self.assertEqual(pm.transfer(f), f["xz"])
+        rc, err = run("merge", "--out", self.p("packs.json"), self.p("amsterdam.region.json"))
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("8 files checked", err)
+        # A routing copy that does not decompress to the tar is caught.
+        self.xz_copy("amsterdam-valhalla.tar", b"not the tar")
+        m = self.load()
+        with open(self.p("amsterdam-valhalla.tar.xz"), "rb") as f:
+            body = f.read()
+        m["regions"][0]["files"]["routing"]["xz"].update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+        with open(self.p("packs.json"), "w") as f:
+            json.dump(m, f)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 1)
+        self.assertIn("amsterdam-valhalla.tar.xz: does not decompress to amsterdam-valhalla.tar", err)
 
     def test_validate_checks_xz_copies(self):
         self.xz_entry()
@@ -833,13 +868,13 @@ class PacksManifestTest(unittest.TestCase):
         e = read_json(self.xz_entry())
         s = e["files"]["search-index-v2"]
         x = s["xz"]
-        r = e["files"]["routing"]
+        r = e["files"]["search"]
         cases = {
             "files.search-index-v2.xz.name": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, name="amsterdam-search-v2.bin.gz"))}),
             "files.search-index-v2.xz.bytes": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, bytes=0))}),
             "files.search-index-v2.xz.sha256": dict(e["files"], **{"search-index-v2": dict(s, xz=dict(x, sha256="ABC"))}),
             "files.search-index-v2.xz is not an object": dict(e["files"], **{"search-index-v2": dict(s, xz="x.xz")}),
-            "files.routing.xz: only": dict(e["files"], routing=dict(r, xz=dict(x, name="amsterdam-valhalla.tar.xz"))),
+            "files.search.xz: only": dict(e["files"], search=dict(r, xz=dict(x, name="amsterdam-search.json.xz"))),
         }
         for what, files in cases.items():
             with self.subTest(what):

@@ -85,7 +85,7 @@ Rules (all in the tables below, none per region):
     side, so left-hand countries must match Valhalla exactly).
   * Release: whole countries go to packs-<continent>, the regions of a split
     country to packs-<continent>-<country> (GitHub allows 1000 assets per
-    release; a region publishes up to 8 files).
+    release; a region publishes up to ASSETS_PER_REGION files).
   * Download fallback: every Geofabrik region gets its boundary polygon,
     polys/<id>.poly next to catalog.json (from the index geometry, or the
     .poly file given with --polys), and a list of openstreetmap.fr extracts
@@ -122,8 +122,9 @@ ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 REPEATED_TAIL_RE = re.compile(r"(?:^|-)((?:[a-z0-9]+-)*[a-z0-9]+)-\1$")
 # Files a region can publish: map, search, features, routing, transit, the
 # binary search index, .gz copies of search, features, routing and the index
-# (PACK_GZIP in config.sh), and an .xz copy of the index (PACK_XZ).
-ASSETS_PER_REGION = 11
+# (PACK_GZIP in config.sh), and .xz copies of the index, features and routing
+# (PACK_XZ).
+ASSETS_PER_REGION = 13
 MAX_ASSETS_PER_RELEASE = 1000
 MAX_REGIONS_PER_RELEASE = MAX_ASSETS_PER_RELEASE // ASSETS_PER_REGION
 # Files go up under names of their own content and those of the manifest a

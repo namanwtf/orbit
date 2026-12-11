@@ -10,6 +10,7 @@ Dates are UTC.
 ### Changed
 - Navigation: the satellite panel opens by itself once when you start a trip on your phone's GPS, under the turn card, and closes itself after 10 seconds (a touch starts the count again; with TalkBack on it waits for you). It does not open again on a reroute, when you come back to the app or after you close it, nor on a simulated drive; the satellite chip still opens and closes it. (2026-12-11)
 - Navigation: while driving heading-up, the car now sits low on the map, just above the trip bar, so you see much more of the road ahead than behind. It stays clear of the bar, and opening the satellite panel or a junction picture does not move it. North-up and the route overview are unchanged; on the car screen the car also sits lower. (2026-12-11)
+- Offline directions and road-info (speed cameras, tolls, services) downloads are a quarter to a third smaller once your region is rebuilt: Amsterdam's directions are 10.4 MB instead of 15.4 MB. The files on your phone and routing are unchanged. (2026-12-11)
 
 ### Fixed
 - Navigation: a trip started while the car is standing still now follows the car at street level at once, instead of staying zoomed out on the whole route until the car moves. The same after the route overview returns to the car at a stop. (2026-12-11)

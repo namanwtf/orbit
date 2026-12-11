@@ -5,7 +5,6 @@ import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.packs.CompactStorage
 import org.orbitmaps.app.packs.PackDownloads
 import org.orbitmaps.app.packs.PackKind
-import org.orbitmaps.app.packs.PackStorage
 import org.orbitmaps.app.packs.RegionLocator
 import org.orbitmaps.app.packs.RegionPack
 import org.orbitmaps.app.packs.StorageCheck
@@ -37,10 +36,10 @@ data class RouteRegionsSummary(
     /** Peak storage the downloads use, plus the margin [StorageCheck] keeps free. */
     val requiredBytes: Long
         get() {
-            // One region at a time: every installed file stays, the largest gzip copy is held once
+            // One region at a time: every installed file stays, the largest gzip or xz copy is held once
             // (as in StorageCheck.need: a file kept as its copy needs no second one).
             val copy = regions.flatMap { r -> r.serving(PackKind.DEFAULT).let { k -> r.files.filterKeys { it in k }.entries } }
-                .maxOfOrNull { (kind, f) -> if (CompactStorage.choose(kind, f) == PackStorage.GZIP) 0L else f.gzip?.bytes ?: 0L } ?: 0L
+                .maxOfOrNull { (kind, f) -> CompactStorage.transientCopyBytes(kind, f) } ?: 0L
             return installedBytes + copy + StorageCheck.MARGIN_BYTES
         }
 

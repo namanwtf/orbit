@@ -616,8 +616,9 @@ jobs:
           `packages/search-core/FORMAT.md`).
           `<file>.gz` files are gzip copies of the same files, for a smaller download
           (`packs.json` lists them under `gzip`; the apps decompress them), and
-          `<id>-search-v2.bin.xz` an xz copy of the binary index, smaller still
-          (listed under `xz`, downloaded instead of the `.gz` by apps that know it).
+          `<file>.xz` files xz copies of the binary index, road features and routing
+          extract, smaller still (listed under `xz`, downloaded instead of the `.gz` by
+          apps that know it).
           Each file is uploaded with the first 12 hex digits of its SHA-256 in its name
           (`<id>-3fa2b1c4d5e6.pmtiles`), so a new build never replaces a file in place;
           `packs.json` gives each file's download URL.

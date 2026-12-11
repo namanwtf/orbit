@@ -21,7 +21,7 @@
 #   packs.json             manifest of every region packaged here
 #   <file>.gz              gzip copies for download of the kinds in PACK_GZIP
 #   <file>.xz              xz copies for download of the kinds in PACK_XZ
-#                          (default search, features, routing; see config.sh)
+#                          (default search-index-v2, features, routing; see config.sh)
 #
 # BUILD controls the region pipeline before packaging:
 #   auto (default) run a step only when its output is missing or older than its
@@ -376,20 +376,20 @@ for kind in map search features routing transit search-index-v2; do
 done
 
 # --- xz copies for download ------------------------------------------------
-# Smaller than the gzip copy for files the apps store as published (config.sh
-# PACK_XZ): apps that know "xz" fetch this one and decompress it while it
-# streams in. One block (-T1) with an 8 MiB dictionary, so a phone decodes it
-# in about 9 MiB of memory (packs_manifest.py validate refuses more).
+# Smaller than the gzip copy (config.sh PACK_XZ): apps that know "xz" fetch
+# this one and decompress it while it streams in, into what the gzip copy
+# gives. One block (-T1) with an 8 MiB dictionary, so a phone decodes it in
+# about 9 MiB of memory (packs_manifest.py validate refuses more).
 for kind in $PACK_XZ; do
   case "$kind" in
-    map|transit|search-index-v2) ;;
-    *) die "PACK_XZ: '$kind' cannot have an xz copy (map transit search-index-v2; the apps store the others compressed)" ;;
+    map|features|routing|transit|search-index-v2) ;;
+    *) die "PACK_XZ: '$kind' cannot have an xz copy (map features routing transit search-index-v2)" ;;
   esac
 done
 xz_kinds=()
 [[ "$PACK_XZ_MIN_SAVING" =~ ^[0-9]+$ ]] || die "PACK_XZ_MIN_SAVING must be a whole percentage (got $PACK_XZ_MIN_SAVING)"
 if [[ -n "${PACK_XZ// /}" ]] && ! command -v xz >/dev/null; then die "PACK_XZ needs xz (xz-utils)"; fi
-for kind in map transit search-index-v2; do
+for kind in map features routing transit search-index-v2; do
   f="$PACKS_DIR/$(pack_file "$kind")"
   if [[ " $PACK_XZ " != *" $kind "* || ! -s "$f" ]]; then
     rm -f "$f.xz"
