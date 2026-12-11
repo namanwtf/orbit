@@ -165,7 +165,6 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         // the trip's, and the trip's end would stop the service under it.
         DriveNotices.requestStop()
         TravelRouting.current = choice()
-        engine.muted = !s.voice
         engine.start(info.route, s.simulate, destination, info.mode.navigationFixIntervalMs, info.mode)
         // The car's from here on (the engine's start clears whoever had the last trip).
         if (engine.route.value === info.route) {
@@ -189,11 +188,12 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
         engine.stop()
     }
 
-    fun setMuted(muted: Boolean) {
-        engine.muted = muted
-    }
-
-    val muted: Boolean get() = engine.muted
+    /** Voice, Alerts only or Mute: the same mode as the phone's speaker button and the notification's. */
+    var soundMode: org.orbitmaps.app.nav.SoundMode
+        get() = engine.soundMode
+        set(value) {
+            engine.soundMode = value
+        }
 
     // ---- Free drive ------------------------------------------------------------------
 

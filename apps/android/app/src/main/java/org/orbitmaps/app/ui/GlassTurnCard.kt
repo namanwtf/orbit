@@ -120,8 +120,12 @@ object SatChipText {
  * bold with a small unit, the instruction bold below it, the road on its own line and
  * the landmark ("After the HDFC Bank") or walk note under it; the satellite chip at the
  * top right.
- * Below: the countdown bar to the maneuver, the lane strip, and a "Then" pill (or
- * "Rerouting…"), and a service-area notice when there is one.
+ * Below: the countdown bar to the maneuver, the lane strip, and a "Then" pill, and a
+ * service-area notice when there is one.
+ *
+ * While rerouting ([TurnCardMode]) the card shows only "Rerouting…" (or that no route was found)
+ * beside a still route glyph, and where to: the old maneuver is for a turn already left behind.
+ * Nothing moves meanwhile (battery); the card is the turn card again on the new route's first fix.
  *
  * TalkBack reads the maneuver as one item ("In 300 m, Turn left Main Street"), the
  * lanes, the "Then" pill, and the chip as its own button. [announcement] (see
@@ -155,17 +159,19 @@ fun GlassTurnCard(
     /** While [rerouting]: the last reroute found no route (nav/RerouteStatus). */
     rerouteFailed: Boolean = false,
 ) {
+    val mode = TurnCardMode.of(hasHud = hud != null, arrived = arrived, rerouting = rerouting, rerouteFailed = rerouteFailed)
     DarkGlass {
         BoxWithConstraints(modifier.fillMaxWidth()) {
             // Short of room with large text: leave out the "Then" pill first, then the lanes (TurnCardFit).
-            val lanesWanted = hud != null && TurnCardLanes.shown(hud.lanes, lanesInJunction)
+            val guiding = mode == TurnCardMode.GUIDING
+            val lanesWanted = guiding && hud != null && TurnCardLanes.shown(hud.lanes, lanesInJunction)
             val fit = TurnCardFit.shown(
                 maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
                 fontScale = LocalDensity.current.fontScale,
-                road = hud?.target?.isNotBlank() == true,
-                sub = !(walkNote ?: hud?.instruction?.landmark).isNullOrBlank(),
+                road = guiding && hud?.target?.isNotBlank() == true,
+                sub = guiding && !(walkNote ?: hud?.instruction?.landmark).isNullOrBlank(),
                 lanes = lanesWanted,
-                then = hud != null && (hud.then != null || rerouting),
+                then = guiding && hud?.then != null,
                 notice = notice != null,
             )
             Frosted(Modifier.fillMaxWidth(), RoundedCornerShape(26.dp)) {
@@ -178,6 +184,11 @@ fun GlassTurnCard(
                 ) {
                     val chip: @Composable () -> Unit = {
                         SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
+                    }
+                    if (mode.rerouting) {
+                        RerouteRow(mode, destination, announcement, chip)
+                        if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
+                        return@Column
                     }
                     if (arrived || hud == null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -204,9 +215,10 @@ fun GlassTurnCard(
                         Spacer(Modifier.height(8.dp))
                         LaneStrip(hud.lanes, hud.maneuver.leftHandTraffic, cellHeight = GlassTurnLayout.LANE_CELL_HEIGHT_DP.dp, onGlass = true, estimated = hud.lanesEstimated)
                     }
-                    if (fit.then) {
+                    val then = hud.then
+                    if (fit.then && then != null) {
                         Spacer(Modifier.height(8.dp))
-                        ThenPill(if (rerouting) null else hud.then, rerouteFailed)
+                        ThenPill(then)
                     }
                     if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
                 }
@@ -273,6 +285,47 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
     }
 }
 
+/**
+ * The card while rerouting: a still route glyph in the arrow's place, quieter than an arrow, and
+ * beside it "Rerouting…" (or "Can't find a new route here") with where to under it. No distance,
+ * no instruction: those were for the route the car has left. [announcement] (HudAnnouncer: it says
+ * "Rerouting" once) stays a polite live region on the glyph, as on the arrow.
+ */
+@Composable
+private fun RerouteRow(mode: TurnCardMode, destination: String?, announcement: String?, chip: @Composable () -> Unit) {
+    val sub = RerouteCardText.sub(destination)
+    Row(verticalAlignment = Alignment.Top) {
+        Row(
+            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = RerouteCardText.description(mode, destination) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon(
+                Glyph.UPDATE, GlassInk.ink2, GlassTurnLayout.REROUTE_GLYPH_DP.dp,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    if (announcement != null) contentDescription = announcement
+                },
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    RerouteCardText.line(mode), color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 2f, FontScaleCap.HUD_WORDS),
+                    fontWeight = FontWeight.ExtraBold, lineHeight = cappedSp(GlassTurnLayout.INSTRUCTION_SP + 6f, FontScaleCap.HUD_WORDS),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                if (sub != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        sub, color = GlassInk.muted, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                        lineHeight = cappedSp(21f, FontScaleCap.HUD_WORDS), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        chip()
+    }
+}
+
 /** What TalkBack says for the turn card's maneuver, kept apart from Compose so it is unit-tested. */
 object TurnCardText {
     /**
@@ -297,6 +350,9 @@ object GlassTurnLayout {
     const val UNIT_SP = 20f
     const val INSTRUCTION_SP = 22f
     const val ARROW_DP = 76
+
+    /** The route glyph in the arrow's place while rerouting: smaller and quieter than an arrow. */
+    const val REROUTE_GLYPH_DP = 52
 
     /** The distance is already huge: it stops growing at 1.2 times its size so the road keeps its room. */
     const val DISTANCE_CAP = 1.2f
@@ -341,12 +397,9 @@ private fun Countdown(hud: HudState) {
     }
 }
 
-/**
- * `.turn-then`: "Then ↱ Turn right" in a quiet pill, or "Rerouting…" in its place ([then] null),
- * "Can't find a new route here" once a reroute found none ([rerouteFailed]).
- */
+/** `.turn-then`: "Then ↱ Turn right" in a quiet pill. */
 @Composable
-private fun ThenPill(then: Maneuver?, rerouteFailed: Boolean = false) {
+private fun ThenPill(then: Maneuver) {
     Row(
         Modifier
             .padding(start = 4.dp)
@@ -357,15 +410,11 @@ private fun ThenPill(then: Maneuver?, rerouteFailed: Boolean = false) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val size = cappedSp(14f, FontScaleCap.HUD_WORDS)
-        if (then == null) {
-            Text(org.orbitmaps.app.nav.RerouteStatus.line(rerouteFailed), color = GlassInk.ink, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        } else {
-            Text("Then", color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(6.dp))
-            ManeuverIcon(then, GlassInk.ink2, 20.dp)
-            Spacer(Modifier.width(6.dp))
-            Text(then.verb(), color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text("Then", color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(6.dp))
+        ManeuverIcon(then, GlassInk.ink2, 20.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(then.verb(), color = GlassInk.ink2, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

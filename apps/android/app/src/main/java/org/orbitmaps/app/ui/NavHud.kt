@@ -678,11 +678,12 @@ fun TripPill(
     hud: HudState?,
     units: Units,
     arrived: Boolean,
-    muted: Boolean,
+    /** Voice, Alerts only or Mute: a tap on the speaker goes to the next ([SoundMode.next]). */
+    sound: org.orbitmaps.app.nav.SoundMode,
     simulating: Boolean,
     simSpeed: Int,
     onEnd: () -> Unit,
-    onMute: (Boolean) -> Unit,
+    onSound: (org.orbitmaps.app.nav.SoundMode) -> Unit,
     onSimSpeed: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** Next stop of a trip with stops, "Next stop 2 of 3 - Cafe - 14:05" (stops/StopHud); null without stops. */
@@ -734,8 +735,8 @@ fun TripPill(
                 ) { Text("${simSpeed}×", color = c.text, fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1) }
                 Spacer(Modifier.width(8.dp))
             }
-            RoundButton(onClick = { onMute(!muted) }, background = c.inset, description = if (muted) "Unmute voice" else "Mute voice") {
-                GlyphIcon(if (muted) Glyph.MUTED else Glyph.VOLUME, c.text, 24.dp)
+            RoundButton(onClick = { onSound(sound.next) }, background = c.inset, description = SoundModeUi.description(sound)) {
+                GlyphIcon(SoundModeUi.glyph(sound), c.text, 24.dp)
             }
         }
     }

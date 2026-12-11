@@ -147,6 +147,8 @@ class NavigationEngine(
         context.applicationContext,
         // Sharp bends before a maneuver (RouteBends), said first by car and scooter: found once per route.
         bends = { currentRoute.value?.takeIf { tripMode.motorised }?.let(RouteBends::of) },
+        // "Rerouting…" in place of the old route's turn, as on the turn card.
+        reroute = { trip -> RerouteShown.line(reroutingShown(trip), rerouteFailedFlow.value) },
     ) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
 
     private var config: RoutingConfig? = null
@@ -217,7 +219,8 @@ class NavigationEngine(
         queue = voiceSetup,
         startEngine = { tts.start() },
         shutdownEngine = { tts.shutdown() },
-        speakTurn = { text -> if (!tts.isMuted) output.speak(text, turn = true) },
+        speakTurn = { text -> if (soundModeWanted.plays(SoundSource.TURN_PROMPT)) output.speak(text, turn = true) },
+        speakNotice = { text -> output.speak(text, turn = false) },
     )
 
     /**
@@ -250,9 +253,12 @@ class NavigationEngine(
      */
     private val voice = object : SpokenInstructionObserver by tts {
         override fun onSpokenInstructionTrigger(spokenInstruction: SpokenInstruction) {
+            // While rerouting the prompt is for the route the car has left: not said (the card shows "Rerouting…").
+            if (reroutingShown(core.value?.state?.value?.tripState as? TripState.Navigating)) return
             val text = voiceText.textFor(currentRoute.value, spokenInstruction) ?: return
-            // Muted: nothing is said, so the car's music is not ducked for it either.
-            if (!mutedWanted) org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
+            // Alerts only or muted: no turn is said, so the car's music is not ducked for it either.
+            if (!soundModeWanted.plays(SoundSource.TURN_PROMPT)) return
+            org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
             binding.turnPrompt(text)
         }
 
@@ -264,7 +270,7 @@ class NavigationEngine(
         }
 
         override fun setMuted(isMuted: Boolean) {
-            muted = isMuted
+            soundMode = if (isMuted) SoundMode.MUTE else if (soundMode == SoundMode.MUTE) SoundMode.VOICE else soundMode
         }
     }
 
@@ -287,29 +293,83 @@ class NavigationEngine(
     private val simulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = simulating.asStateFlow()
 
-    /**
-     * Muting stops a prompt being spoken: calls into the speech engine, so they run on the
-     * voice set-up thread, after any language loading still in progress (the engine's
-     * calls share one lock, and the main thread must never wait on it).
-     */
     @Volatile
-    private var mutedWanted = false
+    private var soundModeWanted = SoundMode.VOICE
 
-    var muted: Boolean
-        get() = mutedWanted
+    /**
+     * What may be heard (nav/SoundMode): Voice, Alerts only or Mute. Set on the main thread. Leaving
+     * Voice frees the speech engine the trip bound (what it was saying stops); back to Voice while a
+     * route is guided binds it again (nav/VoiceLifecycle). Every change is handed to
+     * [onSoundModeChange], which keeps it in the settings.
+     */
+    var soundMode: SoundMode
+        get() = soundModeWanted
         set(value) {
-            mutedWanted = value
-            mutedFlow.value = value
-            voiceSetup.execute { tts.setMuted(value) }
+            val from = soundModeWanted
+            if (value == from) return
+            soundModeWanted = value
+            soundModeFlow.value = value
+            when (VoiceLifecycle.onModeChange(from, value, routeActive = currentRoute.value != null, bound = binding.started)) {
+                VoiceLifecycle.Change.BIND -> {
+                    stopAlertLinger()
+                    binding.prepare()
+                }
+                VoiceLifecycle.Change.FREE -> {
+                    stopAlertLinger()
+                    binding.release(before = { output.stop() })
+                }
+                VoiceLifecycle.Change.NONE -> Unit
+            }
+            onSoundModeChange(value)
         }
 
-    private val mutedFlow = MutableStateFlow(false)
+    /** Told each new [soundMode] (the app keeps it in its settings, so it lasts across trips). */
+    @Volatile
+    var onSoundModeChange: (SoundMode) -> Unit = {}
+
+    private val soundModeFlow = MutableStateFlow(SoundMode.VOICE)
 
     /**
-     * [muted] as a flow: the phone's HUD, the car screen and the notification's Mute action
-     * all set the one voice mute, and each shows what the others set.
+     * [soundMode] as a flow: the phone's speaker button, the car screen and the notification's
+     * action all set the one mode, and each shows what the others set.
      */
-    val mutedState: StateFlow<Boolean> = mutedFlow.asStateFlow()
+    val soundModeState: StateFlow<SoundMode> = soundModeFlow.asStateFlow()
+
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /** The engine was bound for a notice, not ahead of a trip: freed once idle ([alertLinger]). */
+    private var boundForNotice = false
+
+    private val alertLinger: Runnable = object : Runnable {
+        override fun run() {
+            if (!boundForNotice || !binding.started) return
+            when (VoiceLifecycle.afterAlert(soundModeWanted, routeActive = currentRoute.value != null, speaking = !output.idle)) {
+                VoiceLifecycle.AfterAlert.KEEP -> boundForNotice = false
+                VoiceLifecycle.AfterAlert.WAIT -> main.postDelayed(this, VoiceLifecycle.ALERT_LINGER_MS)
+                VoiceLifecycle.AfterAlert.FREE -> {
+                    boundForNotice = false
+                    binding.release(before = { output.stop() })
+                }
+            }
+        }
+    }
+
+    private fun stopAlertLinger() {
+        boundForNotice = false
+        main.removeCallbacks(alertLinger)
+    }
+
+    /** A notice is to be said: bind the engine for it when none is, and (re)start the linger that frees it (main thread). */
+    private fun bindForNotice() {
+        if (!binding.started) {
+            binding.prepare()
+            boundForNotice = true
+        }
+        if (boundForNotice) {
+            main.removeCallbacks(alertLinger)
+            main.postDelayed(alertLinger, VoiceLifecycle.ALERT_LINGER_MS)
+        }
+    }
 
     /**
      * Apply routing settings; a running session keeps its core until it ends, except that online
@@ -439,6 +499,13 @@ class NavigationEngine(
     val rerouting: Boolean get() = parallelRerouting || core.value?.isCalculatingNewRoute == true
 
     /**
+     * The turn card's "Rerouting…" ([RerouteShown.card]) for [trip], Ferrostar's latest state: the
+     * notification, the car screen and the voice follow it, so none of them gives the old route's turn.
+     */
+    fun reroutingShown(trip: TripState.Navigating?): Boolean =
+        RerouteShown.card(rerouting, rerouteAskedFlag) { trip != null && judgesOffRoute(trip) }
+
+    /**
      * A new route now from [from], heading [bearingDeg], to the trip's stops and destination: the car is
      * on a road beside its route (a service road, the road under a flyover the route takes;
      * nav/ParallelRoads), closer to it than Ferrostar's off-route distance, so Ferrostar would not
@@ -537,6 +604,9 @@ class NavigationEngine(
      * is ready is held and said once it is ([VoiceBinding]), so the first instruction is not lost.
      */
     fun prepareVoice() {
+        // Alerts only and Mute bind nothing ahead: an alert binds the engine when it comes (VoiceLifecycle).
+        if (!VoiceLifecycle.bindAhead(soundModeWanted)) return
+        stopAlertLinger()
         binding.prepare()
     }
 
@@ -646,17 +716,25 @@ class NavigationEngine(
 
     /**
      * One-off spoken notice (a speed camera ahead, a stop, an average-speed check, a reminder, free
-     * drive), unless muted. Spoken as guidance like the turn prompts (other audio ducks, nothing is
-     * said into a call), and queued behind them: a turn prompt that comes while a notice is being
-     * said goes first (nav/PromptQueue).
+     * drive), when the sound mode lets [source] be heard (nav/SoundMode). Spoken as guidance like the
+     * turn prompts (other audio ducks, nothing is said into a call), and queued behind them: a turn
+     * prompt that comes while a notice is being said goes first (nav/PromptQueue). With no engine
+     * bound (Alerts only binds none ahead) one is bound for it and the notice is said once it is ready.
      */
-    fun say(text: String) {
-        if (mutedWanted) return
+    fun say(text: String, source: SoundSource) {
+        if (!soundModeWanted.plays(source)) return
         org.orbitmaps.app.car.CarAudio.onSpeak(context, text)
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) bindForNotice() else main.post { bindForNotice() }
         // A call into the speech engine: on the voice set-up thread, never on the main thread.
         voiceSetup.execute {
-            if (!tts.isMuted) output.speak(text, turn = false)
+            if (soundModeWanted.plays(source)) binding.notice(text)
         }
+    }
+
+    /** One tone ([SoundSource.OVER_LIMIT_TONE], [SoundSource.ARRIVAL_CHIME]) when the sound mode lets it be heard. */
+    fun tone(source: SoundSource) {
+        if (!soundModeWanted.plays(source)) return
+        if (source == SoundSource.ARRIVAL_CHIME) Chime.arrive(context) else Chime.play(context)
     }
 
     fun stop() {
@@ -721,12 +799,12 @@ class NavigationEngine(
             when (step) {
                 Unattended.ARRIVED -> {
                     stop()
-                    say(Arrival.SPOKEN)
+                    say(Arrival.SPOKEN, SoundSource.ARRIVAL)
                 }
                 // No route on from the stop (a Stop meanwhile has ended the trip already).
                 Unattended.LEG_END -> if (currentRoute.value != null) {
                     stop()
-                    say(StopText.LEG_FAILED_SPOKEN)
+                    say(StopText.LEG_FAILED_SPOKEN, SoundSource.LEG_FAILED)
                 }
                 else -> Unit
             }
@@ -750,6 +828,7 @@ class NavigationEngine(
      * ordering as [shutdown]); the queue stays open, so a later [prepareVoice] can use it.
      */
     fun releaseVoice() {
+        stopAlertLinger()
         binding.release(before = { output.stop() })
     }
 
@@ -816,7 +895,7 @@ class NavigationEngine(
         if (route == null || currentRoute.value == null) return false
         tripWaypoints = RerouteWaypoints.trip(at.onward.dropLast(1), at.onward.last(), null)
         start(route, simulating.value, NavigationServiceManager.destinationName, provider.fixIntervalMs ?: GpsLocationProvider.MIN_INTERVAL_MS, mode, nextLeg = true)
-        say(StopText.REACHED_SPOKEN)
+        say(StopText.REACHED_SPOKEN, SoundSource.STOP_REACHED)
         return true
     }
 

@@ -10,14 +10,14 @@ import org.orbitmaps.app.nav.TravelMode
 class DestinationChangeTest {
     @Test
     fun tripStatsAndMuteCarryOver() {
-        val before = NavUi(active = true, drivenM = 12_345.0, tripTimeS = 1_260.0, muted = true, speed = 13.0, accuracyM = 4.0, mode = TravelMode.DEFAULT)
-        val fresh = NavUi(active = true, simulating = false, muted = false, mode = TravelMode.DEFAULT)
+        val before = NavUi(active = true, drivenM = 12_345.0, tripTimeS = 1_260.0, sound = org.orbitmaps.app.nav.SoundMode.ALERTS, speed = 13.0, accuracyM = 4.0, mode = TravelMode.DEFAULT)
+        val fresh = NavUi(active = true, simulating = false, sound = org.orbitmaps.app.nav.SoundMode.VOICE, mode = TravelMode.DEFAULT)
         val next = DestinationChange.continueTrip(before, fresh)
         assertEquals(12_345.0, next.drivenM, 0.0)
         assertEquals(1_260.0, next.tripTimeS, 0.0)
-        assertTrue(next.muted)
+        assertEquals(org.orbitmaps.app.nav.SoundMode.ALERTS, next.sound)
         // everything else is the new leg's: no HUD, speed or fix quality from the old route
-        assertEquals(fresh.copy(drivenM = 12_345.0, tripTimeS = 1_260.0, muted = true), next)
+        assertEquals(fresh.copy(drivenM = 12_345.0, tripTimeS = 1_260.0, sound = org.orbitmaps.app.nav.SoundMode.ALERTS), next)
     }
 
     @Test

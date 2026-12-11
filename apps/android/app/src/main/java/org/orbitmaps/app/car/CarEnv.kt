@@ -66,7 +66,7 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
     val fix = MutableStateFlow<CarFix?>(null)
     val mode = MutableStateFlow<CarMapMode>(CarMapMode.Browse)
     val following = MutableStateFlow(true)
-    val muted = MutableStateFlow(engine.muted)
+    val sound = MutableStateFlow(engine.soundMode)
     private val navRoute = MutableStateFlow<RouteInfo?>(null)
     private val freeDrive = MutableStateFlow(false)
     private var lastBearing = 0.0
@@ -117,8 +117,8 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
         surface.setStarted(true)
         gpsJob = browseGps()
         jobs = listOf(
-            // Muted from the phone or its notification: the voice button shows it.
-            scope.launch { engine.mutedState.collect { muted.value = it } },
+            // Sound mode changed on the phone or its notification: the voice button shows it.
+            scope.launch { engine.soundModeState.collect { sound.value = it } },
             scope.launch {
                 engine.route.collect { route ->
                     navRoute.value = if (route == null) null else routeInfo(route)
@@ -221,7 +221,7 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
     private fun arrive() {
         services.stopTrip()
         // Said after the guidance stopped (stopping cuts the engine's own arrival prompt), as on the phone.
-        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN)
+        engine.say(org.orbitmaps.app.nav.Arrival.SPOKEN, org.orbitmaps.app.nav.SoundSource.ARRIVAL)
         toast("You have arrived")
     }
 

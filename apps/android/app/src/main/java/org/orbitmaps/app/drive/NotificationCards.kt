@@ -76,6 +76,19 @@ object NotificationCards {
         return if (card.text.isEmpty()) card else card.copy(locked = card.copy(text = ""))
     }
 
+    /**
+     * While rerouting: [line] ("Rerouting…", or that no route was found) and the destination's name,
+     * with no turn, distance or arrival time: those were for the route the car has left. Its own
+     * [NotificationCard.iconKey], so it posts at once, and so does the new route's first turn.
+     */
+    fun rerouting(line: String, destination: String?): NotificationCard {
+        val card = NotificationCard(title = line, text = destination.orEmpty().trim(), iconKey = REROUTE_ICON)
+        return if (card.text.isEmpty()) card else card.copy(locked = card.copy(text = ""))
+    }
+
+    /** [NotificationCard.iconKey] of the [rerouting] card (no maneuver arrow). */
+    const val REROUTE_ICON = "reroute"
+
     /** The card before the first turn is known: "Navigating" and the destination's name. */
     fun starting(title: String, destination: String?): NotificationCard {
         val card = NotificationCard(title, destination.orEmpty().trim())

@@ -15,7 +15,7 @@ import org.junit.Test
  */
 class ParkingSettingTest {
     /** SharedPreferences in memory (the platform class is a stub on the JVM). */
-    private class MemoryPrefs : SharedPreferences {
+    internal class MemoryPrefs : SharedPreferences {
         val values = HashMap<String, Any?>()
 
         override fun getAll(): Map<String, *> = HashMap(values)
@@ -69,12 +69,12 @@ class ParkingSettingTest {
     fun anOlderInstallsStoredOnIsTurnedOffOnce() {
         val prefs = MemoryPrefs()
         prefs.values["auto_save_parking"] = true
-        prefs.values["voice"] = false
+        prefs.values["sound_mode"] = "MUTE"
         val s = SettingsStore(context(prefs)).value
         assertFalse(s.autoSaveParking)
         assertFalse(prefs.contains("auto_save_parking"))
         // Nothing else moves.
-        assertFalse(s.voice)
+        assertEquals(org.orbitmaps.app.nav.SoundMode.MUTE, s.sound)
         // Still off on the next start.
         assertFalse(SettingsStore(context(prefs)).value.autoSaveParking)
     }
@@ -86,14 +86,14 @@ class ParkingSettingTest {
         SettingsStore(context(prefs)).update { it.copy(autoSaveParking = true) }
         assertTrue(SettingsStore(context(prefs)).value.autoSaveParking)
         // Another setting changed later leaves it on.
-        SettingsStore(context(prefs)).update { it.copy(voice = false) }
+        SettingsStore(context(prefs)).update { it.copy(sound = org.orbitmaps.app.nav.SoundMode.MUTE) }
         assertTrue(SettingsStore(context(prefs)).value.autoSaveParking)
     }
 
     @Test
     fun changingAnotherSettingLeavesItOff() {
         val prefs = MemoryPrefs()
-        SettingsStore(context(prefs)).update { it.copy(voice = false) }
+        SettingsStore(context(prefs)).update { it.copy(sound = org.orbitmaps.app.nav.SoundMode.MUTE) }
         assertFalse(SettingsStore(context(prefs)).value.autoSaveParking)
     }
 }

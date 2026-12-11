@@ -156,4 +156,30 @@ class NotificationCardsTest {
         val u = Units(UnitSystem.METRIC, "NL", use24h = true)
         assertEquals("12:00", u.clock(noon, ZoneId.of("UTC")))
     }
+
+    @Test
+    fun whileReroutingTheCardHasNoTurnDistanceOrArrival() {
+        val c = NotificationCards.rerouting("Rerouting…", " Home ")
+        assertEquals("Rerouting…", c.title)
+        assertEquals("Home", c.text)
+        assertNull(c.subText)
+        assertNull(c.shortCritical)
+        assertNull(c.progress)
+        // The destination is not on a locked screen.
+        assertEquals("", c.lockScreen().text)
+        assertEquals("Rerouting…", c.lockScreen().title)
+        // Without a destination name there is nothing to hide.
+        assertEquals(NotificationCards.rerouting("Rerouting…", null), NotificationCards.rerouting("Rerouting…", null).lockScreen())
+    }
+
+    @Test
+    fun theRerouteCardPostsAtOnceAndSoDoesTheNewRoutesFirstTurn() {
+        val t = NotificationThrottle(minGapMs = 4_000)
+        assertTrue(t.shouldPost(turn(), 0))
+        // A second later: the old turn's countdown waits for the gap, the reroute does not.
+        assertFalse(t.shouldPost(turn(toNext = 380.0), 1_000))
+        assertTrue(t.shouldPost(NotificationCards.rerouting("Rerouting…", "Home"), 1_500))
+        // The new route's first turn replaces it at once.
+        assertTrue(t.shouldPost(turn(toNext = 900.0), 2_000))
+    }
 }

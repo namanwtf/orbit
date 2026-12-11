@@ -168,19 +168,19 @@ fun NavigationOverlay(
         }
     }
 
-    // The arrival moment's one soft chime: once, the instant the trip completes, and never
-    // while the voice is muted. Marked handled even when muted, so a later unmute does not
+    // The arrival moment's one soft chime: once, the instant the trip completes, and only with
+    // the voice on (guidance, nav/SoundMode). Marked handled even when silent, so a later unmute does not
     // chime for a trip that already ended; cleared when a new trip starts. Battery: a single
     // ToneGenerator note, released right after — nothing runs while idle.
     var arrivalHandled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(nav.arrived, nav.muted) {
+    LaunchedEffect(nav.arrived, nav.sound) {
         if (!nav.arrived) {
             arrivalHandled = false
             return@LaunchedEffect
         }
         if (!arrivalHandled) {
-            if (SignatureCue.arrivalChimes(arrived = true, alreadyHandled = false, muted = nav.muted)) {
-                org.orbitmaps.app.nav.Chime.arrive()
+            if (SignatureCue.arrivalChimes(arrived = true, alreadyHandled = false, muted = !nav.sound.plays(org.orbitmaps.app.nav.SoundSource.ARRIVAL_CHIME))) {
+                org.orbitmaps.app.nav.Chime.arrive(shareContext)
             }
             arrivalHandled = true
         }
@@ -269,8 +269,11 @@ fun NavigationOverlay(
     val noteSaid = if (walk != null && walkNote != null) HudAnnouncer.Note("${walk.kind}@${walk.feature.at.toLong()}", walkNote) else null
     // The announcer keeps state (what was said), so it is fed after composition, not while composing.
     var announcement by remember { mutableStateOf(announcer.text) }
-    LaunchedEffect(step, rerouting, cameraDistance, nav.muted, noteSaid?.key) {
-        announcement = announcer.update(step, rerouting, cameraDistance, voiceSpeaks = !nav.muted, note = noteSaid)
+    LaunchedEffect(step, rerouting, cameraDistance, nav.sound, noteSaid?.key) {
+        announcement = announcer.update(
+            step, rerouting, cameraDistance, voiceSpeaks = nav.sound.plays(org.orbitmaps.app.nav.SoundSource.TURN_PROMPT), note = noteSaid,
+            voiceSaysCameras = nav.sound.plays(org.orbitmaps.app.nav.SoundSource.SPEED_CAMERA),
+        )
     }
 
     // Highway mode: services and tolls ahead on the motorway the car is on. Both the profile
@@ -319,7 +322,8 @@ fun NavigationOverlay(
     }
 
     // The junction enlargement is a compact card inside the alert column; only the satellite panel takes the full width.
-    val junctionShown = junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
+    // Not while rerouting: that junction is on the route the car has left (TurnCardMode).
+    val junctionShown = !rerouting && junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
     HudScaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -346,7 +350,7 @@ fun NavigationOverlay(
                 },
                 modifier = Modifier.hudOrder(HudOrder.TURN),
                 announcement = announcement,
-                notice = notice, noticeAnnounced = nav.muted,
+                notice = notice, noticeAnnounced = !nav.sound.plays(org.orbitmaps.app.nav.SoundKind.GUIDANCE),
                 lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
                 walkNote = walkNote,
                 rerouteFailed = rerouting && rerouteFailed,
@@ -371,12 +375,12 @@ fun NavigationOverlay(
                     hud = hud,
                     units = units,
                     arrived = false,
-                    muted = nav.muted,
+                    sound = nav.sound,
                     simulating = nav.simulating,
                     simSpeed = simSpeed,
                     // The same question as Back ("End navigation?"), so a stray tap does not end the trip.
                     onEnd = vm::requestEndNavigation,
-                    onMute = vm::setMuted,
+                    onSound = vm::setSoundMode,
                     onSimSpeed = onSimSpeed,
                     modifier = Modifier.hudOrder(HudOrder.PILL),
                     stopLine = stopLine,
