@@ -122,7 +122,9 @@ class DriveLabelsTest {
         // Frames 3 to 5 may all be in that read: the next read waits for frame 6.
         assertFalse(pairs.wantsRead(5))
         assertTrue(pairs.wantsRead(6))
-        assertEquals(3, pairs.read(26_250, 6, street, 50_000, 7))
+        // MapLibre's fade: a read starting under FADE_MS after the kept one ended is not judged.
+        assertEquals(null, pairs.read(26_000 + DriveLabels.FADE_MS - 1, 6, street, 50_000, 7))
+        assertEquals(3, pairs.read(26_000 + DriveLabels.FADE_MS, 6, street, 50_000, 7))
     }
 
     @Test
