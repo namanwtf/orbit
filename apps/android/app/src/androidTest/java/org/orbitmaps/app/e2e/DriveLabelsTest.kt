@@ -57,16 +57,72 @@ class DriveLabelsTest {
     @Test
     fun aFrameIsJudgedOnceItsStreetNamesWerePlacedInAnEarlierFrame() {
         val earlier = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
-        // The first frame read has nothing to compare with.
-        assertFalse(DriveLabels.settled(null, 0, earlier, 10_000))
+        val same = setOf("Weesperstraat", "Muiderstraat", "Nieuwe Kerkstraat", "Sarphatistraat")
+        // The earlier read ended at 1 000 ms with 7 frames finished; this one starts at 11 000 ms with 8.
+        fun settled(before: Set<String>?, now: Set<String>, startMs: Long = 11_000, frames: Int = 8) =
+            DriveLabels.settled(before, 1_000, 7, now, startMs, frames)
+        // The first read has nothing to compare with.
+        assertFalse(settled(null, earlier))
         // Seen on CI right after a turn: the new view's first frame has no street name placed.
-        assertFalse(DriveLabels.settled(earlier, 0, emptySet(), 10_000))
+        assertFalse(settled(earlier, emptySet()))
         // Only two of its names were placed before: most are new, still fading in.
-        assertFalse(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Sarphatistraat", "Plantage Middenlaan"), 10_000))
-        assertTrue(DriveLabels.settled(earlier, 0, setOf("Weesperstraat", "Muiderstraat", "Nieuwe Kerkstraat", "Sarphatistraat"), 10_000))
-        // Frames closer than MapLibre's fade (a fast phone): the earlier one's names are not faded in yet.
-        assertFalse(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS - 1))
-        assertTrue(DriveLabels.settled(earlier, 0, earlier, DriveLabels.FADE_MS))
+        assertFalse(settled(earlier, setOf("Weesperstraat", "Muiderstraat", "Sarphatistraat", "Plantage Middenlaan")))
+        assertTrue(settled(earlier, same))
+        // No frame finished since the earlier read: it is the same frame read again.
+        assertFalse(settled(earlier, same, frames = 7))
+        // Closer than MapLibre's fade (a fast phone): the earlier read's names may still be fading in.
+        assertFalse(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS - 1))
+        assertTrue(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS))
+    }
+
+    /**
+     * The CI emulator as on PR #273's and #275's runs: a frame finishes every 12 s, and a read of
+     * every symbol layer takes 26 s, so frames finish during each read. Reads at the check's
+     * 250 ms polls for [limitMs]; returns the reads taken and the names kept by the judged read.
+     */
+    private fun simulate(namesAt: (frame: Int) -> Set<String>, limitMs: Long = DriveLabels.LIMIT_MS): Pair<Int, Int?> {
+        val pairs = FramePairs()
+        fun frames(t: Long) = (t / 12_000).toInt()
+        var t = 0L
+        while (t < limitMs) {
+            if (pairs.wantsRead(frames(t))) {
+                val start = t
+                val done = t + 26_000
+                pairs.read(start, frames(start), namesAt(frames(done)), done, frames(done))?.let { return pairs.reads to it }
+                t = done
+            }
+            t += 250
+        }
+        return pairs.reads to null
+    }
+
+    @Test
+    fun framesFinishingDuringAReadDoNotStopTheReads() {
+        // PR #274 dropped every read during which a newer frame finished: "77 frame(s) drawn, 0 read".
+        val street = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
+        val (reads, kept) = simulate({ street })
+        assertEquals(2, reads)
+        assertEquals(4, kept)
+    }
+
+    @Test
+    fun aMovingViewIsReadButNeverJudged() {
+        // The follow camera moving: each frame read shows other streets, so no pair settles, but frames are read.
+        val (reads, kept) = simulate({ f -> setOf("a$f", "b$f", "c$f", "d$f") })
+        assertTrue(reads >= 2)
+        assertEquals(null, kept)
+    }
+
+    @Test
+    fun theSameFrameIsNotReadTwice() {
+        val pairs = FramePairs()
+        val street = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat")
+        assertTrue(pairs.wantsRead(3))
+        assertEquals(null, pairs.read(0, 3, street, 26_000, 5))
+        // Frames 3 to 5 may all be in that read: the next read waits for frame 6.
+        assertFalse(pairs.wantsRead(5))
+        assertTrue(pairs.wantsRead(6))
+        assertEquals(3, pairs.read(26_250, 6, street, 50_000, 7))
     }
 
     @Test
