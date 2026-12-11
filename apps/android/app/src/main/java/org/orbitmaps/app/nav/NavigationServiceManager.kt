@@ -98,7 +98,9 @@ class NavigationServiceManager(
             // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
             // the notification and the car screen say which exit, as the turn card does.
             val exit = Maneuver.roundaboutExit(content, trip.remainingSteps.getOrNull(1))
-            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)) } ?: Maneuver("arrive")
+            // The road's kind for a road with no name ("onto the service road"), as on the turn card.
+            val kind = guidance?.let { it.roadKind(it.stepIndex(trip.remainingSteps.size)) }
+            val maneuver = content?.let { Maneuver.from(it, step?.drivingSide, exit, step, trip.remainingSteps.getOrNull(1)).copy(roadKind = kind) } ?: Maneuver("arrive")
             val toNext = trip.progress.distanceToNextManeuver
             val bend = if (step != null && bends != null) bends.ahead(bends.stepCount - trip.remainingSteps.size, toNext) else null
             if (bend != null) {
@@ -119,7 +121,8 @@ class NavigationServiceManager(
             return GuidanceNotice(
                 maneuver = maneuver,
                 distanceToNext = toNext,
-                road = Maneuver.roadText(content?.text).orEmpty(),
+                // The turn card's road: the banner's name, else the next step's (Maneuver.bannerRoad).
+                road = Maneuver.bannerRoad(content?.text, trip.remainingSteps.getOrNull(1)?.roadName).orEmpty(),
                 remainingM = trip.progress.distanceRemaining,
                 remainingS = trip.progress.durationRemaining,
                 totalM = total,
