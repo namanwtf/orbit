@@ -129,7 +129,7 @@ fun NavigationOverlay(
     // itself once when a real trip starts (ui/SatelliteAutoOpen: never on a simulated drive, a
     // reroute, back in the app or after the user closed it) and closes itself after its countdown,
     // under the turn card with the map below it still free; otherwise the satellite chip on the
-    // turn card carries the count and a tap on it opens or closes the panel.
+    // turn card opens or closes it, as do the card's GPS line (while the fix is poor or lost) and Satellites in the route overview.
     var gpsDetails by remember { mutableStateOf(false) }
     // Open because the trip started, not by the user: it does not take the Back (ui/BackPolicy).
     var gpsDetailsAuto by remember { mutableStateOf(false) }
@@ -140,7 +140,7 @@ fun NavigationOverlay(
         }
     }
     // Satellite status (GnssStatus, on a real drive only, while the screen is started; location/SatelliteFeed):
-    // the chip's count, which changes only when the count does, and the per-satellite details only while
+    // the chip's count (also the GPS line's poor-fix rule), which changes only when the count does, and the per-satellite details only while
     // the panel is open. Read only where shown, so a new status never recomposes the whole HUD.
     val satCountFlow = remember(nav.simulating) { vm.satellites.countsWhile(nav.simulating) }
     val satCount = (satCountFlow ?: emptyFlow()).collectAsStateWithLifecycle(initialValue = null)
@@ -342,9 +342,12 @@ fun NavigationOverlay(
         null
     }
 
-    // The junction enlargement is a compact card inside the alert column; only the satellite panel takes the full width.
-    // Not while rerouting: that junction is on the route the car has left (TurnCardMode).
-    val junctionShown = !rerouting && junction != null && junctionM != null && JunctionSchematic.Enlargement.visible(junctionM)
+    // The junction picture hangs under the turn card, in its window; not while rerouting (TurnCardJunction).
+    val junctionShown = TurnCardJunction.attached(junction, junctionM, rerouting)
+    val openSatellites = {
+        gpsDetails = !gpsDetails
+        gpsDetailsAuto = false
+    }
     HudScaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -365,16 +368,14 @@ fun NavigationOverlay(
                 simulating = nav.simulating,
                 accuracyM = nav.accuracyM,
                 satellitesOpen = gpsDetails,
-                onSatellites = {
-                    gpsDetails = !gpsDetails
-                    gpsDetailsAuto = false
-                },
+                onSatellites = openSatellites,
                 modifier = Modifier.hudOrder(HudOrder.TURN),
                 announcement = announcement,
                 notice = notice, noticeAnnounced = !nav.sound.plays(org.orbitmaps.app.nav.SoundKind.GUIDANCE),
-                lanesInJunction = TurnCardLanes.junctionHasLanes(junctionShown, hud?.lanes),
                 walkNote = walkNote,
                 rerouteFailed = rerouting && rerouteFailed,
+                gpsLine = GpsSignal.line(nav.simulating, nav.locationOff, nav.gpsLost, nav.estimating),
+                junction = junction.takeIf { junctionShown },
             )
         },
         pill = {
@@ -393,6 +394,11 @@ fun NavigationOverlay(
                     stopLines = stopLines,
                     onShareEta = { vm.etaShareText()?.let { shareText(shareContext, it, "Share ETA") } },
                     onSkipStop = if (trip.remaining.isNotEmpty()) vm::skipNextStop else null,
+                    onSatellites = {
+                        onOverview(false)
+                        gpsDetails = true
+                        gpsDetailsAuto = false
+                    },
                 )
             } else {
                 DriveTripBar(
@@ -459,6 +465,7 @@ fun NavigationOverlay(
             }
         },
         wideStack = gpsDetails,
+        turnJunction = junctionShown,
         stack = { fitReserve ->
             // The alerts start at the top, under the turn card (the speed circle follows them in
             // portrait); the highway card sits at the bottom of the column (bottom-left, above the
@@ -466,8 +473,7 @@ fun NavigationOverlay(
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
                 // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card, then the
-                // junction enlargement below it, so the panel never jumps down the
-                // screen when a junction card comes up on the approach.
+                // other cards below it. The junction picture and the GPS line are on the turn card.
                 if (gpsDetails) {
                     SatellitePanel(
                         snapshot = { gnss.value },
@@ -478,27 +484,6 @@ fun NavigationOverlay(
                         },
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
-                }
-                // The junction enlargement: a compact final-approach card for a complex fork, ramp or
-                // roundabout, held back to its own distance window so it reads as the last cue before the
-                // maneuver and comes down once the junction is passed, with the lane(s) to take beside the
-                // picture. Priority 0 so it wins the column over the quieter cards on the approach.
-                if (junctionShown && junction != null && hud != null) {
-                    JunctionEnlargementView(
-                        junction, hud.verb, hud.target, Modifier.priority(0),
-                        lanes = hud.lanes, leftHandTraffic = hud.maneuver.leftHandTraffic, lanesEstimated = hud.lanesEstimated,
-                    )
-                }
-                when (GpsSignal.line(nav.simulating, nav.locationOff, nav.gpsLost, nav.estimating)) {
-                    // Dead-reckoned through an outage: say so (the puck is dimmed too), not "GPS weak", and
-                    // only while positions are being estimated. The satellite chip on the turn card stays the
-                    // one way into the panel.
-                    GpsSignal.Line.ESTIMATING -> if (!gpsDetails) EstimatingChip(onClick = null, modifier = Modifier.priority(1))
-                    // No fix and nothing estimated (a long tunnel, indoors): said plainly; it goes with the next fix.
-                    GpsSignal.Line.LOST -> if (!gpsDetails) AlertChip(GpsSignal.LOST_TEXT, Modifier.priority(1))
-                    // Location switched off: what to do about it, above everything but the camera warning.
-                    GpsSignal.Line.LOCATION_OFF -> AlertChip(GpsSignal.LOCATION_OFF_TEXT, Modifier.priority(0))
-                    GpsSignal.Line.NONE -> {}
                 }
                 if (highway != null && hud != null) {
                     HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY), note = evNote)
@@ -553,6 +538,8 @@ private fun HudScaffold(
     stack: @Composable (fitReserve: () -> Int) -> Unit,
     /** True while the satellite panel is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
+    /** The junction picture hangs under the turn card: the card may be that much taller (HudLayout.turnMaxHeight). */
+    turnJunction: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density) }
@@ -565,8 +552,10 @@ private fun HudScaffold(
         val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
         val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
-        val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat()).toInt().coerceAtLeast(0)
-        val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = turnMax))
+        val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat(), turnJunction).toInt().coerceAtLeast(0)
+        // Anchored to the top edge: the whole width in portrait, the left column in landscape.
+        val turnW = rules.turnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
+        val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = turnW, maxWidth = turnW, maxHeight = turnMax))
         // The limit and road pill takes its natural width, up to what is left of the bottom row beside the buttons.
         val limitW = rules.roadLimitMaxWidth(w.toFloat(), h.toFloat(), (buttonsP?.width ?: 0).toFloat()).toInt()
         val limitP = m[7].firstOrNull()?.measure(Constraints(maxWidth = limitW, maxHeight = h / 3))?.takeIf { it.width > 0 && it.height > 0 }

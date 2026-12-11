@@ -178,30 +178,59 @@ class HudLogicTest {
     }
 
     @Test
-    fun junctionCardLaneCellsShrinkToFitTheCappedCard() {
-        assertEquals(JunctionCard.LANE_CELL_DP.toFloat(), JunctionCard.laneCellDp(2, 190f), 0f)
-        // Many lanes in a narrow slot: never below the minimum cell, never above the maximum.
-        assertEquals(JunctionCard.LANE_CELL_MIN_DP.toFloat(), JunctionCard.laneCellDp(10, 150f), 0f)
-        assertTrue(JunctionCard.laneCellDp(5, 190f) in JunctionCard.LANE_CELL_MIN_DP.toFloat()..JunctionCard.LANE_CELL_DP.toFloat())
-        // The card is capped well under a phone's width.
-        assertTrue(JunctionCard.MAX_WIDTH_DP <= 340)
+    fun turnCardLaneCellsShareTheCardsWidth() {
+        // Two lanes on a phone-wide card: the widest cell, not a stretched one.
+        assertEquals(TurnCardLanes.CELL_MAX_DP, TurnCardLanes.cellDp(2, 360f), 0f)
+        // Many lanes in a narrow column: never below the minimum cell, never above the maximum.
+        assertEquals(TurnCardLanes.CELL_MIN_DP, TurnCardLanes.cellDp(14, 300f), 0f)
+        assertTrue(TurnCardLanes.cellDp(8, 360f) in TurnCardLanes.CELL_MIN_DP..TurnCardLanes.CELL_MAX_DP)
+        // Eight lanes still fit across a 360 dp phone, the row's padding and gaps included.
+        assertTrue(8 * TurnCardLanes.cellDp(8, 360f) + 12f + 4f * 7 <= 360f)
+        // An estimate's "≈" mark takes its room.
+        assertTrue(TurnCardLanes.cellDp(6, 300f, estimated = true) < TurnCardLanes.cellDp(6, 300f))
     }
 
     @Test
-    fun turnCardLanesHideWhileTheJunctionCardShowsThem() {
+    fun turnCardLanesShowWheneverTheStepHasTwoOrMore() {
         val lanes = listOf(
             Lane(listOf("left"), valid = true, validIndication = "left"),
             Lane(listOf("straight"), valid = false, validIndication = null),
         )
-        // No junction card: the turn card keeps its strip.
-        assertTrue(TurnCardLanes.shown(lanes, TurnCardLanes.junctionHasLanes(false, lanes)))
-        // Junction card up with lanes: the strip is only there.
-        assertTrue(TurnCardLanes.junctionHasLanes(true, lanes))
-        assertFalse(TurnCardLanes.shown(lanes, TurnCardLanes.junctionHasLanes(true, lanes)))
-        // Junction card up but no lanes: nothing to move; one lane is never a strip.
-        assertFalse(TurnCardLanes.junctionHasLanes(true, lanes.take(1)))
-        assertFalse(TurnCardLanes.junctionHasLanes(true, null))
-        assertFalse(TurnCardLanes.shown(lanes.take(1), false))
+        // As before the redesign: at any distance, and now also while the junction picture is up
+        // (the separate junction card that used to carry them is gone).
+        assertTrue(TurnCardLanes.shown(lanes))
+        // One lane is never a row.
+        assertFalse(TurnCardLanes.shown(lanes.take(1)))
+        assertFalse(TurnCardLanes.shown(emptyList()))
+    }
+
+    @Test
+    fun theJunctionPictureHangsUnderTheCardInItsWindowOnly() {
+        val pic = Schematic(listOf(SPoint(0f, 40f), SPoint(0f, 0f)), listOf(SPoint(0f, 0f), SPoint(30f, -20f)), 50f)
+        assertTrue(TurnCardJunction.attached(pic, 200.0, rerouting = false))
+        // Labelled as the junction card it replaces was.
+        assertEquals("Junction", TurnCardJunction.LABEL)
+        assertTrue(TurnCardJunction.attached(pic, JunctionSchematic.Enlargement.ENLARGE_WITHIN_M, rerouting = false))
+        // No picture (JunctionSchematic.source chose none, e.g. a plain city turn): nothing attached.
+        assertFalse(TurnCardJunction.attached(null, 200.0, rerouting = false))
+        // Out of its window: too far, or passed.
+        assertFalse(TurnCardJunction.attached(pic, JunctionSchematic.Enlargement.ENLARGE_WITHIN_M + 1, rerouting = false))
+        assertFalse(TurnCardJunction.attached(pic, JunctionSchematic.Enlargement.PASSED_M - 1, rerouting = false))
+        assertFalse(TurnCardJunction.attached(pic, null, rerouting = false))
+        // Rerouting: that junction is on the route the car has left.
+        assertFalse(TurnCardJunction.attached(pic, 200.0, rerouting = true))
+    }
+
+    @Test
+    fun anEmptyCityTurnGetsNoJunctionPicture() {
+        // A plain turn where the map says no other road meets the route: source() gives none, so nothing is attached.
+        val turn = Maneuver("turn", "sharp left")
+        assertNull(JunctionSchematic.source(turn, 200.0, thenFollowsClosely = false, hasCore = false, noOtherRoad = true))
+        // A fork with guidance-core's picture does get one.
+        assertEquals(
+            JunctionSchematic.Source.CORE,
+            JunctionSchematic.source(Maneuver("fork", "slight right"), 200.0, thenFollowsClosely = false, hasCore = true),
+        )
     }
 
     // ---- Trip summary -------------------------------------------------------------

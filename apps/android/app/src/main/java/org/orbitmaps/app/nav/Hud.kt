@@ -119,7 +119,7 @@ data class HudState(
             val primary = visual?.primaryContent
             val i = guidance?.stepIndex(steps.size)
             val maneuver = if (primary != null) {
-                Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), Maneuver.roundaboutExit(primary, steps.getOrNull(1)), current, steps.getOrNull(1))
+                Maneuver.from(primary, current?.drivingSide ?: guidedSide(guidance, steps, 0), Maneuver.roundaboutExit(primary, steps.getOrNull(1)), current, steps.getOrNull(1), steps.getOrNull(2))
                     .copy(roadKind = if (guidance != null && i != null) guidance.roadKind(i) else null)
             } else {
                 Maneuver("arrive")
@@ -134,7 +134,7 @@ data class HudState(
             // roundabout's own exit after its entry (Maneuver.chainsThen).
             val then = if (nextStep != null && nextStep.distance < route.mode.thenWindowM) {
                 steps.getOrNull(1)?.visualInstructions?.firstOrNull()?.primaryContent?.let {
-                    Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1), Maneuver.roundaboutExit(it, steps.getOrNull(2)), nextStep, steps.getOrNull(2))
+                    Maneuver.from(it, nextStep.drivingSide ?: guidedSide(guidance, steps, 1), Maneuver.roundaboutExit(it, steps.getOrNull(2)), nextStep, steps.getOrNull(2), steps.getOrNull(3))
                 }?.takeIf { Maneuver.chainsThen(maneuver.type, it.type) }
             } else {
                 null

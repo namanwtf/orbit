@@ -17,8 +17,8 @@ import org.orbitmaps.app.nav.NavigationServiceManager
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.routing.RoutePart
 import org.orbitmaps.app.routing.RouteStitch
-import org.orbitmaps.app.ui.JunctionCard
 import org.orbitmaps.app.ui.JunctionText
+import org.orbitmaps.app.ui.TurnCardLanes
 import org.orbitmaps.app.ui.LaneStripText
 import org.orbitmaps.guidance.TurnDirection
 import org.orbitmaps.guidance.UnitSystem
@@ -263,7 +263,7 @@ class LaneEstimatesTest {
         assertEquals("Estimated lanes: 3 lanes, use lane 1 counted from the left", LaneStripText.description(lanes, estimated = true))
         assertEquals("Lane guidance: 3 lanes, use lane 1 counted from the left", LaneStripText.description(lanes))
         assertTrue(JunctionText.description("Bear left", "", lanes, lanesEstimated = true).contains("Estimated lanes"))
-        // The junction card leaves room for the "≈" mark.
-        assertTrue(JunctionCard.laneCellDp(3, 100f, estimated = true) < JunctionCard.laneCellDp(3, 100f))
+        // The turn card's lane row leaves room for the "≈" mark.
+        assertTrue(TurnCardLanes.cellDp(3, 150f, estimated = true) < TurnCardLanes.cellDp(3, 150f))
     }
 }
