@@ -128,10 +128,20 @@ fun NavigationOverlay(
     val hud = nav.hud
     val route = nav.route
 
-    // The "Satellite positioning" panel (sky plot + per-satellite table + summary). It never opens
-    // by itself: the start of a drive is when the map below the turn card matters most, so the
-    // satellite chip on the turn card carries the count and a tap on it opens the panel.
+    // The "Satellite positioning" panel (sky plot + per-satellite table + summary). It opens by
+    // itself once when a real trip starts (ui/SatelliteAutoOpen: never on a simulated drive, a
+    // reroute, back in the app or after the user closed it) and closes itself after its countdown,
+    // under the turn card with the map below it still free; otherwise the satellite chip on the
+    // turn card carries the count and a tap on it opens or closes the panel.
     var gpsDetails by remember { mutableStateOf(false) }
+    // Open because the trip started, not by the user: it does not take the Back (ui/BackPolicy).
+    var gpsDetailsAuto by remember { mutableStateOf(false) }
+    LaunchedEffect(nav.active) {
+        if (nav.active && vm.satelliteAutoOpen.take(android.os.SystemClock.elapsedRealtime())) {
+            gpsDetails = true
+            gpsDetailsAuto = true
+        }
+    }
     // One satellite status reading for the chip and the panel (GnssStatus, on a real drive only, while
     // the screen is started). Read only where shown, so a new status never recomposes the whole HUD.
     val gnssFlow = remember(nav.simulating) { if (nav.simulating) null else vm.gnss() }
@@ -146,7 +156,7 @@ fun NavigationOverlay(
         onMapScreen = screen == Screen.MAP,
         arrived = nav.arrived,
         confirmingEnd = confirmEnd,
-        satellitesByUser = gpsDetails,
+        satellitesByUser = gpsDetails && !gpsDetailsAuto,
         satellitesOnScreen = detailsOnScreen,
         overview = overview,
     )
@@ -330,7 +340,10 @@ fun NavigationOverlay(
                 simulating = nav.simulating,
                 accuracyM = nav.accuracyM,
                 satellitesOpen = gpsDetails,
-                onSatellites = { gpsDetails = !gpsDetails },
+                onSatellites = {
+                    gpsDetails = !gpsDetails
+                    gpsDetailsAuto = false
+                },
                 modifier = Modifier.hudOrder(HudOrder.TURN),
                 announcement = announcement,
                 notice = notice, noticeAnnounced = nav.muted,
@@ -439,14 +452,17 @@ fun NavigationOverlay(
             // limit pill in portrait, above the pill in landscape).
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
-                // room): the satellite panel the user opened comes right under the turn card, then the
+                // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card, then the
                 // camera chip and the junction enlargement below it, so the panel never jumps down the
                 // screen when a junction card comes up on the approach.
                 if (gpsDetails) {
                     SatellitePanel(
                         snapshot = { gnss.value },
                         simulating = nav.simulating,
-                        onClose = { gpsDetails = false },
+                        onClose = {
+                            gpsDetails = false
+                            gpsDetailsAuto = false
+                        },
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 }

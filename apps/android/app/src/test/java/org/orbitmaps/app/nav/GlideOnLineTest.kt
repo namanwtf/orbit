@@ -468,7 +468,7 @@ class GlideOnLineTest {
         fun at(s: Double) = FollowGlide.Target(g.line, g.cum, true, s, pointAlong(g.line, g.cum, s).first, null, 10.0, 17.0, 45.0, false, 1_000)
         glide.onFix(at(285.0), 0)
         // The camera sits on the line 4 m behind the fix's point (where the last move left it).
-        glide.rebase(CameraPose(pointAlong(g.line, g.cum, 281.0).first, 0.0, 17.0, 45.0), 0)
+        glide.rebase(CameraPose(pointAlong(g.line, g.cum, 281.0).first, 0.0, 17.0, 45.0), 0, keepZoom = false)
         var t = 0L
         for (k in 0..4) {
             if (k > 0) glide.onFix(at(285.0 + 10 * k), t)

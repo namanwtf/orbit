@@ -56,6 +56,9 @@ class CarCameraTest {
         val low = CarCamera.insets(0, 100, 1000, 600, 1000, 600, lowerCar = true)
         assertEquals(flat.top + (500 * CarCamera.LOWER_SHARE).toInt(), low.top)
         assertEquals(flat.bottom, low.bottom)
+        // The padded viewport's centre (where the car goes): 70 % down the free 500 px, below the middle.
+        val carY = low.top + (600 - low.top - low.bottom) / 2
+        assertEquals(100 + 350, carY)
     }
 
     @Test

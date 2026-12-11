@@ -253,10 +253,16 @@ class FollowGlide(
      * Take what the camera shows now as the starting point: the follow starts or resumes (after a
      * pan, the overview, a pinch, the app back in front) from [live] and glides on from there. A
      * camera already on the route line (within [REBASE_ON_LINE_M]) carries on along the line from
-     * its own point, so nothing blends across it; one off it blends in. A zoom the user pinched to
-     * is kept until the next fix brings its own (FollowCamera keeps the user's zoom offset).
+     * its own point, so nothing blends across it; one off it blends in.
+     *
+     * The zoom starts from the screen's and eases to the follow zoom the last fix asked for, so a
+     * follow that starts from the route preview (zoomed out to the whole trip) or the overview
+     * comes down to street level at once, even with the car standing still and no new fix coming
+     * (the stationary deadband holds it: FollowCamera sends nothing more). Only [keepZoom], a
+     * zoom the user's hand just set (a pinch while following), is kept until the next fix brings
+     * its own (FollowCamera keeps the user's zoom offset and sends it even at a stop).
      */
-    fun rebase(live: CameraPose, nowMs: Long) {
+    fun rebase(live: CameraPose, nowMs: Long, keepZoom: Boolean) {
         val t = target ?: return
         needsSeed = false
         if (t.onLine && t.line.size >= 2) {
@@ -276,7 +282,7 @@ class FollowGlide(
         offCam = angleDelta(cameraBearing(t, r), live.bearing)
         zoom = live.zoom
         pitch = live.pitch
-        target = t.copy(zoom = live.zoom)
+        if (keepZoom) target = t.copy(zoom = live.zoom)
         if (puck == null) puck = baseCar
         lastMs = nowMs
         last = null

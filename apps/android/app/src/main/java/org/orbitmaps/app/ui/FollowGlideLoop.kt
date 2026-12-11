@@ -140,6 +140,19 @@ object GlideGate {
 }
 
 /**
+ * Whether the follow, picking up from the camera on screen (FollowGlide.rebase), keeps the zoom it
+ * finds there until the next fix. Only after a hand on the map while following (a pinch or a
+ * double-tap zoom): that zoom is the user's, and the next fix brings it back as their offset
+ * (FollowCamera.onUserZoom). A fresh follow ([freshFollow]: the trip starting from the route
+ * preview, back from the overview or a pan) and the app coming back to the front glide to the
+ * follow zoom instead: kept, the route preview's whole-trip zoom stayed on screen for as long as
+ * the car stood still at the start, since a standing car sends the glide no new fix.
+ */
+object SeedZoom {
+    fun keeps(handOnMap: Boolean, freshFollow: Boolean): Boolean = handOnMap && !freshFollow
+}
+
+/**
  * Runs the glide frame by frame while [enabled] (navigating, following, motion allowed: [GlideGate])
  * and the screen is started: after each fix it draws frames, no faster than [maxFps], until the
  * glide settles (nothing moves: the car stands), then waits for the next fix without asking for a
@@ -180,6 +193,8 @@ fun FollowGlideLoop(
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // Back on screen: pick up from wherever the camera is.
                 var seed = true
+                // A hand was on the map since the last pick-up: the zoom it left is the user's (SeedZoom).
+                var handOnMap = false
                 var seen = -1L
                 var lastSent = 0L
                 while (true) {
@@ -197,12 +212,15 @@ fun FollowGlideLoop(
                             if (c.fingersDown) {
                                 // The hand moves the map; afterwards the glide starts from where it left it.
                                 seed = true
+                                handOnMap = true
                                 cameraBearing.floatValue = Float.NaN
                                 return@withFrameNanos false
                             }
                             if (seed || driver.glide.needsSeed) {
-                                c.cameraPose()?.let { driver.glide.rebase(it, now) }
+                                val keepZoom = SeedZoom.keeps(handOnMap, freshFollow = driver.glide.needsSeed)
+                                c.cameraPose()?.let { driver.glide.rebase(it, now, keepZoom) }
                                 seed = false
+                                handOnMap = false
                             }
                             if (now - lastSent < minGapMs) {
                                 sentAt = lastSent
