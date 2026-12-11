@@ -496,7 +496,10 @@ class LandmarkChecks:
         self.assertRegex(under[4], r"^len=\d+$")
         [steps] = self.rows("steps")
         self.assertTrue(steps[4].endswith(";n=24"), steps)
-        self.assertEqual(len(self.rows("level_crossing")), 2)
+        # The road crossing and the footpath one are told apart, so a car warning skips the footpath.
+        self.assertEqual(sorted(r[4] for r in self.rows("level_crossing")), ["foot", "road"])
+        road = [r for r in self.rows("level_crossing") if r[4] == "road"]
+        self.assertEqual([(r[1], r[2]) for r in road], [(77.21, 28.64)])
 
     def test_roads_on_bridges_and_plain_footways_are_not_footbridges(self):
         self.assertEqual(len(self.rows("footbridge")), 1)

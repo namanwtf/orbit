@@ -87,6 +87,9 @@ Walking features (kinds "steps", "footbridge", "underpass", "level_crossing", la
 extra "len=45" in metres, "n=24" for a counted flight of steps): highway=steps, a footway/path/
 pedestrian way/cycleway on a bridge (a footbridge) or in a tunnel (an underpass), and
 railway=level_crossing or railway=crossing nodes. The position is the middle of the way.
+A level crossing's extra says which: "road" (railway=level_crossing, a road over the tracks)
+or "foot" (railway=crossing, a footpath over them), so a car warning skips the footpaths.
+Packs built before this have extra "" on both.
 
 Closed lanes (kind "lane_closed", label ""): one row per way and direction of
 travel where OSM says some, but not all, of its lanes may not be used by a
@@ -354,8 +357,10 @@ def walk_of(p, geom):
     """(kind, position, extra) of a step, footbridge, underpass or level crossing, else None."""
     t = geom.get("type")
     if t == "Point":
-        if p.get("railway") in ("level_crossing", "crossing"):
-            return "level_crossing", geom["coordinates"], ""
+        if p.get("railway") == "level_crossing":
+            return "level_crossing", geom["coordinates"], "road"
+        if p.get("railway") == "crossing":
+            return "level_crossing", geom["coordinates"], "foot"
         return None
     if t != "LineString" or len(geom["coordinates"]) < 2:
         return None

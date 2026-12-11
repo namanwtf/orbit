@@ -225,6 +225,8 @@ fun NavigationOverlay(
     }
 
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
+    // A mapped railway level crossing ahead (nav/RailCrossingWatch): its sign, under the camera chip.
+    val railAheadM = hud?.let { h -> nav.nextRailCrossing?.let { it.at - h.travelled } }?.takeIf { it > 0 }
     // No pulse in battery saver or when the system removes animations: a steady tint instead.
     if (cameraAlert?.pulse == true) CameraEdgePulse(strong = cameraAlert.speeding, animate = !frost.saver && !LocalReduceMotion.current)
     // Over the limit: the red glow sweeps down the screen edges (composed only while over; steady with reduced motion).
@@ -478,6 +480,7 @@ fun NavigationOverlay(
                     )
                 }
                 if (cameraAlert != null) CameraChip(cameraAlert, units, Modifier.priority(0))
+                if (railAheadM != null) RailCrossingChip(railAheadM, units, Modifier.priority(0))
                 // The junction enlargement: a compact final-approach card for a complex fork, ramp or
                 // roundabout, held back to its own distance window so it reads as the last cue before the
                 // maneuver and comes down once the junction is passed, with the lane(s) to take beside the
