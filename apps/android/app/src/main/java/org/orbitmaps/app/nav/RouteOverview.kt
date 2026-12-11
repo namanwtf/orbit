@@ -51,13 +51,28 @@ data class Overview(val pinned: Boolean = false, val sinceMs: Long) {
 }
 
 /**
- * The thin straight line from the car to the destination ("as the crow
- * flies"), drawn while navigating. Two points, updated once per fix (a tiny
+ * The thin straight line to the destination ("as the crow flies"): while
+ * navigating (from the car, the camera following it or in the overview) and,
+ * new, in the route preview (from the route's start) ([shows]). Drawn thin,
+ * dashed and faint (map/RouteExtras), so across the drive map it reads as a
+ * guide, not a second route. Two points, updated once per fix (a tiny
  * GeoJSON source update, no per-frame work).
  */
 object CrowFly {
     /** Closer than this the line is not drawn (arriving). */
     const val MIN_M = 30.0
+
+    /**
+     * Whether the line shows: the setting ([setting]) is on, and either a trip
+     * is on ([navigating]) and not yet [arrived], whether the camera follows
+     * the car or shows the overview; or no trip is on and route options are
+     * [previewing]. A free drive has no destination, so no line.
+     */
+    fun shows(setting: Boolean, navigating: Boolean, arrived: Boolean, previewing: Boolean): Boolean = when {
+        !setting -> false
+        navigating -> !arrived
+        else -> previewing
+    }
 
     /**
      * The line, or null when there is no destination or it is closer than
