@@ -24,6 +24,9 @@ Dates are UTC.
 - Navigation: every warning ahead shows again at the same time, stacked above the speed pill with the nearest at the bottom: a near and a further speed camera, a railway crossing, speed breakers and the start of an average-speed check. A limit change coming up inside an average-speed check is shown there too. (2026-12-11)
 - Navigation: search along the route and the compass stay on the map all the time while you drive, as before; re-center joins them once you move the map. (2026-12-11)
 
+### Fixed
+- Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
