@@ -187,8 +187,14 @@ class DriveKeepEverythingTest {
         assertEquals(150, COMPASS_RING_DP)
         assertTrue(CompassRingStyle.RING_STROKE_DP <= 1.5f)
         assertTrue(CompassRingStyle.RING_ALPHA < 0.35f)
-        assertTrue(CompassRingStyle.LETTER_ALPHA < CompassRingStyle.NORTH_ALPHA)
         assertTrue(CompassRingStyle.SIDE_ARC_STROKE_DP < 2.5f)
+    }
+
+    @Test
+    fun northIsRedAndTheSpeedRimIsAsThickAsTheOldRing() {
+        // The owner preferred the old look: a red N on the compass ring and a 5 dp speed arc (drawn green).
+        assertEquals(0xFFEF4444.toInt(), CompassRingStyle.NORTH_RED)
+        assertEquals(5f, SpeedPill.ARC_STROKE_DP, 0f)
     }
 
     @Test

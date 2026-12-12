@@ -26,14 +26,16 @@ internal const val COMPASS_RING_DP = 150
 /**
  * How quiet the compass ring is drawn, kept apart for unit tests: lighter
  * than the route so it never fights it (a hairline ring, faint ticks, the
- * letters a little dimmer than text), with N the one full-strength letter.
+ * letters a little dimmer than text), with N the one full-strength letter,
+ * in red ([NORTH_RED]) as it always was, so north is found at a glance.
  */
 object CompassRingStyle {
     const val RING_STROKE_DP = 1f
     const val RING_ALPHA = 0.28f
     const val TICK_ALPHA = 0.32f
     const val LETTER_ALPHA = 0.62f
-    const val NORTH_ALPHA = 0.95f
+    /** The N's colour (ARGB), the same red as before the drive screen's redesign. */
+    const val NORTH_RED = 0xFFEF4444.toInt()
     const val SIDE_ARC_STROKE_DP = 2f
     const val SIDE_ARC_ALPHA = 0.7f
     const val SIDE_LETTER_ALPHA = 0.85f
@@ -69,7 +71,7 @@ fun CompassRing(
             typeface = Typeface.DEFAULT_BOLD
         }
     }
-    val north = remember(letter) { Paint(letter).apply { color = ink.copy(alpha = CompassRingStyle.NORTH_ALPHA).toArgb() } }
+    val north = remember(letter) { Paint(letter).apply { color = CompassRingStyle.NORTH_RED } }
     Canvas(
         modifier
             .size(COMPASS_RING_DP.dp)
