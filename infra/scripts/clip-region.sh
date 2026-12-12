@@ -14,7 +14,11 @@
 # The clip must hold the region (region_checks.py clip): nodes and ways, whose
 # data spans at least CLIP_MIN_COVER of BBOX's width and height. A clip that
 # does not is deleted and the step fails: a source extract that misses the
-# region, or most of it, never becomes a pack.
+# region, or most of it, never becomes a pack. The region's own extract used
+# as it is (clip=none) is only held to nodes and ways inside BBOX: its provider
+# cut it along the polygon BBOX comes from, so it cannot miss part of the
+# region, and an island country's box is mostly sea (Nauru's data spans 9 % of
+# its box west to east).
 source "$(dirname "$0")/config.sh"
 [[ -s "$SOURCE_PBF" ]] || die "missing $SOURCE_PBF — run download-osm.sh first"
 
@@ -88,8 +92,10 @@ esac
 if [[ "$fallback" == 1 ]]; then
   log "built from a fallback source ($via: ${urls[*]:-unknown}), clipped by $how"
 fi
+own_extract=()
+if [[ "$how" == none ]]; then own_extract=(--own-extract); fi
 if ! osmium fileinfo -e -j "/data/osm/$REGION.osm.pbf" |
-  python3 -I "$(dirname "$0")/region_checks.py" clip --bbox="$BBOX" --min-cover "$CLIP_MIN_COVER" -; then
+  python3 -I "$(dirname "$0")/region_checks.py" clip --bbox="$BBOX" --min-cover "$CLIP_MIN_COVER" "${own_extract[@]}" -; then
   rm -f "$REGION_PBF" "$info"
   die "the clip of $REGION does not hold the region (above): the source extract (${urls[*]:-$via}) misses it or most of it"
 fi

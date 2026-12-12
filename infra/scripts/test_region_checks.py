@@ -287,6 +287,48 @@ class ClipCheckTest(unittest.TestCase):
         self.assertIn("spans only 6% of the region's box from west to east", errors[0])
         self.assertEqual(rc.clip_errors(json.loads(self.info([76.8, 28.3, 76.85, 28.9])), DELHI, 0.05), [])
 
+    # Nauru: Geofabrik's polygon (the catalog box) is the island's sea area; its own extract
+    # holds the island and its territorial sea (Packs run 49001220407, 2026-12-12).
+    NAURU = (163.7, -3.78, 168.56, 2.7)
+    NAURU_DATA = [166.7106737, -0.7526654, 167.1600334, -0.3033259]
+
+    def test_an_island_countrys_own_extract_passes(self):
+        info = self.info(self.NAURU_DATA, nodes=37533, ways=4106)
+        # As a cut from another extract: too little of the box.
+        errors = rc.clip_errors(json.loads(info), self.NAURU)
+        self.assertIn("spans only 9% of the region's box from west to east and 7% from south to north", errors[0])
+        # As the region's own extract, used as it is: no span rule.
+        self.assertEqual(rc.clip_errors(json.loads(info), self.NAURU, own_extract=True), [])
+        code, err = run("clip", "--bbox=163.7,-3.78,168.56,2.7", "--own-extract", "-", stdin=info)
+        self.assertEqual(code, 0, err)
+        self.assertIn("clip: 37533 nodes, 4106 ways, 1 relations", err)
+        self.assertIn("own extract spans 9% of the box from west to east and 7% from south to north; not held to 20%",
+                      err)
+        code, err = run("clip", "--bbox=163.7,-3.78,168.56,2.7", "-", stdin=info)
+        self.assertEqual(code, 1)
+        self.assertIn("the source extract covers a small part of the region", err)
+
+    def test_an_own_extract_that_misses_the_region_still_fails(self):
+        own = dict(own_extract=True)
+        self.assertIn("0 nodes and 0 ways",
+                      rc.clip_errors(json.loads(self.info([0, 0, 0, 0], nodes=0, ways=0)), self.NAURU, **own)[0])
+        # Kiribati's Tarawa, not Nauru: no overlap with the box.
+        self.assertIn("lies outside the region's box",
+                      rc.clip_errors(json.loads(self.info([172.9, 1.3, 173.2, 1.5])), self.NAURU, **own)[0])
+        self.assertIn("lies outside the region's box",
+                      rc.clip_errors(json.loads(self.info([10, 10, 11, 11])), DELHI, **own)[0])
+        self.assertEqual(rc.clip_errors({"data": {"count": {"nodes": 9, "ways": 3}}}, self.NAURU, **own),
+                         ["the clip has no data bounding box"])
+        code, err = run("clip", "--bbox=163.7,-3.78,168.56,2.7", "--own-extract", "-",
+                        stdin=self.info([172.9, 1.3, 173.2, 1.5]))
+        self.assertEqual(code, 1)
+        self.assertIn("lies outside the region's box", err)
+        self.assertNotIn("not held to", err)
+        # A whole box of data needs no note.
+        code, err = run("clip", "--bbox=76.8,28.3,77.6,28.9", "--own-extract", "-", stdin=self.info([76.79, 28.31, 77.62, 28.9]))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("not held to", err)
+
     def test_unreadable_fileinfo_fails(self):
         code, err = run("clip", "--bbox=76.8,28.3,77.6,28.9", "-", stdin="not json")
         self.assertEqual(code, 1)
