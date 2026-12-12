@@ -109,6 +109,10 @@ jobs:
     if: (github.event_name != 'schedule' || vars.PACKS_SCHEDULE != 'off') && !inputs.publish_run
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # Earlier world catalog: list and download an earlier run's artifact.
+      actions: read
     outputs:
       batches: ${{ steps.plan.outputs.batches }}
       count: ${{ steps.plan.outputs.count }}
@@ -152,7 +156,8 @@ jobs:
           key: geofabrik-index-${{ steps.week.outputs.week }}
           path: infra/data/catalog-src
 
-      - name: World catalog
+      - id: catalog
+        name: World catalog
         # A broken or unreachable index must not block building the
         # hand-written regions; a scope that needs the catalog fails in "Plan".
         continue-on-error: true
@@ -162,12 +167,37 @@ jobs:
           mkdir -p "$src" infra/data/catalog/regions
           touch infra/data/catalog/regions/.keep
           if [[ ! -s "$src/index-v1.json" ]]; then
-            curl -fsSL --retry 4 --retry-delay 10 -o "$src/index-v1.json.part" "$GEOFABRIK_INDEX_URL"
+            curl -fsSL --retry 4 --retry-delay 10 --retry-all-errors -o "$src/index-v1.json.part" "$GEOFABRIK_INDEX_URL"
             mv "$src/index-v1.json.part" "$src/index-v1.json"
           fi
           python3 -I infra/scripts/world_catalog.py polys --index "$src/index-v1.json" --out "$src/polys"
           python3 -I infra/scripts/world_catalog.py build --index "$src/index-v1.json" --index-url "$GEOFABRIK_INDEX_URL" \
             --polys "$src/polys" --reserved infra/regions --out-dir infra/data/catalog
+
+      # Geofabrik's index unreachable (it happens for hours at a time): plan with
+      # the catalog an earlier run on main kept for its build jobs (at most
+      # 7 days old, the artifacts' retention), rather than with none.
+      - name: Earlier world catalog
+        if: steps.catalog.outcome != 'success'
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out=infra/data/catalog
+          mapfile -t runs < <(gh api "repos/$GH_REPO/actions/artifacts?name=catalog&per_page=30" \
+            --jq '.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main") | .workflow_run.id')
+          for run in "${runs[@]}"; do
+            [[ "$run" == "$GITHUB_RUN_ID" ]] && continue
+            tmp="$(mktemp -d)"
+            if gh run download "$run" --name catalog --dir "$tmp" && [[ -s "$tmp/catalog.json" ]] &&
+               jq -e '(.regions | length) > 0' "$tmp/catalog.json" > /dev/null; then
+              rm -rf "$out" && mv "$tmp" "$out"
+              mkdir -p "$out/regions" && touch "$out/regions/.keep"
+              echo "::warning::Geofabrik's index could not be read; planning with the world catalog of run $run ($(jq '.regions | length' "$out/catalog.json") regions)"
+              exit 0
+            fi
+            rm -rf "$tmp"
+          done
+          echo "::warning::Geofabrik's index could not be read and no earlier world catalog was found; only hand-made regions can be planned"
 
       # Read once here: the plan and every build job compare the regions with it.
       # A failed download stops the run (it used to plan as if nothing was published).
