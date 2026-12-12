@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Tests: the automated drive check that street names are shown on the day map no longer fails now and then on a slow test phone. It checks the same thing as before: the names must be placed, drawn and still there from one frame of the map to the next. (2026-12-12)
+
 ## 1.1.57 — 2026-12-12
 
 ### Changed
