@@ -138,6 +138,17 @@ object HighwayText {
 }
 
 /**
+ * What lies ahead on the motorway for [route] at [travelled] (features/HighwayAhead). Debug builds
+ * also take the stretch and places the end-to-end test lays on the route (features/HighwaySeam);
+ * release builds never read it.
+ */
+internal fun highwayAheadOf(route: org.orbitmaps.app.nav.RouteInfo, features: List<org.orbitmaps.app.features.RouteFeature>, travelled: Double): HighwayAhead? {
+    val seam = if (org.orbitmaps.app.BuildConfig.DEBUG) org.orbitmaps.app.features.HighwaySeam.lay?.invoke(route.line, route.cum) else null
+    if (seam == null) return HighwayAhead.of(route.highway, features, travelled)
+    return HighwayAhead.of(seam.profile, (features + seam.features).sortedBy { it.at }, travelled)
+}
+
+/**
  * The highway sheet's surface: the theme's solid panel, as Orbit's dialogs and the "End navigation?"
  * card over the drive screen, so neither the turn card nor the map reads through it.
  */

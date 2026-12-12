@@ -302,7 +302,7 @@ fun NavigationOverlay(
     // is rebuilt every 50 m of driving or on a new route, not per fix; distances use the fix.
     val bucket = hud?.let { HighwayAhead.bucket(it.travelled) }
     val highway = remember(route, features, bucket) {
-        if (hud != null && route != null) HighwayAhead.of(route.highway, features, hud.travelled) else null
+        if (hud != null && route != null) highwayAheadOf(route, features, hud.travelled) else null
     }
     // Electric car: the next charging station when it is the last one in range (ev/ChargingPlan), a line on the
     // highway card. Worked out with the highway list (same 50 m bucket, new route), never on a timer of its own.

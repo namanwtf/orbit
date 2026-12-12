@@ -57,8 +57,11 @@ data class AheadChoice(
     val canAdd: Boolean get() = detour !is AheadDetour.Refused && detour != AheadDetour.NoRoute
 }
 
-/** "Stop added: …" with Undo, until [untilMs]. */
-data class AheadUndo(val place: Place, val untilMs: Long) {
+/**
+ * "Stop added: …" with Undo, shown at [atMs]. It stays [AheadStop.UNDO_MS], or longer when the
+ * phone's accessibility "Time to take action" asks for more (ui/AheadUndoChip), then goes.
+ */
+data class AheadUndo(val place: Place, val atMs: Long) {
     val text: String get() = AheadStop.added(place.name)
 }
 
@@ -155,7 +158,7 @@ class AheadStops(
             StopText.noRoute(place.name),
             {
                 pending = null
-                _undo.value = AheadUndo(place, now() + AheadStop.UNDO_MS)
+                _undo.value = AheadUndo(place, now())
             },
             { pending = null },
         )
@@ -165,7 +168,6 @@ class AheadStops(
     fun undoAdd() {
         val u = _undo.value ?: return
         _undo.value = null
-        if (now() > u.untilMs) return
         val t = trip() ?: return
         val back = AheadStop.undo(t.remaining, u.place)
         if (back == null) {

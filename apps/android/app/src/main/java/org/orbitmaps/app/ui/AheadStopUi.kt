@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -148,15 +149,17 @@ fun AheadStopChoice(
 }
 
 /**
- * "Stop added: …" with Undo, over the bottom of the drive screen for [AheadStop.UNDO_MS]. Undo is a
- * real 48 dp button; the line is a polite live region, so TalkBack reads it once.
+ * "Stop added: …" with Undo, over the bottom of the drive screen for [AheadStop.UNDO_MS], or as long
+ * as the phone's accessibility "Time to take action" setting asks for (WCAG 2.2.1, as Material's
+ * snackbars do). Undo is a real 48 dp button; the line is a polite live region, so TalkBack reads it once.
  */
 @Composable
 fun AheadUndoChip(undo: AheadUndo, onUndo: () -> Unit, onGone: (AheadUndo) -> Unit) {
     val c = LocalOrbitColors.current
     val gone by rememberUpdatedState(onGone)
+    val a11y = LocalAccessibilityManager.current
     LaunchedEffect(undo) {
-        delay(AheadStop.UNDO_MS)
+        delay(a11y?.calculateRecommendedTimeoutMillis(AheadStop.UNDO_MS, containsIcons = true, containsText = true, containsControls = true) ?: AheadStop.UNDO_MS)
         gone(undo)
     }
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {

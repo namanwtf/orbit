@@ -171,7 +171,7 @@ class AheadStopTest {
         assertNull(f.undo.value)
         r.onDone()
         assertEquals("Stop added: CNG station", f.undo.value!!.text)
-        assertEquals(1_000L + AheadStop.UNDO_MS, f.undo.value!!.untilMs)
+        assertEquals(1_000L, f.undo.value!!.atMs)
     }
 
     @Test
@@ -234,7 +234,9 @@ class AheadStopTest {
         f.add()
         replans.single().onDone()
         val u = f.undo.value!!
-        now = AheadStop.UNDO_MS + 1
+        // Its time is up (the chip's timer): gone, and Undo does nothing.
+        f.dismissUndo(u)
+        assertNull(f.undo.value)
         f.undoAdd()
         assertEquals(1, replans.size)
         // Again, in time, but the stop was reached meanwhile.
@@ -242,8 +244,9 @@ class AheadStopTest {
         f.open(stop(9_800.0), "CNG station", fromCard = false)
         f.add()
         replans.last().onDone()
-        // The first confirmation's timer ends: the newer one stays.
+        // The first confirmation's timer ends late: the newer one stays.
         val u2 = f.undo.value!!
+        assertTrue(u2 != u)
         f.dismissUndo(u)
         assertEquals(u2, f.undo.value)
         f.undoAdd()
