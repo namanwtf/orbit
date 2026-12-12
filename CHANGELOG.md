@@ -12,7 +12,7 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
-## 1.1.55 — 2026-12-11
+## 1.1.55 — 2026-12-12
 
 ### Added
 - Navigation: when driving with a route, a small sign and a spoken "Railway crossing ahead" warn you about 400 m before a railway level crossing on your route, once per crossing. It is a safety warning, so Alerts only still says it and Mute stays silent. Only crossings marked on the map are shown, so an unmarked one gets no warning; it works with the region maps you already have. (2026-12-11)
