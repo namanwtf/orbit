@@ -22,6 +22,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -164,6 +165,10 @@ class MapController(
 
     /** The car's progress at the last fix ([trailFix]), NaN before one. */
     private var trailFixAlong = Double.NaN
+
+    /** The driven route's bridges and the ribbon found on their decks (map/RouteRibbon), and its line's distances. */
+    private var ribbon = RouteRibbon.Tracker(emptyList())
+    private var trailCum = DoubleArray(0)
 
     /** The gliding follow camera draws the car along the line ([trailFrame]): fixes do not move the split. */
     private var trailGlides = false
@@ -876,6 +881,10 @@ class MapController(
         trailFixAlong = Double.NaN
         trailGlides = false
         put(RouteExtras.TRAVELLED, route?.trailGeoJson ?: EMPTY)
+        ribbon = RouteRibbon.Tracker(route?.levels ?: emptyList())
+        trailCum = route?.cum ?: DoubleArray(0)
+        put(RouteRibbon.SOURCE, EMPTY)
+        submit(MapGate.RIBBON, { "${ribbon.bridges.size} bridges" }) { style?.let(::applyRibbon) }
         submit(MapGate.ROUTE_AHEAD, { "${t.cells.size} cells" }) { style?.let(::applyTrail) }
     }
 
@@ -884,6 +893,83 @@ class MapController(
         if (line == null || line !== trailLine) return
         trailFixAlong = travelled
         if (!trailGlides) trailMoved(travelled)
+        ribbonAhead(line, travelled)
+    }
+
+    /**
+     * The bridges ahead due a lookup (map/RouteRibbon.Tracker: near, not found yet): their decks
+     * read from the tiles loaded now, matched along the route, and the ribbon sent when one is
+     * found. With the 3D buildings only; at most once per fix while a bridge is due, else nothing.
+     */
+    private fun ribbonAhead(line: List<LngLat>, along: Double) {
+        if (!buildings3d) return
+        val due = ribbon.due(along)
+        if (due.isEmpty()) return
+        val s = style ?: return
+        val decks = runCatching { deckOutlines(s) }.onFailure { Log.w(TAG, "Deck lookup failed", it) }.getOrNull() ?: return
+        var changed = false
+        for (i in due) {
+            val r = ribbon.bridges[i]
+            if (ribbon.found(i, along, RouteRibbon.match(line, trailCum, r.start, r.end, decks))) changed = true
+        }
+        MapTrace.record("ribbon") { "${due.size} bridges looked up, ${decks.size} decks, ${ribbon.all.size} pieces" }
+        if (!changed) return
+        put(RouteRibbon.SOURCE, RouteRibbon.geoJson(line, trailCum, ribbon.all))
+        submit(MapGate.RIBBON, { "${ribbon.ids.size} bridges" }) { style?.let(::applyRibbon) }
+    }
+
+    /** The flyover decks in the tiles loaded now (the deck layer's source, its flyover_deck features). */
+    private fun deckOutlines(s: Style): List<RouteRibbon.Deck> {
+        val layer = s.getLayerAs<FillExtrusionLayer>(Buildings.DECK) ?: return emptyList()
+        val source = s.getSourceAs<VectorSource>(layer.sourceId) ?: return emptyList()
+        val out = ArrayList<RouteRibbon.Deck>()
+        for (f in source.querySourceFeatures(arrayOf(layer.sourceLayer), null)) {
+            val cls = if (f.hasProperty("class")) runCatching { f.getStringProperty("class") }.getOrNull() else null
+            val level = if (f.hasProperty("level")) runCatching { f.getNumberProperty("level").toInt() }.getOrDefault(1) else 1
+            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(10) else 10
+            val top = DeckHeight.topM(cls, level, ramp)
+            val key = "$cls/$level"
+            val polygons = when (val g = f.geometry()) {
+                is Polygon -> listOf(g.coordinates())
+                is MultiPolygon -> g.coordinates()
+                else -> emptyList()
+            }
+            for (rings in polygons) {
+                val flat = rings.map { r -> DoubleArray(r.size * 2) { k -> if (k % 2 == 0) r[k / 2].longitude() else r[k / 2].latitude() } }
+                if (flat.isNotEmpty()) out.add(RouteRibbon.Deck(flat, top, key))
+            }
+        }
+        return out
+    }
+
+    /**
+     * The ribbon with the 3D buildings (shown, in the route's colour, and the flat raised route
+     * faint under it) or without them (hidden, the flat route as it was). At a style load, the
+     * 3D switch and a ribbon change; never per frame.
+     */
+    private fun applyRibbon(s: Style) {
+        val on = buildings3d && s.getLayer(Buildings.DECK) != null
+        s.getLayerAs<FillExtrusionLayer>(RouteRibbon.LAYER)?.let { l ->
+            val v = if (on) Property.VISIBLE else Property.NONE
+            if (l.visibility.value != v) l.setProperties(PropertyFactory.visibility(v))
+            val fill = ink()?.fill?.let(TrailGradient::opaque) ?: (RouteInk.DAY or 0xFF000000.toInt())
+            l.setProperties(PropertyFactory.fillExtrusionColor(fill))
+        }
+        val ids = if (on) ribbon.ids else emptyList()
+        for ((id, base, icon) in RouteRibbon.dimmed(theme == MapTheme.NIGHT)) {
+            val layer = s.getLayer(id) ?: continue
+            val e = if (ids.isEmpty()) Expression.literal(base.toFloat()) else Expression.Converter.convert(RouteRibbon.dimmedOpacity(base, ids))
+            layer.setProperties(if (icon) PropertyFactory.iconOpacity(e) else PropertyFactory.lineOpacity(e))
+        }
+    }
+
+    /** How far up the screen (px) the follow car rides on a flyover's deck at [pose] (map/RouteRibbon, [DeckHeight]); 0 off one or without 3D. */
+    private fun carLift(pose: CameraPose): Double {
+        if (!buildings3d || ribbon.all.isEmpty() || pose.along.isNaN()) return 0.0
+        val top = RouteRibbon.liftAt(ribbon.all, pose.along)
+        if (top <= 0) return 0.0
+        return DeckHeight.carLiftPx(top, pose.zoom, pose.pitch, pose.center.lat, density(context).toDouble())
+            .coerceAtMost(view.height * MAX_LIFT_SHARE)
     }
 
     /**
@@ -950,6 +1036,7 @@ class MapController(
                 layer.setProperties(PropertyFactory.visibility(visibility))
             }
         }
+        applyRibbon(s)
     }
 
     private fun put(source: String, geojson: String) {
@@ -1090,7 +1177,9 @@ class MapController(
 
     private fun followPosition(pose: CameraPose, focalY: Float): CameraPosition {
         // The same whole-pixel row the car is drawn on (FollowFocus), so the target projects right under it.
-        val top = FollowFocus.paddingTop(focalY, view.height.coerceAtLeast(1))
+        // On a flyover's deck the car is drawn on the deck's top: the target, the road under it on the
+        // ground, goes down the screen by the deck's height there ([carLift]).
+        val top = FollowFocus.paddingTop(focalY, view.height.coerceAtLeast(1)) + 2 * carLift(pose)
         return CameraPosition.Builder()
             .target(LatLng(pose.center.lat, pose.center.lon))
             .bearing(pose.bearing)
@@ -1206,6 +1295,9 @@ class MapController(
 
     companion object {
         private const val TAG = "OrbitMap"
+
+        /** The car rides at most this share of the map's height up a deck (a very tall deck close up). */
+        private const val MAX_LIFT_SHARE = 0.15
 
         /** While the camera moves, the stack is re-decided at most this often. */
         const val RESTACK_MS = 1_500L

@@ -45,7 +45,7 @@ DEVICE_OUT=/sdcard/orbit-e2e
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
 SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
-SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds signBoardOnMap}"
+SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds signBoardOnMap map3dDecksAndCity}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
 HANG_SECS="${E2E_HANG_SECS:-360}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

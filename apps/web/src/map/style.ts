@@ -15,7 +15,9 @@
  * hidden, so one of the two draws at a time and the app can switch between
  * them with a visibility flip (Android: the "3D buildings" setting, off in
  * battery saver). The same option adds `flyover-deck`: raised road bridges
- * as slabs (flyoverDeckLayer), switched with the 3D buildings.
+ * as slabs (flyoverDeckLayer), with the darkened ground under them
+ * (`flyover-deck-shadow`) and their pillars (`flyover-pillar`), all switched
+ * with the 3D buildings.
  *
  * Themes switch with setPaintProperty (applyTheme) plus a sprite swap rather
  * than setStyle, so runtime layers (route, 3D car) survive a switch. Both
@@ -66,6 +68,9 @@ const NIGHT = {
   buildingOutline: '#243247',
   /** 3D buildings: muted slate, a little lighter than the land (the light shades walls darker). */
   building3d: '#1b2333',
+  /** Low blocks (no height in the data, a storey or so) sink towards the land; tall ones (40 m and up) lighten. */
+  building3dLow: '#171e2c',
+  building3dTall: '#2e3a52',
   residential: '#121a27',
   rail: '#2a3346',
   path: '#2b3547',
@@ -85,11 +90,23 @@ const NIGHT = {
   bridgeShadow: '#000000',
   bridgeShadowOpacity: 0.55,
   /**
-   * Flyover decks (3D, flyoverDeckLayer): the top in the bridge casing's colour, a step lighter than
-   * the road, so the slab reads against the roads and buildings below; the style's light shades its sides.
+   * Flyover decks (3D, flyoverDeckLayer): clearly lighter than the bridge casing and the roads below
+   * at night, so the slab and its sides stand out of the dark ground; the light shades the sides.
    */
-  deckHighway: '#4b5d86',
-  deckMajor: '#3e4b66',
+  deckHighway: '#7686b0',
+  deckMajor: '#66759b',
+  /**
+   * The pillars under long decks (flyoverPillarLayer): dark posts under the lit deck, no lighter
+   * than the darkest ground (the light shades their sides), so a panel over them reads as well.
+   */
+  deckPillar: '#1b2232',
+  /**
+   * The ground under a deck (flyoverDeckShadowLayer), at deckShadowOpacity: the ground's own
+   * colour by night, dimming the roads and lines under the deck; never darker than the ground,
+   * so a panel over it reads as well as over the ground.
+   */
+  deckShadow: '#121826',
+  deckShadowOpacity: 0.5,
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -115,6 +132,8 @@ const DAY: Palette = {
   buildingOutline: '#d3ccbf',
   /** 3D buildings: very light cool grey, as pale as the land, so roofs and walls read by shading alone. */
   building3d: '#eef0f3',
+  building3dLow: '#eae9e5',
+  building3dTall: '#f7f8fa',
   residential: '#edeae3',
   rail: '#b8bcc6',
   path: '#c9c3b8',
@@ -129,8 +148,13 @@ const DAY: Palette = {
   bridgeHighwayCase: '#e6b558',
   bridgeShadow: '#4b5263',
   bridgeShadowOpacity: 0.3,
-  deckHighway: '#e6b558',
-  deckMajor: '#ead693',
+  /** By day a deck is darker than the pale ground (its sides darker still), so its edge reads. */
+  deckHighway: '#d29a3c',
+  deckMajor: '#cdb36a',
+  deckPillar: '#d4cfc3',
+  /** By day a soft grey band, no darker than the water (a panel over it reads as well). */
+  deckShadow: '#c8cdd6',
+  deckShadowOpacity: 0.6,
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',
@@ -240,35 +264,53 @@ export const BUILDING_LAYER = 'building';
 export const BUILDING_3D_LAYER = 'building-3d';
 
 /**
- * Light of the 3D buildings, per theme (it only shades fill-extrusion
- * layers). Fixed to the viewport, from the upper left and fairly high, so
- * roofs face it and stay near their colour while walls are somewhat
- * darker; a low intensity keeps the contrast soft (MapLibre shades a face
- * between 1 - intensity and 1 of its colour).
+ * Light of the 3D buildings and decks, per theme (it only shades
+ * fill-extrusion layers). Fixed to the viewport, from the upper left and
+ * fairly high, so roofs face it and stay near their colour while walls are
+ * darker; MapLibre shades a face between 1 - intensity and 1 of its colour,
+ * and the vertical gradient darkens each wall towards its foot, so a block
+ * reads as soft massing (dark at the base, light at the roof) rather than
+ * a flat-coloured box. Strong enough by day that a deck's sides read darker
+ * than the pale ground, and at night that a roof stands off its walls.
  */
 export const LIGHTS: Record<ThemeId, LightSpecification> = {
-  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.15, position: [1.15, 210, 30] },
-  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.3, position: [1.15, 210, 30] },
+  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.32, position: [1.15, 210, 40] },
+  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.4, position: [1.15, 210, 40] },
 };
 
 /**
- * Height in metres of a building whose source gives none: about three floors, a typical
- * city block. OpenMapTiles writes render_height 5 for a building without height or levels
- * tags (its own default), which drew most of them as flat slabs; 5 is read as "unknown" too.
+ * Height in metres of a building whose source gives none (OpenMapTiles' 5 m default, or no
+ * render_height at all, as the open buildings without heights): about one storey. Drawn at
+ * three floors, the dense low-rise blocks of a city like Delhi stood up as a field of identical
+ * cubes; low, they read as the footprints they are with a little relief, and the buildings
+ * whose height is known stand up above them. Nothing is left out: every footprint is extruded.
  */
-const BUILDING_DEFAULT_HEIGHT = 10;
+export const BUILDING_DEFAULT_HEIGHT = 4;
 /** OpenMapTiles' render_height for a building with no height or levels tags. */
 const OMT_UNKNOWN_HEIGHT = 5;
 const rise = (full: ExpressionSpecification | number): ExpressionSpecification =>
   ['interpolate', ['linear'], ['zoom'], 15, 0, 16, full] as ExpressionSpecification;
 
+/** A building's height in metres: render_height, or [BUILDING_DEFAULT_HEIGHT] where the data has none. */
+const BUILDING_HEIGHT: ExpressionSpecification = [
+  'case',
+  ['==', ['get', 'render_height'], OMT_UNKNOWN_HEIGHT],
+  BUILDING_DEFAULT_HEIGHT,
+  ['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT],
+];
+
+/** The 3D buildings' opacity: a little see-through, so blocks read as soft massing and the streets behind show faintly. */
+export const BUILDING_3D_OPACITY = 0.82;
+
 /**
  * The 3D buildings: OpenMapTiles' render_height and render_min_height (a
- * modest default where a source has none), easing in from flat at zoom 15 so
- * they rise instead of popping up. Outlines of buildings mapped with parts
- * (hide_3d) are left out: their parts draw them. Opacity just under 1 keeps
- * a faint hint of the streets behind a block. No outline: edges read from the
- * light alone.
+ * storey where a source has none), easing in from flat at zoom 15 so they
+ * rise instead of popping up. The colour eases with the height, from a
+ * low block close to the land to a tall one a step lighter, so a skyline
+ * reads by height instead of as one flat colour. Outlines of buildings
+ * mapped with parts (hide_3d) are left out: their parts draw them. Slightly
+ * see-through ([BUILDING_3D_OPACITY]): the streets behind a block show
+ * faintly. No outline: edges read from the light and the gradient alone.
  */
 function building3dLayer(palette: Palette): LayerSpecification {
   return {
@@ -279,15 +321,20 @@ function building3dLayer(palette: Palette): LayerSpecification {
     minzoom: 15,
     filter: ['!=', ['get', 'hide_3d'], true],
     paint: {
-      'fill-extrusion-color': palette.building3d,
-      'fill-extrusion-height': rise([
-        'case',
-        ['==', ['get', 'render_height'], OMT_UNKNOWN_HEIGHT],
+      'fill-extrusion-color': [
+        'interpolate',
+        ['linear'],
+        BUILDING_HEIGHT,
         BUILDING_DEFAULT_HEIGHT,
-        ['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT],
-      ]),
+        palette.building3dLow,
+        15,
+        palette.building3d,
+        40,
+        palette.building3dTall,
+      ],
+      'fill-extrusion-height': rise(BUILDING_HEIGHT),
       'fill-extrusion-base': rise(['coalesce', ['get', 'render_min_height'], 0]),
-      'fill-extrusion-opacity': 0.9,
+      'fill-extrusion-opacity': BUILDING_3D_OPACITY,
       'fill-extrusion-vertical-gradient': true,
     },
   };
@@ -479,12 +526,77 @@ function bridgeShadowLayer(palette: Palette): LayerSpecification {
 
 /** The raised flyover decks: one extrusion layer, switched with the 3D buildings (Android: map/Buildings). */
 export const FLYOVER_DECK_LAYER = 'flyover-deck';
+/** The ground under each deck, darkened (a flat fill), switched with the decks. */
+export const FLYOVER_DECK_SHADOW_LAYER = 'flyover-deck-shadow';
+/** The pillars under long decks (packs built since flyover_decks.py version 2), switched with the decks. */
+export const FLYOVER_PILLAR_LAYER = 'flyover-pillar';
 /** The tiles' deck layer (infra/scripts/flyover_decks.py, z14 tiles of packs built since it exists). */
 export const FLYOVER_DECK_SOURCE_LAYER = 'flyover_deck';
-/** Height of a deck's top per OSM layer, in metres (a flyover over a road clears about 5 m). */
+/** The tiles' pillar layer (flyover_decks.py version 2 and later; older packs have none). */
+export const FLYOVER_PILLAR_SOURCE_LAYER = 'flyover_pillar';
+
+/*
+ * Deck heights. One formula, mirrored in the Android app (map/DeckHeight, whose unit test reads
+ * the exported style and checks it builds the very same expressions): the route's ribbon on a
+ * deck and the lifted car must sit on the deck's top, so their heights may not drift apart.
+ *
+ * Elevated urban roads stand about 8-15 m up, but OpenStreetMap tags most of them layer=1 (the
+ * deck's `level`), and 5.5 m a level drew a three-storey flyover as a kerb. So a deck's top is
+ * DECK_TOP_M for its class (a motorway, trunk or primary road on a bridge is an elevated road:
+ * about three storeys; other classes lower), DECK_M_PER_LEVEL more per level above the first
+ * (a flyover over a flyover), times the ramp share near a landing (`ramp` tenths).
+ */
+/** A level-1 deck's top, in metres: motorway, trunk and primary... */
+export const DECK_TOP_HIGH_M = 9;
+/** ...and the other classes (secondary, tertiary). */
+export const DECK_TOP_LOW_M = 7;
+/** The road classes whose decks stand DECK_TOP_HIGH_M up. */
+export const DECK_HIGH_CLASSES: readonly string[] = ['motorway', 'trunk', 'primary'];
+/** Height of each level above the first, in metres (a flyover over a road clears about 5 m). */
 export const DECK_M_PER_LEVEL = 5.5;
 /** A deck's thickness, in metres: the slab under the road. */
-export const DECK_THICKNESS_M = 1.5;
+export const DECK_THICKNESS_M = 2.5;
+/**
+ * The decks' opacity: nearly solid, so a route passing under one still shows through it, dimmed
+ * (with the deck's shadow on it), as passing beneath.
+ */
+export const DECK_OPACITY = 0.85;
+/**
+ * The decks' height by zoom, as [zoom, factor] stops (linear between them): flat at 14 (where the
+ * tiles' decks start), then raised by half again at 15 and back to true height at 17. At the
+ * follow camera's highway zoom (15) a true 9 m is a few pixels; drawn taller there it still reads
+ * as a road up in the air, and close in it is its own height.
+ */
+export const DECK_ZOOM_SCALE: readonly (readonly [number, number])[] = [
+  [14, 0],
+  [15, 1.5],
+  [17, 1],
+];
+
+/** A deck's top in metres at true scale, from its tile properties (class, level, ramp). */
+export const DECK_TOP: ExpressionSpecification = [
+  '*',
+  [
+    '+',
+    ['match', ['get', 'class'], [...DECK_HIGH_CLASSES], DECK_TOP_HIGH_M, DECK_TOP_LOW_M],
+    ['*', DECK_M_PER_LEVEL, ['-', ['coalesce', ['get', 'level'], 1], 1]],
+  ],
+  ['/', ['coalesce', ['get', 'ramp'], 10], 10],
+];
+
+/** [metres] (an expression in metres at true scale) by zoom: DECK_ZOOM_SCALE's factor times it, minus [less] metres, never below 0. */
+export function deckByZoom(metres: ExpressionSpecification, less = 0): ExpressionSpecification {
+  const stop = (k: number): ExpressionSpecification | number => {
+    if (k === 0) return 0;
+    const scaled: ExpressionSpecification = k === 1 ? metres : ['*', k, metres];
+    return less > 0 ? ['max', 0, ['-', scaled, less]] : scaled;
+  };
+  return ['interpolate', ['linear'], ['zoom'], ...DECK_ZOOM_SCALE.flatMap(([z, k]) => [z, stop(k)])] as ExpressionSpecification;
+}
+
+/** The decks and their pillars by class: the highway colour for motorways and trunk roads, else the major one. */
+const deckColor = (palette: Palette): ExpressionSpecification =>
+  ['match', ['get', 'class'], highway, palette.deckHighway, palette.deckMajor] as ExpressionSpecification;
 
 /**
  * Raised flyovers. MapLibre draws every line layer on the ground, so a road
@@ -492,33 +604,85 @@ export const DECK_THICKNESS_M = 1.5;
  * each raised road bridge's carriageway as a polygon (layer flyover_deck:
  * `class`, `level` = its OSM layer, and near a landing `ramp`, the share of
  * the full height in tenths, so a deck steps down to the road it meets
- * instead of ending in a wall). This layer extrudes it as a slab from
- * level × DECK_M_PER_LEVEL × ramp/10 − DECK_THICKNESS_M up to that height,
- * rising from flat at zoom 15 to full height at 16 like the buildings, in
- * the bridge casing's colour; the style's light and the vertical gradient
- * shade its sides. It sits after the bridges' own lines (a slab in front
- * of them covers them, and the ground route under a flyover) and before
- * the buildings (the two extrusions hide each other by depth), so
+ * instead of ending in a wall). This layer extrudes it as a DECK_THICKNESS_M
+ * slab under DECK_TOP, from zoom 14 (deckByZoom), lighter than the ground
+ * at night and darker by day so its edge reads; the style's light and the
+ * vertical gradient shade its sides. It sits after the bridges' own lines (a
+ * slab in front of them covers them, and the ground route under a flyover)
+ * and before the buildings (the extrusions hide each other by depth), so
  * everything after it draws over it: the see-through route, the route's
  * own bridges and every label. Packs without the layer draw nothing here.
  */
 function flyoverDeckLayer(palette: Palette): LayerSpecification {
-  const top: ExpressionSpecification = [
-    '*',
-    DECK_M_PER_LEVEL,
-    ['coalesce', ['get', 'level'], 1],
-    ['/', ['coalesce', ['get', 'ramp'], 10], 10],
-  ];
   return {
     id: FLYOVER_DECK_LAYER,
     type: 'fill-extrusion',
     source: 'omt',
     'source-layer': FLYOVER_DECK_SOURCE_LAYER,
+    minzoom: DECK_ZOOM_SCALE[0]![0],
+    paint: {
+      'fill-extrusion-color': deckColor(palette),
+      'fill-extrusion-height': deckByZoom(DECK_TOP),
+      'fill-extrusion-base': deckByZoom(DECK_TOP, DECK_THICKNESS_M),
+      'fill-extrusion-opacity': DECK_OPACITY,
+      'fill-extrusion-vertical-gradient': true,
+    },
+  };
+}
+
+/**
+ * The ground under a deck, dimmed: one flat fill of the deck polygons on the ground, nudged down
+ * and right on the screen like the bridges' shadow (viewport-anchored, so it falls the same way
+ * at any bearing). In the tilted view it shows as a band below the raised slab (by day a soft
+ * grey; by night the roads and lines under the deck dimmed into the ground), the gap between the
+ * two reading as height. No blur (a fill has none) and no extrusion: one cheap layer.
+ */
+function flyoverDeckShadowLayer(palette: Palette): LayerSpecification {
+  return {
+    id: FLYOVER_DECK_SHADOW_LAYER,
+    type: 'fill',
+    source: 'omt',
+    'source-layer': FLYOVER_DECK_SOURCE_LAYER,
+    minzoom: DECK_ZOOM_SCALE[0]![0],
+    paint: {
+      'fill-color': palette.deckShadow,
+      'fill-opacity': palette.deckShadowOpacity,
+      'fill-antialias': true,
+      'fill-translate': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        14,
+        ['literal', [1, 2]],
+        15,
+        ['literal', [2, 4]],
+        17,
+        ['literal', [4, 9]],
+        18,
+        ['literal', [6, 13]],
+      ] as unknown as ExpressionSpecification,
+      'fill-translate-anchor': 'viewport',
+    },
+  };
+}
+
+/**
+ * Pillars under long decks: small square posts from the ground up to the deck's underside, from
+ * the tiles' flyover_pillar layer (`class` and `level` of the deck they carry; packs built with
+ * flyover_decks.py version 2 and later; older packs have none and draw nothing). Zoom 15 and
+ * closer only: further out a post is under a pixel.
+ */
+function flyoverPillarLayer(palette: Palette): LayerSpecification {
+  return {
+    id: FLYOVER_PILLAR_LAYER,
+    type: 'fill-extrusion',
+    source: 'omt',
+    'source-layer': FLYOVER_PILLAR_SOURCE_LAYER,
     minzoom: 15,
     paint: {
-      'fill-extrusion-color': ['match', ['get', 'class'], highway, palette.deckHighway, palette.deckMajor] as ExpressionSpecification,
-      'fill-extrusion-height': rise(top),
-      'fill-extrusion-base': rise(['max', 0, ['-', top, DECK_THICKNESS_M]]),
+      'fill-extrusion-color': palette.deckPillar,
+      'fill-extrusion-height': deckByZoom(DECK_TOP, DECK_THICKNESS_M),
+      'fill-extrusion-base': 0,
       'fill-extrusion-vertical-gradient': true,
     },
   };
@@ -819,9 +983,12 @@ export function navStyle(
       // drawn after the extrusions against them: placed here, a block hides the streets behind it in
       // a tilted view (clean blocks, no roads painted across their walls), while the route (inserted
       // below FIRST_LABEL_LAYER, so after this) and the names are always drawn over the buildings.
-      // The raised decks first: an extrusion after the bridges' ground lines, so a slab in front
-      // covers them (and the ground route under it), and the buildings after it.
-      ...(buildings3d ? [flyoverDeckLayer(palette), building3dLayer(palette)] : []),
+      // The raised decks first: the darkened ground under them, their pillars, then the slab, an
+      // extrusion after the bridges' ground lines, so a slab in front covers them (and the ground
+      // route under it), and the buildings after it.
+      ...(buildings3d
+        ? [flyoverDeckShadowLayer(palette), flyoverPillarLayer(palette), flyoverDeckLayer(palette), building3dLayer(palette)]
+        : []),
       // Minor places: the first symbols, so the route (inserted below
       // FIRST_LABEL_LAYER) is drawn over them and every name beats them.
       ...poiLayers(theme, palette, 'minor'),

@@ -194,6 +194,51 @@ class DecksTest(unittest.TestCase):
         self.assertEqual(tenths[-len(link_parts):], [t for *_x, t in link_parts])
         self.assertEqual(tenths[-1], 10, "the link reaches the deck at full height")
 
+    def test_pillars(self):
+        # The 300 m flyover of test_a_flyover: ramps over its first and last 60 m, full height between.
+        start = (77.36, LAT0)
+        posts = []
+        out, counts = fd.decks([way(east(start, 300, 4), lanes="4", layer="1")], pillars=posts)
+        self.assertEqual(counts["pieces"], 13)
+        full = [(a, b) for a, b, t in fd.pieces(300.0, 0.0, 0.0) if t == 10]
+        spots = fd.pillar_spots(300.0, fd.pieces(300.0, 0.0, 0.0))
+        self.assertEqual(counts["pillars"], len(spots))
+        self.assertEqual(len(posts), len(spots))
+        # Every 30 m from 15 m in, only where the deck is at full height and 6 m clear of a piece's end.
+        self.assertTrue(spots and all(abs((d - 15.0) / 30.0 - round((d - 15.0) / 30.0)) < 1e-9 for d in spots))
+        for d in spots:
+            self.assertTrue(any(a + fd.PILLAR_END_M <= d <= b - fd.PILLAR_END_M for a, b in full), d)
+        self.assertEqual(spots, [75.0, 105.0, 135.0, 165.0, 195.0, 225.0])
+        for ring, cls, level in posts:
+            self.assertEqual((cls, level), ("trunk", 1))
+            self.assertEqual(ring[0], ring[-1], "closed")
+            area, mpu = ring_metrics(ring)
+            self.assertAlmostEqual(area, fd.PILLAR_M ** 2, delta=0.05, msg="a 2 m square post")
+        # Under the middle of the deck: on the way's line (the way runs east, so at its latitude).
+        _x, y0 = fd.project(*start)
+        for ring, _c, _l in posts:
+            cy = sum(p[1] for p in ring[:-1]) / 4
+            self.assertAlmostEqual(cy, y0, delta=0.01)
+        # Without a list nothing is counted (the deck counts stay as they were).
+        self.assertNotIn("pillars", fd.decks([way(east(start, 300, 4), layer="1")])[1])
+
+    def test_no_pillars_under_short_bridges_or_ramps(self):
+        posts = []
+        fd.decks([way(east((77.36, LAT0), 90, 2), layer="1")], pillars=posts)
+        self.assertEqual(posts, [], "a 90 m bridge stands on its abutments")
+        # A 130 m bridge: ramps 60 m in from each end leave 10 m at full height, under 2 x 6 m clear.
+        fd.decks([way(east((77.36, LAT0), 130, 2), layer="1")], pillars=posts)
+        self.assertEqual(posts, [])
+        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 9)]), [], "no posts under a ramp")
+        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 10)]), [15.0, 45.0, 75.0])
+
+    def test_point_at(self):
+        line = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+        cum = fd.cumulative(line)
+        self.assertEqual(fd.point_at(line, cum, 5.0), (5.0, 0.0, (1.0, 0.0)))
+        self.assertEqual(fd.point_at(line, cum, 15.0), (10.0, 5.0, (0.0, 1.0)))
+        self.assertEqual(fd.point_at(line, cum, 99.0), (10.0, 10.0, (0.0, 1.0)), "clamped to the end")
+
     def test_short_parts_of_a_long_bridge_are_kept(self):
         a = east((77.36, LAT0), 25, 2)
         b = east(a[-1], 25, 2)
@@ -235,7 +280,7 @@ class AddTest(TOB.ArchiveBase):
             self.assertEqual(after[t], before[t], "other tiles untouched")
         tile = T.read_tile(after[ob.tile_id(TOB.Z, TX, TY)])
         old = T.read_tile(before[ob.tile_id(TOB.Z, TX, TY)])
-        self.assertEqual(sorted(tile), ["building", fd.LAYER, "water"])
+        self.assertEqual(sorted(tile), ["building", fd.LAYER, fd.PILLAR_LAYER, "water"])
         self.assertEqual(tile["building"], old["building"])
         self.assertEqual(tile["water"], old["water"])
         layer = tile[fd.LAYER]
@@ -252,6 +297,19 @@ class AddTest(TOB.ArchiveBase):
                 self.assertGreater(ob.ring_area2(ring), 0, "exterior rings clockwise on screen")
         meta_layer = next(x for x in meta["vector_layers"] if x["id"] == fd.LAYER)
         self.assertEqual(meta_layer["fields"], {"class": "String", "level": "Number", "ramp": "Number"})
+        # Pillars in a layer of their own (an older app's style extrudes every deck feature as a deck),
+        # one MultiPolygon per (class, level), never a ramp attribute.
+        posts = tile[fd.PILLAR_LAYER]
+        self.assertEqual(sorted(json.dumps(f[1], sort_keys=True) for f in posts["features"]),
+                         sorted(json.dumps(p, sort_keys=True) for p in ({"class": "trunk", "level": 1}, {"class": "primary", "level": 2})))
+        for kind, _props, geom, _fid in posts["features"]:
+            self.assertEqual(kind, 3)
+            for ring in TOB.ring_pts(geom):
+                self.assertGreater(ob.ring_area2(ring), 0, "exterior rings clockwise on screen")
+        pillar_layer = next(x for x in meta["vector_layers"] if x["id"] == fd.PILLAR_LAYER)
+        self.assertEqual(pillar_layer["fields"], {"class": "String", "level": "Number"})
+        self.assertEqual(meta["orbit_flyover_decks"]["pillars"], s["pillars"])
+        self.assertGreater(s["pillars"], 0)
         self.assertEqual(meta["orbit_flyover_decks"]["ways"], 2)
         self.assertEqual(meta["orbit_flyover_decks"]["version"], fd.VERSION)
         # Again on its own output: the layer is replaced, not doubled.
@@ -259,6 +317,7 @@ class AddTest(TOB.ArchiveBase):
         _, meta2, again = self.tiles(self.p("again.pmtiles"))
         self.assertEqual(again, after)
         self.assertEqual([x["id"] for x in meta2["vector_layers"]].count(fd.LAYER), 1)
+        self.assertEqual([x["id"] for x in meta2["vector_layers"]].count(fd.PILLAR_LAYER), 1)
 
     def test_across_tiles_and_a_new_tile(self):
         src = self.archive()

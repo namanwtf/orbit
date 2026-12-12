@@ -37,14 +37,24 @@ Each deck gets
     down to the ground or to a lower bridge, `ramp`: the share of the full
     height in tenths (1…9; absent for full height). The deck steps down to
     its landing over RAMP_M metres in RAMP_STEP_M pieces, so it meets the
-    road it leads to instead of ending in a wall. The style turns level and
-    ramp into metres, so the heights can be tuned without a rebuild.
+    road it leads to instead of ending in a wall. The style turns class,
+    level and ramp into metres, so the heights can be tuned without a
+    rebuild.
 
-Decks with the same attributes share one MultiPolygon feature per tile, as
-Planetiler does with buildings. Nothing else in the archive changes (other
-layers and zooms are copied byte for byte); the metadata gets the layer in
-"vector_layers" and "orbit_flyover_decks" (counts and settings). OSM data
-only (ODbL, already credited).
+Under the decks of a bridge at least PILLAR_MIN_BRIDGE_M long, pillars: a
+PILLAR_M square post every PILLAR_SPACING_M along each way, where its deck
+is at full height (not on a ramp, not within PILLAR_END_M of a piece's
+end), in a layer of their own, "flyover_pillar" (attributes `class` and
+`level` of the deck they carry; the style raises each one to the deck's
+underside, style layer "flyover-pillar"). A layer apart from the decks so
+that an older app, whose style extrudes every feature of flyover_deck as
+a deck, never draws a post as a floating slab.
+
+Decks (and pillars) with the same attributes share one MultiPolygon feature
+per tile, as Planetiler does with buildings. Nothing else in the archive
+changes (other layers and zooms are copied byte for byte); the metadata gets
+both layers in "vector_layers" and "orbit_flyover_decks" (counts and
+settings). OSM data only (ODbL, already credited).
 
 Standard library only.
 """
@@ -74,8 +84,10 @@ ob = _load("open_buildings")  # tile ids, clipping, MVT polygons, the archive re
 st = ob.st
 
 LAYER = "flyover_deck"
+PILLAR_LAYER = "flyover_pillar"
 # Part of the map options (config.sh): raise it when a change here should rebuild the published maps.
-VERSION = 1
+# 2: pillars (PILLAR_LAYER).
+VERSION = 2
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -97,6 +109,12 @@ MIN_LENGTH_M = 30.0
 SIMPLIFY_M = 0.75
 RAMP_M = 60.0
 RAMP_STEP_M = 10.0
+# Pillars: under the full-height decks of bridges this long, a square post this wide this far apart,
+# none this close to the end of a deck piece (where a ramp or a landing begins).
+PILLAR_MIN_BRIDGE_M = 100.0
+PILLAR_SPACING_M = 30.0
+PILLAR_M = 2.0
+PILLAR_END_M = 6.0
 NO_VALUES = ("no", "false", "0")
 
 
@@ -316,9 +334,47 @@ def node_key(lon, lat):
     return (round(lon * 1e7), round(lat * 1e7))
 
 
-def decks(ways, min_length=MIN_LENGTH_M):
+def point_at(line, cum, d):
+    """(x, y, unit direction) d world units along a polyline with cumulative lengths cum (clamped to it)."""
+    d = max(0.0, min(cum[-1], d))
+    i = 0
+    while i < len(cum) - 2 and cum[i + 1] < d:
+        i += 1
+    (x0, y0), (x1, y1) = line[i], line[i + 1]
+    seg = cum[i + 1] - cum[i]
+    f = (d - cum[i]) / seg if seg > 0 else 0.0
+    ll = math.hypot(x1 - x0, y1 - y0) or 1.0
+    return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, ((x1 - x0) / ll, (y1 - y0) / ll)
+
+
+def pillar_spots(length, parts):
+    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp tenths)], where a pillar
+    stands: every PILLAR_SPACING_M from half a spacing in, on full-height parts only, at least PILLAR_END_M
+    from a part's ends."""
+    out = []
+    d = PILLAR_SPACING_M / 2
+    while d < length:
+        for a, b, tenth in parts:
+            if tenth == 10 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
+                out.append(d)
+                break
+        d += PILLAR_SPACING_M
+    return out
+
+
+def pillar_ring(x, y, direction, half):
+    """A closed square ring of half-width half (world units) centred on (x, y), turned along direction."""
+    ux, uy = direction
+    vx, vy = -uy, ux
+    corners = [(x + (su * ux + sv * vx) * half, y + (su * uy + sv * vy) * half)
+               for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    return corners + [corners[0]]
+
+
+def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
     """The deck pieces of the bridge ways [(tags, [(lon, lat)…])]: [(ring in world units (floats, closed),
-    class, level, ramp tenths)], and counts {"ways", "short", "pieces"}."""
+    class, level, ramp tenths)], and counts {"ways", "short", "pieces"}. With a list for pillars, the pillars
+    under them are appended to it as (ring, class, level) and counted as "pillars"."""
     cand = []
     for tags, pts in ways:
         level = deck_level(tags)
@@ -352,6 +408,8 @@ def decks(ways, min_length=MIN_LENGTH_M):
         metres[root(i)] = metres.get(root(i), 0.0) + length
     out = []
     counts = {"ways": 0, "short": 0, "pieces": 0}
+    if pillars is not None:
+        counts["pillars"] = 0
     for i, (tags, pts, level) in enumerate(cand):
         w, mpu = proj[i]
         if len(w) < 2:
@@ -385,6 +443,12 @@ def decks(ways, min_length=MIN_LENGTH_M):
             ring.append(ring[0])
             out.append((ring, cls, level, tenth))
             counts["pieces"] += 1
+        if pillars is not None and metres[root(i)] >= PILLAR_MIN_BRIDGE_M:
+            dcum = cumulative(dense)
+            for d in pillar_spots(length, parts):
+                x, y, direction = point_at(dense, dcum, d / mpu)
+                pillars.append((pillar_ring(x, y, direction, PILLAR_M / 2 / mpu), cls, level))
+                counts["pillars"] += 1
     return out, counts
 
 
@@ -418,8 +482,9 @@ def _value(v):
     return bytes(out)
 
 
-def layer_bytes(groups):
-    """The flyover_deck layer of one tile: a MultiPolygon feature per (class, level, ramp)."""
+def layer_bytes(groups, name=LAYER):
+    """The flyover_deck layer (or another of that name) of one tile: a MultiPolygon feature per (class, level,
+    ramp)."""
     keys, vals, val_ix = [], [], {}
 
     def tag(k, v):
@@ -434,7 +499,7 @@ def layer_bytes(groups):
     out = bytearray()
     st.put_varint(out, 15 << 3)
     st.put_varint(out, 2)
-    st.put_bytes(out, 1, LAYER.encode())
+    st.put_bytes(out, 1, name.encode())
     for (cls, level, tenth) in sorted(groups):
         polys = sorted(groups[(cls, level, tenth)], key=lambda p: (p[0][0][1] // 256, p[0][0][0]))
         tags = tag("class", cls) + tag("level", level)
@@ -458,8 +523,9 @@ def layer_bytes(groups):
     return bytes(out)
 
 
-def with_layer(raw, layer):
-    """Tile bytes raw with the flyover_deck layer (replacing one it has) appended."""
+def with_layer(raw, layer, names=(LAYER,)):
+    """Tile bytes raw with layer appended, replacing the layers it has of the given names (the flyover_deck
+    layer by default); layer may also be a list of layers, appended in order."""
     out = bytearray()
     if raw:
         for fn, _wt, v in st.fields(raw):
@@ -470,9 +536,10 @@ def with_layer(raw, layer):
                 if lfn == 1:
                     name = bytes(lv).decode()
                     break
-            if name != LAYER:
+            if name not in names:
                 st.put_bytes(out, 3, bytes(v))
-    st.put_bytes(out, 3, layer)
+    for one in (layer if isinstance(layer, list) else [layer]):
+        st.put_bytes(out, 3, one)
     return bytes(out)
 
 
@@ -484,31 +551,42 @@ def add(src, bridges, dst, min_length=MIN_LENGTH_M, level=9, log=print):
     z = h["max_zoom"]
     with open(bridges, encoding="utf-8") as f:
         ways = read_ways(f)
-    deck_list, counts = decks(ways, min_length)
+    pillar_list = []
+    deck_list, counts = decks(ways, min_length, pillars=pillar_list)
     tiles = bucket(deck_list, z)
+    posts = bucket([(ring, cls, lv, 10) for ring, cls, lv in pillar_list], z)
     replaced = {}
     with open(src, "rb") as fin:
-        for (x, y), groups in tiles.items():
+        for (x, y) in sorted(set(tiles) | set(posts)):
             tid = ob.tile_id(z, x, y)
             hit = ob.find(entries, tid)
             raw = b""
             if hit:
                 fin.seek(hit[1])
                 raw = gzip.decompress(fin.read(hit[0]))
-            replaced[tid] = gzip.compress(with_layer(raw, layer_bytes(groups)), compresslevel=level, mtime=0)
+            new = []
+            if (x, y) in tiles:
+                new.append(layer_bytes(tiles[(x, y)]))
+            if (x, y) in posts:
+                new.append(layer_bytes(posts[(x, y)], PILLAR_LAYER))
+            replaced[tid] = gzip.compress(with_layer(raw, new, (LAYER, PILLAR_LAYER)), compresslevel=level, mtime=0)
     meta = dict(meta)
-    layers = [x for x in (meta.get("vector_layers") or []) if x.get("id") != LAYER]
+    layers = [x for x in (meta.get("vector_layers") or []) if x.get("id") not in (LAYER, PILLAR_LAYER)]
     layers.append({"id": LAYER, "fields": {"class": "String", "level": "Number", "ramp": "Number"},
                    "minzoom": z, "maxzoom": z})
+    layers.append({"id": PILLAR_LAYER, "fields": {"class": "String", "level": "Number"}, "minzoom": z, "maxzoom": z})
     meta["vector_layers"] = layers
     meta["orbit_flyover_decks"] = {"version": VERSION, "ways": counts["ways"], "pieces": counts["pieces"],
                                    "tiles": len(tiles), "left_out_short": counts["short"],
-                                   "min_length_m": min_length}
+                                   "min_length_m": min_length, "pillars": counts["pillars"],
+                                   "pillar_tiles": len(posts), "pillar_spacing_m": PILLAR_SPACING_M,
+                                   "pillar_min_bridge_m": PILLAR_MIN_BRIDGE_M}
     ob.rewrite(src, dst, h, meta, entries, replaced)
     before, after = os.path.getsize(src), os.path.getsize(dst)
     summary = dict(counts, tiles=len(tiles), bytes_before=before, bytes_after=after)
     log(f"{len(ways):,} bridge ways read; {counts['ways']:,} raised road bridges as {counts['pieces']:,} deck "
-        f"pieces in {len(tiles):,} z{z} tiles ({counts['short']:,} on bridges under {min_length:g} m left out); "
+        f"pieces in {len(tiles):,} z{z} tiles ({counts['short']:,} on bridges under {min_length:g} m left out), "
+        f"{counts['pillars']:,} pillars; "
         f"{before:,} -> {after:,} bytes (+{(after - before) / 1e3:.1f} kB, "
         f"+{100 * (after - before) / max(before, 1):.2f} %)")
     return summary
@@ -540,7 +618,7 @@ def main(argv=None):
     else:
         with open(args.bridges, encoding="utf-8") as f:
             ways = read_ways(f)
-        deck_list, counts = decks(ways, args.min_length)
+        deck_list, counts = decks(ways, args.min_length, pillars=[])
         by = {}
         for _ring, cls, level, _t in deck_list:
             by[(cls, level)] = by.get((cls, level), 0) + 1
