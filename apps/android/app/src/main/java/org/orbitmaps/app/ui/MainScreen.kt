@@ -102,6 +102,7 @@ import org.orbitmaps.app.lanes.LaneDrawing
 import org.orbitmaps.app.lanes.LaneView
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.Flyovers
+import org.orbitmaps.app.map.FollowHandover
 import org.orbitmaps.app.map.FrameCap
 import org.orbitmaps.app.map.MapController
 import org.orbitmaps.app.map.MapGate
@@ -261,13 +262,16 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
     // Where a drag let go of follow while driving: the free-look car stays on that spot until the next fix (map/MapPuck.held).
     var freeLookHold by remember { mutableStateOf<MapPuck.Hold?>(null) }
+    // The follow camera has come back to the car since it last let go (map/FollowHandover): only then is the
+    // following car drawn at the focal point; until then the map car marks the position.
+    val followSettled = remember { mutableStateOf(true) }
     // The map puck for the current state (map/MapPuck.decide), the drive's free-look car held where a drag left it.
     fun mapPuck(): MapPuck? {
         val loc = location
         val moving = loc != null && loc.hasBearing() && (!loc.hasSpeed() || loc.speed > 1.5f || nav.active)
         val puck = MapPuck.decide(
             navActive = nav.active,
-            following = following,
+            following = FollowHandover.focalCar(following, followSettled.value),
             arrived = nav.arrived,
             route = nav.route,
             hud = nav.hud,
@@ -298,8 +302,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     userMovedMap = true
                     // A drag began (the map has not moved yet): leave follow (and the overview) for
                     // free look. While driving, the car goes down on the map at once, exactly where the
-                    // following car was drawn, so it stays on its spot on the road under the finger.
-                    if (following && ((nav.active && !nav.arrived) || drive.active)) {
+                    // following car was drawn, so it stays on its spot on the road under the finger. With the
+                    // camera still on its way back (map/FollowHandover) the map car already marks the position.
+                    if (FollowHandover.focalCar(following, followSettled.value) && ((nav.active && !nav.arrived) || drive.active)) {
                         freeLookHold = c.freeLookStart?.let { MapPuck.Hold(it, targetBearing.floatValue.toDouble(), if (nav.active) nav.hud else drive.shown) }
                         following = false
                         c.setPuck(mapPuck())
@@ -467,7 +472,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         BordersEffect(c)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
+        LaunchedEffect(c, location, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
@@ -475,8 +480,26 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // overview, the map puck takes over at the shown position with no gap; browsing (and
             // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
             // A free drive works the same way, with the car (never the arrow) when looking around.
-            if (following) freeLookHold = null
+            if (FollowHandover.focalCar(following, followSettled.value)) freeLookHold = null
             c.setPuck(mapPuck())
+        }
+        // Following again (Re-center, the overview over, a drive starting): the map car marks the position
+        // until a frame the map drew has the camera's focal point on it, or a few seconds at most
+        // (map/FollowHandover); then the following car takes over there. One car at a time, where the car is.
+        val driving = (nav.active && !nav.arrived) || drive.active
+        LaunchedEffect(c, following, driving, followSettled.value) {
+            followSettled.value = FollowHandover.settled(followSettled.value, following, driving)
+            if (c == null || followSettled.value || !following || !driving) return@LaunchedEffect
+            c.onFrameDrawn = {
+                val speed = if (nav.active) nav.speed else drive.speedMps
+                if (FollowHandover.reached(c.groundAtFocus(focalY.floatValue), mapPuck()?.position, speed)) followSettled.value = true
+            }
+            try {
+                delay(FollowHandover.MAX_MS)
+                followSettled.value = true
+            } finally {
+                c.onFrameDrawn = null
+            }
         }
         // While the drive camera follows, a pinch, twist or double-tap zoom turns about the car
         // (and a drag lets go of follow at its first move): map/MapController.setFollowFocus.
@@ -562,6 +585,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             maxFps = FrameCap.maxFps(nav.active, nav.mode, drive.active, compact, saver),
             puckBearing = targetBearing,
             cameraBearing = glideCamBearing,
+            carAtFocus = followSettled,
         )
         // Overview: the rest of the route, north-up, inside the map area no panel covers; back to following after 10 s.
         val density = LocalDensity.current
@@ -702,7 +726,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
         if (nav.active) {
             // Car with a soft contact shadow and compass ring at the follow camera's focal point.
-            if (following && !nav.arrived) {
+            if (FollowHandover.focalCar(following, followSettled.value) && !nav.arrived) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val w = constraints.maxWidth
                     val h = constraints.maxHeight
@@ -815,6 +839,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 focalY = focalY,
                 northUp = northUp,
                 onCompass = onCompass,
+                carAtFocus = followSettled.value,
             )
         } else if (transit.open) {
             TransitScreen(vm.transit, units, onWalk = vm::walkToTransitStop)

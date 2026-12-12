@@ -226,6 +226,18 @@ class MapController(
         private set
 
     var onCameraChanged: ((bearing: Double, pitch: Double, zoom: Double) -> Unit)? = null
+
+    /**
+     * Called after each frame MapLibre drew, while set: the drive screen sets it only while the
+     * follow camera comes back to the car (map/FollowHandover), and clears it after. Setting it
+     * asks for one frame (through the [gate], so not in the background), so a map that has nothing
+     * to redraw still reports where it stands.
+     */
+    var onFrameDrawn: (() -> Unit)? = null
+        set(value) {
+            field = value
+            if (value != null) gate.submit(FRAME_ASK) { runCatching { map.triggerRepaint() } }
+        }
     var onCameraIdle: ((center: LngLat, zoom: Double) -> Unit)? = null
     var onLongPress: ((LngLat) -> Unit)? = null
 
@@ -270,6 +282,7 @@ class MapController(
             MapView.OnDidFinishRenderingFrameListener { fully, _, _ ->
                 setLoading(onlineTiles && !fully)
                 if (trailPlan.rendered(fully, SystemClock.uptimeMillis())) gate.submit(MapGate.ROUTE_AHEAD) { style?.let(::applyTrail) }
+                onFrameDrawn?.invoke()
             },
         )
         view.addOnDidBecomeIdleListener { setLoading(false) }
@@ -520,6 +533,9 @@ class MapController(
      */
     var freeLookStart: LngLat? = null
         private set
+
+    /** The ground under the follow focal point [focalY] (the following car's spot on screen); null while the view has no size. */
+    fun groundAtFocus(focalY: Float): LngLat? = onFocus(focalY)
 
     /** The ground under the follow focal point [focalY] (the following car's spot on screen). */
     private fun onFocus(focalY: Float): LngLat? {
@@ -1249,6 +1265,9 @@ class MapController(
         internal fun singlePointMs(fitMs: Int): Int = if (fitMs <= 0) 0 else 600
 
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
+
+        /** The gate key of the one frame [onFrameDrawn] asks for. */
+        private const val FRAME_ASK = "frame-ask"
 
         /**
          * The recorded source data to send again after a style load: every
