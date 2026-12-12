@@ -466,8 +466,13 @@ the script fails (in CI the region keeps its published files). Settings in
 | Size | With `PUBLISHED_MANIFEST` (CI downloads the live `packs.json`), a map, search, features or routing file more than 25 % smaller than the published one (files under 1 MB are not compared; a search index without Overture places is not compared) | `CHECK_MAX_SHRINK` (0.25), `CHECK_SHRINK_MIN_BYTES`; `PACK_ALLOW_SHRINK` (`1`, `all`, or region ids; the packs workflow's `allow_shrink` input) for a deliberate change |
 
 `clip-region.sh` also fails, and deletes the clip, when it has no nodes or
-ways or covers less than `CLIP_MIN_COVER` (0.2) of the box in either
-direction (`region_checks.py clip` on `osmium fileinfo`). The coverage check
+ways, lies outside the box, or covers less than `CLIP_MIN_COVER` (0.2) of the
+box in either direction (`region_checks.py clip` on `osmium fileinfo`). The
+last rule is for clips cut out of another extract (a box, a fallback source);
+a world-catalog region's own extract, used as it is (`CLIP=0`), is cut by its
+provider along the polygon its box comes from, so it is held to the first two
+only: an island country's box is its sea (Nauru's data spans 9 % of its box
+west to east, 7 % south to north). The coverage check
 needs evidence: it does not see a gap where Overture has no places either
 (when the Overture fetch failed); the size check covers that case for a
 published region. `python3 -I infra/scripts/test_region_checks.py` tests the

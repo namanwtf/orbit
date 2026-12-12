@@ -335,6 +335,12 @@ object DriveLabels {
     /** The navigation screen's button that brings the follow camera back. */
     const val RECENTER = "Re-center on your position"
 
+    /** The following car at the camera's focal point (ui/MainScreen: "Your position", dimmed "Your estimated position"). */
+    private val FOLLOWING_CAR = java.util.regex.Pattern.compile("Your (estimated )?position")
+
+    /** How long the follow may take to hand the position back to the following car (map/FollowHandover.MAX_MS, and slow frames). */
+    private const val RECENTRE_MS = 8_000L
+
     /** With no frame finished for this long and none under way, the check asks MapLibre for one: a still map with a still car draws none. */
     const val REPAINT_QUIET_MS = 2_000L
 
@@ -424,7 +430,16 @@ object DriveLabels {
             readZoom()
             ink = DriveLabelInk.now(frames)
         }
-        if (held) Device.find(By.desc(RECENTER), 2_000)?.click()
+        if (held && Device.find(By.desc(RECENTER), 2_000)?.also { it.click() } != null) {
+            // Re-centred: the map car marks the position until the camera is back on it, then the following
+            // car takes over (map/FollowHandover). The picture after this check shows the follow as driven.
+            val asked = SystemClock.uptimeMillis()
+            val back = Device.find(By.desc(FOLLOWING_CAR), RECENTRE_MS) != null
+            report.metric(
+                "${what}_recentre_car_ms",
+                if (back) "${SystemClock.uptimeMillis() - asked}" else "the following car not back within ${RECENTRE_MS / 1000} s",
+            )
+        }
         val drawnFrames = finished() - framesBefore
         val frameNote = if (judged) {
             String.format(Locale.ROOT, "judged on the frame read after %.1f s (read %d): %d of its street names placed in an earlier frame read too", judgedAt / 1000.0, pairs.reads, kept)
@@ -473,7 +488,7 @@ object DriveLabels {
             h = frames.view.height
         }
         if (w == 0 || h == 0) return false
-        // Left of the map buttons, below the turn card, above the speed pill.
+        // Left of the map buttons, below the turn card, right of the speed pill (top-left) and above the car.
         val x = at[0] + (w * 0.3).toInt()
         val y = at[1] + (h * 0.55).toInt()
         Device.ui.swipe(x, y, x, y + (h * 0.04).toInt(), 150)

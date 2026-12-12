@@ -389,7 +389,8 @@ CHECK_MIN_ROUTING_TILES="${CHECK_MIN_ROUTING_TILES:-1}"
 # or routing tiles. Empty: 0.25 for hand-written profiles (city boxes), 0.5 for
 # world-catalog ones (whole countries, where Overture can list places OSM has not named).
 CHECK_MAX_GAP="${CHECK_MAX_GAP:-}"
-# clip-region.sh: the clip's data must span at least this share of BBOX's width and height.
+# clip-region.sh: the clip's data must span at least this share of BBOX's width and height
+# (not for the region's own extract used as it is, CLIP=0: see clip-region.sh).
 CLIP_MIN_COVER="${CLIP_MIN_COVER:-0.2}"
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }

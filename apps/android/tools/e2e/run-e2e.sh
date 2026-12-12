@@ -2,7 +2,8 @@
 # Runs Orbit's emulator end-to-end tests against a booted emulator or device
 # (adb on PATH) and collects their output: first the drive test (OrbitE2ETest,
 # with the on-device parser tests), then each scenario of ScenarioE2ETest in
-# its own instrumentation (a fresh app process): map link, walking, reroute, map styles and borders;
+# its own instrumentation (a fresh app process): map link, walking, reroute, map styles and borders,
+# map worlds, the signboard at a signed junction;
 # last, CompactTilesE2ETest (routes over the region's tile tar and over the
 # compact tile folder the app keeps must be identical).
 #
@@ -44,7 +45,7 @@ DEVICE_OUT=/sdcard/orbit-e2e
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
 SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
-SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds map3dDecksAndCity}"
+SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds signBoardOnMap map3dDecksAndCity}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
 HANG_SECS="${E2E_HANG_SECS:-360}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
