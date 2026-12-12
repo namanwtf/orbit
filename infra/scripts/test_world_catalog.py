@@ -867,6 +867,9 @@ class RegionIdTest(unittest.TestCase):
         prof = wc.read_profile(os.path.join(self.out, "regions", "china-guangdong.env"))
         self.assertEqual((prof["OSMFR_PATHS"], prof["OSMFR_CANDIDATES"], prof["OSM_FALLBACK"]),
                          ("asia/china/guangdong", "", "none"))
+        # No polygon of its extract in --polys: no OSM_CLIP_POLY (the checks use its box).
+        self.assertNotIn("OSM_CLIP_POLY", prof)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "polys", "china-guangdong.poly")))
         # Every id in the catalog passes the guard.
         for rid in by_id:
             self.assertIsNone(wc.id_problem(rid), rid)
@@ -1004,6 +1007,13 @@ class SubsplitTest(unittest.TestCase):
         self.assertEqual((prof["OSMFR_PATHS"], prof["OSM_FALLBACK"], prof["CLIP"], prof["COUNTRY"]),
                          ("south-america/brazil/southeast/sao-paulo", "none", "0", "BR"))
         self.assertEqual(prof["BBOX"], "-53.11,-25.31,-44.16,-19.78")
+        # Its extract's polygon goes with it: the pack's checks judge the area the extract
+        # covers. The extract is still used as it is (CLIP=0).
+        self.assertEqual(prof["OSM_CLIP_POLY"], "../polys/brazil-sudeste-sao-paulo.poly")
+        with open(os.path.join(out, "polys", "brazil-sudeste-sao-paulo.poly"), encoding="utf-8") as f:
+            self.assertEqual(wc.poly_rings(f.read()), [(False, [(-53.11, -25.31), (-44.16, -25.31), (-44.16, -19.78),
+                                                                (-53.11, -19.78)])])
+        self.assertNotIn("_rings", by_id["brazil-sudeste-sao-paulo"])
         # Mexico's polygons are not in the fixture: it stays whole, with a warning.
         self.assertIn("mexico", by_id)
         self.assertIn("mexico: not split into its 32 openstreetmap.fr parts", err)
@@ -1070,6 +1080,53 @@ class SubsplitTest(unittest.TestCase):
         india = [n for k, v in wc.OSMFR_SUBSPLITS.items() if v["path"] == "asia/india" for n, _ in v["parts"]]
         self.assertEqual(len(india), len(set(india)))
         self.assertEqual(len(india), 28)
+
+    def test_a_part_of_pieces_keeps_its_pieces(self):
+        # Puducherry (India's Southern Zone): four enclaves in three states, like Dadra and
+        # Nagar Haveli and Daman and Diu (Western Zone), whose data check failed on its box
+        # (2026-12-11). Its profile names the extract's polygon, so check-routing.sh,
+        # region_checks.py, the Overture places and the border gateways see the enclaves.
+        pieces = [(79.75, 11.85, 79.86, 12.03), (79.7, 10.85, 79.87, 11.01), (75.52, 11.68, 75.56, 11.72),
+                  (82.19, 16.71, 82.24, 16.75)]
+        for name, _display in wc.OSMFR_SUBSPLITS["southern-zone"]["parts"]:
+            boxes = pieces if name == "puducherry" else [(74.0, 8.0, 80.0, 14.0)]
+            rings = [(False, [(w, s), (e, s), (e, n), (w, n)]) for w, s, e, n in boxes]
+            with open(os.path.join(self.polys, wc.subsplit_id("india-southern-zone", name) + ".poly"), "w",
+                      encoding="utf-8") as f:
+                f.write(wc.poly_text(name, rings))
+        out, by_id, _err = self.build()
+        rid = "india-southern-zone-puducherry"
+        self.assertEqual(by_id[rid]["bbox"], [75.52, 10.85, 82.24, 16.75])
+        prof = wc.read_profile(os.path.join(out, "regions", rid + ".env"))
+        self.assertEqual((prof["OSM_CLIP_POLY"], prof["CLIP"], prof["OSM_FALLBACK"]),
+                         (f"../polys/{rid}.poly", "0", "none"))
+        with open(os.path.join(out, "polys", rid + ".poly"), encoding="utf-8") as f:
+            self.assertEqual(len(wc.poly_rings(f.read())), 4)
+
+    def test_china_provinces_take_their_polygon_when_there(self):
+        poly = os.path.join(self.polys, "china-guangdong.poly")
+        with open(poly, "w", encoding="utf-8") as f:
+            f.write(wc.poly_text("guangdong", [(False, [(109.4, 20.1), (117.7, 20.1), (117.7, 25.5), (109.4, 25.5)])]))
+        out, by_id, _err = self.build()
+        prof = wc.read_profile(os.path.join(out, "regions", "china-guangdong.env"))
+        self.assertEqual(prof["OSM_CLIP_POLY"], "../polys/china-guangdong.poly")
+        self.assertTrue(os.path.isfile(os.path.join(out, "polys", "china-guangdong.poly")))
+        self.assertEqual(by_id["china-guangdong"]["bbox"], [109.43, 20.1, 117.69, 25.54])  # still the table's
+        self.assertNotIn("OSM_CLIP_POLY", wc.read_profile(os.path.join(out, "regions", "china-beijing.env")))
+        # An unreadable polygon is left out, with a warning.
+        with open(poly, "w", encoding="utf-8") as f:
+            f.write("guangdong\n1\n  not numbers\nEND\nEND\n")
+        out, by_id, err = self.build()
+        self.assertNotIn("OSM_CLIP_POLY", wc.read_profile(os.path.join(out, "regions", "china-guangdong.env")))
+        self.assertIn("china-guangdong.poly: not a .poly coordinate line", err)
+
+    def test_polys_downloads_the_openstreetmap_fr_polygons(self):
+        wanted = dict(wc.poly_downloads(wc.Index(wc.load_json(FIXTURE))))
+        self.assertEqual(wanted["china-guangdong"], "https://download.openstreetmap.fr/polygons/asia/china/guangdong.poly")
+        self.assertEqual(wanted["hong-kong"], "https://download.openstreetmap.fr/polygons/asia/china/hong_kong.poly")
+        self.assertEqual(wanted["india-southern-zone-puducherry"],
+                         "https://download.openstreetmap.fr/polygons/asia/india/puducherry.poly")
+        self.assertEqual(len([k for k in wanted if k.startswith("china-")]) + 2, 33)
 
     def test_sul_splits_like_sudeste(self):
         boxes = {"parana": (-54.64, -26.74, -47.84, -22.5), "rio-grande-do-sul": (-57.67, -33.89, -49.48, -27.07),

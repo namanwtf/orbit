@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Region maps: Taiwan and Dadra and Nagar Haveli and Daman and Diu can get map updates again. The checks a map passes before it is published no longer fail on a small island without a road to the rest, or on a region made of separate pieces, and they still stop a map that is missing part of its region. (2026-12-12)
+
 ## 1.1.55 — 2026-12-12
 
 ### Added

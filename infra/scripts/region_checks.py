@@ -13,8 +13,11 @@ the data is all there, so a pack missing an area or a layer stops the build
         1. Counts: at least --min-search search index entries, --min-features road
            features, --min-map-tiles map tiles (the PMTiles header) and
            --min-routing-tiles Valhalla graph tiles, one of them a local (level 2) tile.
-        2. Coverage, on a grid over the region's box (cells whose centre is outside
-           the region's polygon, when it has one, are left out): Overture places come
+        2. Coverage, on a grid over the region's box, of the entries inside the
+           region's polygon when it has one (entries outside it are left out, so a
+           region of separate pieces, such as Dadra and Nagar Haveli and Daman and
+           Diu inside a box of Gujarat, Maharashtra and sea, is judged on its pieces
+           alone, even a piece smaller than a cell): Overture places come
            from outside the OSM extract, so a cell where Overture has places but the
            index has no OSM entry is an area the extract is missing (the Delhi NCR
            extract without Uttar Pradesh: Noida had places but no streets). Likewise a
@@ -66,6 +69,9 @@ LEVEL2_COLUMNS = 1440
 ROUTING_MIN_ENTRIES = 3
 #: Coverage needs at least this many cells with places to say anything.
 MIN_EVIDENCE_CELLS = 3
+#: An entry is inside the region's polygon when the middle of its sub-cell (1/INSIDE_STEPS
+#: of a coverage cell each way) is: one polygon test per sub-cell, not per entry.
+INSIDE_STEPS = 8
 #: Kinds compared with the published entry.
 SIZE_KINDS = ("map", "search", "features", "routing")
 NAMES = {"map": "{id}.pmtiles", "search": "{id}-search.json", "features": "{id}-features.json",
@@ -135,6 +141,8 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
     w, s, e, n = bbox
     cell = max(MIN_CELL, math.sqrt((e - w) * (n - s) / MAX_CELLS))
     rcell = max(LEVEL2_DEG, cell)
+    sub = cell / INSIDE_STEPS
+    in_region = {}
     osm, places, osm_routing = set(), set(), {}
     for it in items:
         if not (isinstance(it, list) and len(it) >= 5 and is_num(it[2]) and is_num(it[3])):
@@ -142,6 +150,13 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
         lon, lat = it[2], it[3]
         if not (w <= lon <= e and s <= lat <= n):
             continue
+        if region is not None:
+            sk = (int((lon - w) // sub), int((lat - s) // sub))
+            inside = in_region.get(sk)
+            if inside is None:
+                inside = in_region[sk] = bool(region(w + (sk[0] + 0.5) * sub, s + (sk[1] + 0.5) * sub))
+            if not inside:
+                continue
         key = (int((lon - w) // cell), int((lat - s) // cell))
         if is_overture(it):
             places.add(key)
@@ -150,11 +165,7 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
             rkey = (int((lon + 180) // rcell), int((lat + 90) // rcell))
             osm_routing[rkey] = osm_routing.get(rkey, 0) + 1
 
-    def inside(key, size, x0, y0):
-        return region is None or region((x0 + (key[0] + 0.5) * size), (y0 + (key[1] + 0.5) * size))
-
     lines, errors = [], []
-    places = {k for k in places if inside(k, cell, w, s)}
     if len(places) >= MIN_EVIDENCE_CELLS:
         gaps = sorted(places - osm)
         share = len(gaps) / len(places)
@@ -172,7 +183,7 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
         if level == 2:
             lon, lat = level2_centre(tid)
             covered.add((int((lon + 180) // rcell), int((lat + 90) // rcell)))
-    expected = {k for k, c in osm_routing.items() if c >= ROUTING_MIN_ENTRIES and inside(k, rcell, -180, -90)}
+    expected = {k for k, c in osm_routing.items() if c >= ROUTING_MIN_ENTRIES}
     if len(expected) >= MIN_EVIDENCE_CELLS or (expected and not covered):
         gaps = sorted(expected - covered)
         share = len(gaps) / len(expected)

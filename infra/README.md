@@ -84,9 +84,16 @@ use (`Netherlands`, `India`, `Japan`, `Kenya`, …). After every Valhalla build,
 `valhalla_service`, no server, no network) and fails when the route's driving
 side differs from `DRIVING_SIDE`. When the centre is far from any road, it
 drives from the region's main places instead (`routing_probes.py`): up to
-three cities or towns from its search index, those with the most names
-first, each to the nearest other place, and only places inside the region's
-polygon (`OSM_CLIP_POLY`) or box. A region cut out of a bigger extract
+three cities or towns from its search index, those with the most OSM
+entries (streets, addresses, shops) within about 2 km first, then those
+with the most names, and only places inside the region's polygon
+(`OSM_CLIP_POLY`) or box. Each drive goes to the nearest other place on the
+same patch of mapped land (index entries on a ~550 m grid, touching cells
+joined), else to the farthest entry of that patch: a small island without a
+road or ferry link drives on itself (Wuqiu, off Taiwan, drove to the next
+islet until 2026-12-12 and failed the region). When the box's centre lies
+outside the region's polygon (a region of separate pieces), the centre drive
+starts in the middle of the polygon's largest piece. A region cut out of a bigger extract
 carries the capitals of its neighbours as members of the boundary relations
 the cut completes (Toronto and Ottawa in Quebec cut from the Canada
 extract), with no road near them; until 2026-12-05 the check drove from the
@@ -455,7 +462,7 @@ the script fails (in CI the region keeps its published files). Settings in
 | Check | Fails when | Setting |
 | --- | --- | --- |
 | Floors | Fewer search entries, road features, map tiles or routing tiles than the floor, or no routing tile at level 2 | `CHECK_MIN_SEARCH` (10), `CHECK_MIN_FEATURES` (0), `CHECK_MIN_MAP_TILES` (1), `CHECK_MIN_ROUTING_TILES` (1) |
-| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places but no OSM entry in the search index, or OSM places but no routing tile. Cells outside the polygon, and sea, are not counted | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
+| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places but no OSM entry in the search index, or OSM places but no routing tile. Entries outside the polygon, and sea, are not counted, so a region of separate pieces is judged on its pieces (catalog regions from openstreetmap.fr get their extract's polygon) | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
 | Size | With `PUBLISHED_MANIFEST` (CI downloads the live `packs.json`), a map, search, features or routing file more than 25 % smaller than the published one (files under 1 MB are not compared; a search index without Overture places is not compared) | `CHECK_MAX_SHRINK` (0.25), `CHECK_SHRINK_MIN_BYTES`; `PACK_ALLOW_SHRINK` (`1`, `all`, or region ids; the packs workflow's `allow_shrink` input) for a deliberate change |
 
 `clip-region.sh` also fails, and deletes the clip, when it has no nodes or

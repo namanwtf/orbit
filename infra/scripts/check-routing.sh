@@ -7,10 +7,13 @@
 #
 #   VALHALLA_DIR=<dir with valhalla.json + valhalla_tiles.tar> ./check-routing.sh REGION…
 #
-# The drives (routing_probes.py): from the centre of the region's box, and from
-# the region's main places in its search index (data/search/<id>.json), when
-# there is one: its best known cities and towns inside the region's polygon
-# (OSM_CLIP_POLY) or box, each to the nearest other place. Every drive from a
+# The drives (routing_probes.py): from the centre of the region's box (or of
+# the largest piece of its polygon, when the box's centre lies outside it), and
+# from the region's main places in its search index (data/search/<id>.json),
+# when there is one: its cities and towns with the most mapped streets inside
+# the region's polygon (OSM_CLIP_POLY) or box, each to the nearest other place
+# on the same patch of mapped land (an islet without a road link drives on
+# itself). Every drive from a
 # main place must route (ROUTING_CHECK=all, the default), on the expected side;
 # the drive from the box's centre must too when there is no main place to try,
 # and otherwise may fail (the centre of a country-sized box is often sea or

@@ -155,6 +155,65 @@ class PackCheckTest(unittest.TestCase):
         code, err = self.check("delhi-ncr", DELHI, "--poly", poly)
         self.assertEqual(code, 0, err)
 
+    # Dadra and Nagar Haveli and Daman and Diu: three enclaves (boxes round the pieces of
+    # openstreetmap.fr's polygon of the extract) in a box that is mostly Gujarat,
+    # Maharashtra and sea. The extract holds the enclaves; Overture's places cover the box.
+    DNH_BBOX = (70.85, 20.02, 73.24, 20.79)
+    DNH_PIECES = {"diu": (70.855, 20.68, 71.03, 20.765), "simbor": (71.125, 20.74, 71.175, 20.79),
+                  "daman": (72.8, 20.345, 72.92, 20.49), "dnh": (72.905, 20.025, 73.24, 20.385)}
+
+    def dnh_poly(self, pieces=None):
+        poly = os.path.join(self.d, "dnh.poly")
+        with open(poly, "w", encoding="utf-8") as f:
+            f.write("dnh\n")
+            for i, (w, s, e, n) in enumerate((pieces or self.DNH_PIECES).values(), 1):
+                f.write(f"{i}\n {w} {s}\n {e} {s}\n {e} {n}\n {w} {n}\n {w} {s}\nEND\n")
+            f.write("END\n")
+        return poly
+
+    def dnh_pack(self, osm_pieces):
+        land = [p for p in grid(self.DNH_BBOX, 0.02) if p[1] > 20.05 or p[0] > 72.7]  # Gujarat, Maharashtra
+        inside = [p for name in self.DNH_PIECES for p in grid(self.DNH_PIECES[name], 0.01)]
+        osm = [p for name in osm_pieces for p in grid(self.DNH_PIECES[name], 0.01)]
+        write_pack(self.d, "dnh", osm=osm, overture=land + inside)
+
+    def test_a_region_of_pieces_is_judged_on_its_pieces(self):
+        rid = "dnh"
+        self.dnh_pack(self.DNH_PIECES)
+        # By its box (the 2026-12-11 run: no polygon in its profile) most cells with places
+        # are other states: the check failed although nothing is missing.
+        code, err = self.check(rid, self.DNH_BBOX, "--max-gap", "0.5")
+        self.assertEqual(code, 1, err)
+        self.assertIn("of the region's cells with places have no OSM data (more than 50%)", err)
+        code, err = self.check(rid, self.DNH_BBOX, "--max-gap", "0.5", "--poly", self.dnh_poly())
+        self.assertEqual(code, 0, err)
+        self.assertIn("0 of them no OSM entry (0%)", err)
+
+    def test_a_missing_piece_still_fails(self):
+        # The extract without Dadra and Nagar Haveli, the biggest piece (71% of the cells
+        # with places): fails at the world catalog's limit.
+        self.dnh_pack(["diu", "simbor", "daman"])
+        code, err = self.check("dnh", self.DNH_BBOX, "--max-gap", "0.5", "--poly", self.dnh_poly())
+        self.assertEqual(code, 1, err)
+        self.assertIn("the OSM extract is missing part of the region, e.g. around 72.9", err)
+        # Without Daman and Diu (29%): more than the 25% of a hand-written profile.
+        self.dnh_pack(["dnh"])
+        code, err = self.check("dnh", self.DNH_BBOX, "--poly", self.dnh_poly())
+        self.assertEqual(code, 1, err)
+        self.assertIn("15 of them no OSM entry (29%)", err)
+        self.assertIn("e.g. around 70.8", err)
+
+    def test_pieces_smaller_than_a_cell_count(self):
+        # Four islets, each smaller than a coverage cell and off every cell's centre (which
+        # the check used to test): two have no OSM data, and that is still seen.
+        pieces = {f"islet{i}": (70.86 + 0.5 * i, 20.03, 70.87 + 0.5 * i, 20.04) for i in range(4)}
+        poly = self.dnh_poly(pieces)
+        pts = {k: grid(v, 0.004) for k, v in pieces.items()}
+        write_pack(self.d, "dnh", osm=pts["islet0"] + pts["islet1"], overture=[p for v in pts.values() for p in v])
+        code, err = self.check("dnh", self.DNH_BBOX, "--poly", poly)
+        self.assertEqual(code, 1, err)
+        self.assertIn("4 cells of 0.0678° have Overture places, 2 of them no OSM entry (50%)", err)
+
     def test_without_overture_rows_the_osm_gap_cannot_be_told(self):
         pts = [p for p in grid(DELHI, 0.04) if p[0] < 77.3]
         write_pack(self.d, "delhi-ncr", osm=pts, overture=[])
