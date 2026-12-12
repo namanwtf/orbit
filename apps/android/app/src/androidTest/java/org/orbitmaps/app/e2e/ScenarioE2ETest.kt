@@ -43,10 +43,14 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
+import org.orbitmaps.app.lanes.LaneDrawing
+import org.orbitmaps.app.lanes.LaneView
+import org.orbitmaps.app.lanes.ManeuverLanes
 import org.orbitmaps.app.map.BorderPrefs
 import org.orbitmaps.app.map.CategoryPinMarkers
 import org.orbitmaps.app.map.BorderView
 import org.orbitmaps.app.map.Borders
+import org.orbitmaps.app.map.LaneLayers
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapLook
 import org.orbitmaps.app.map.MapLooks
@@ -94,7 +98,10 @@ import java.util.regex.Pattern
  *  - [mapWorlds]: the gallery's Worlds group, then each world on the browse
  *    map at a city overview (zoom 12) and on the street (zoom 16), each frame
  *    checked by the world's layers and textures in the live style and by its
- *    colours on screen ([WorldOnScreen]); Auto is put back afterwards.
+ *    colours on screen ([WorldOnScreen]); Auto is put back afterwards;
+ *  - [signBoardOnMap]: guidance on fed GPS to Schiphol, the car stopped short
+ *    of the first junction whose destination sign the lane view draws, and
+ *    the signboard rendered there (read back from MapLibre), by day and night.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -107,7 +114,8 @@ import java.util.regex.Pattern
  *
  * Arguments (besides [E2eArgs]): `link` (geo: URI), `linkName` (the label the
  * card must show), `walkSeconds`, `reroute` (true/false), `start` ("lat,lon"
- * where the fed GPS starts for the reroute test).
+ * where the fed GPS starts for the reroute and signboard tests), `signLink`
+ * and `signLinkName` (the destination of the signboard test).
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
@@ -118,9 +126,10 @@ class ScenarioE2ETest {
 
     private val args = E2eArgs.fromInstrumentation()
     private val extra: Bundle = InstrumentationRegistry.getArguments()
-    private val link = extra.getString("link") ?: "geo:52.3600,4.8852?q=52.3600,4.8852(Rijksmuseum)"
-    private val linkName = extra.getString("linkName") ?: "Rijksmuseum"
-    private val linkPoint: LngLat = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(link)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
+    // The place a scenario routes to; [signBoardOnMap] picks another (JUnit makes one instance per test).
+    private var link = extra.getString("link") ?: "geo:52.3600,4.8852?q=52.3600,4.8852(Rijksmuseum)"
+    private var linkName = extra.getString("linkName") ?: "Rijksmuseum"
+    private val linkPoint: LngLat get() = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(link)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
         ?: LngLat(4.8852, 52.3600)
     private val walkSeconds = extra.getString("walkSeconds")?.toIntOrNull() ?: 20
 
@@ -1033,6 +1042,137 @@ class ScenarioE2ETest {
     // ---- Shared steps -------------------------------------------------------------
 
     /** Runs [block], keeps the screen and view tree on failure, writes metrics-<test>.json and fails on any failed check. */
+    // ---- 6. Signboard ------------------------------------------------------------
+
+    /**
+     * The direction signboard the map draws at a signed junction (map/LaneLayers SIGN, its panel from
+     * map/SignPanel): guidance on fed GPS from Centraal to the first of [SIGN_DESTINATIONS] inside the
+     * test region whose route has a maneuver the lane view draws a signboard for (OSM destination tags:
+     * the A10 exits on the way to Schiphol in the full Amsterdam pack; the S-roads' signs at Westerpark
+     * and Wibautstraat in the small centre clip CI builds when packs-latest has no Amsterdam). The car is
+     * driven along the route and stopped [SIGN_STOP_BEFORE_M] short of that maneuver; then the board must
+     * be rendered on screen (read back from MapLibre), by day and, after the theme changes (a style
+     * reload, so the panels are added again), by night. Skipped, with a note, when no route to those
+     * places has such a sign.
+     */
+    @Test
+    fun signBoardOnMap() {
+        var found = false
+        scenario {
+            val region = ensureRegion()
+            report.step("mock gps") {
+                val g = MockGps(Device.instrumentation.targetContext)
+                gps = g
+                val err = g.start(TestFix(start, null, 0.0))
+                report.check("app", "test GPS provider", err == null, err ?: "on", "on", "LocationManager test provider for \"gps\"")
+                if (err != null) throw StepFailed("GPS fixes cannot be fed: $err")
+            }
+            val candidates = (extra.getString("signLink")?.let { listOf(it to (extra.getString("signLinkName") ?: "Destination")) } ?: SIGN_DESTINATIONS)
+                .filter { (l, _) -> inBbox(region.pack.bbox, pointOf(l)) }
+            report.metric("sign_candidates", candidates.joinToString(" / ") { it.second })
+            for ((l, n) in candidates) {
+                link = l
+                linkName = n
+                openLink()
+                placeCard(screenshot = false)
+                routeOptions(screenshot = false, fixNear = start)
+                val r = model().routing.value
+                val chosen = r.routes.getOrNull(r.selected) ?: continue
+                val signed = signedManeuvers(chosen)
+                report.metric("sign_probe_" + n.lowercase(Locale.ROOT).replace(' ', '_'), signed.ifEmpty { "no signboard on the route (${(chosen.length / 100).toInt() / 10.0} km)" })
+                if (signed.isNotEmpty()) {
+                    found = true
+                    break
+                }
+            }
+            if (!found) {
+                report.note("no route from Centraal to ${candidates.joinToString(", ") { it.second }} has a junction whose destination sign the map draws: no signboard to show in this test region")
+                return@scenario
+            }
+
+            lateinit var line: List<LngLat>
+            lateinit var target: ManeuverLanes
+            report.step("start guidance") {
+                val mm = model()
+                val chosen = mm.routing.value.let { it.routes.getOrNull(it.selected) } ?: throw StepFailed("no route selected")
+                val first = chosen.line.first()
+                val heading = if (chosen.line.size > 1) bearing(first, chosen.line[1]) else null
+                gps!!.follow(listOf(TestFix(first, heading, 0.0)))
+                Thread.sleep(2_000)
+                s.click(By.text("Start"), "Start (guidance on GPS)")
+                s.need(By.descStartsWith("In "), 45_000, "the turn card")
+                val route = mm.nav.value.route ?: throw StepFailed("no route being navigated")
+                line = route.line
+                // The maneuvers whose lane view draws a signboard, as MainScreen builds it.
+                val view = LaneView.of(route)
+                val signed = view.maneuvers.indices.filter { i -> view.maneuvers[i]?.sign != null && view.geoJson(i, LaneDrawing()).contains("\"k\":\"sign\"") }
+                report.metric("sign_maneuvers", signedManeuvers(route))
+                report.check("app", "a junction on the route to $linkName has a signboard", signed.isNotEmpty(), signed.size, "≥ 1", "destination signs (OSM destination tags via the route's steps)")
+                if (signed.isEmpty()) throw StepFailed("no maneuver on the guided route to $linkName carries a destination sign the map can draw")
+                target = view.maneuvers[signed.first()]!!
+            }
+
+            report.step("drive to the junction") {
+                val mm = model()
+                val stopAt = (target.along - SIGN_STOP_BEFORE_M).coerceAtLeast(0.0)
+                val fixes = OffRoute.along(line, 0.0, stopAt, SIGN_DRIVE_MPS)
+                report.metric("sign_drive", "${fixes.size} fixes to ${stopAt.toInt()} m along the route")
+                gps!!.follow(fixes)
+                Device.waitFor(fixes.size * 1_000L + 30_000, 1_000) { gps!!.remaining() == 0 }
+                // Standing still: the follow camera at its stopped zoom (18, more near a maneuver).
+                Device.waitFor(20_000, 250) { mm.nav.value.speed < 0.5 }
+                Thread.sleep(3_000)
+                val hud = mm.nav.value.hud
+                report.metric("sign_stop_travelled_m", hud?.travelled?.toInt())
+                report.check("app", "on the route short of the junction", hud != null && !hud.offRoute, hud?.let { if (it.offRoute) "off route" else "on route, ${it.distanceToNext.toInt()} m to the maneuver" } ?: "no HUD", "on route")
+            }
+
+            report.step("signboard by day") { signBoardShot("signboard-day", "day") }
+
+            report.step("signboard by night") {
+                app.settings.update { it.copy(theme = ThemeMode.NIGHT) }
+                val f = s.frames
+                val dark = f != null && Device.waitFor(60_000, 500) { StyleTheme.backgroundLuminance(f)?.let { it <= 0.3 } == true }
+                report.check("ui", "night map for the signboard", dark, dark, "true", "the live style's background luminance ≤ 0.3")
+                signBoardShot("signboard-night", "night")
+            }
+
+            endNavigation()
+        }
+        assumeTrue("no junction with a destination sign on the routes tried in this test region", found)
+    }
+
+    private fun pointOf(geo: String): LngLat = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(geo)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
+        ?: LngLat(0.0, 0.0)
+
+    /** The maneuvers of [route] whose lane view draws a signboard, described ("" for none). */
+    private fun signedManeuvers(route: org.orbitmaps.app.nav.RouteInfo): String {
+        val view = LaneView.of(route)
+        return view.maneuvers.indices.filter { i -> view.maneuvers[i]?.sign != null && view.geoJson(i, LaneDrawing()).contains("\"k\":\"sign\"") }
+            .joinToString(" / ") { i -> view.maneuvers[i]!!.let { "step $i at ${it.along.toInt()} m: ${it.sign}" } }
+    }
+
+    /** Waits for the signboard to be rendered on screen (read back from MapLibre), then takes a screenshot. */
+    private fun signBoardShot(shot: String, theme: String) {
+        var zoom = 0.0
+        var texts = emptyList<String>()
+        val drawn = Device.waitFor(30_000, 500) {
+            Device.instrumentation.runOnMainSync {
+                val f = s.frames ?: return@runOnMainSync
+                val map = f.map ?: return@runOnMainSync
+                zoom = map.cameraPosition.zoom
+                val box = RectF(0f, 0f, f.view.width.toFloat(), f.view.height.toFloat())
+                texts = runCatching { map.queryRenderedFeatures(box, LaneLayers.SIGN) }.getOrDefault(emptyList())
+                    .mapNotNull { runCatching { it.getStringProperty("text") }.getOrNull()?.replace('\n', '/') }
+            }
+            texts.isNotEmpty()
+        }
+        report.metric("signboard_${theme}_zoom", String.format(Locale.ROOT, "%.2f", zoom))
+        report.check("ui", "signboard drawn on the map ($theme)", drawn, texts.joinToString(" | ").ifEmpty { "none rendered" }, "the SIGN layer rendered on screen")
+        Thread.sleep(1_500)
+        s.screenshot(shot, "The direction signboard at the junction ahead, $theme map: ${texts.joinToString(" | ")}")
+    }
+
     private fun scenario(block: () -> Unit) {
         try {
             block()
@@ -1287,6 +1427,28 @@ class ScenarioE2ETest {
     }
 
     private companion object {
+        /**
+         * Where the signboard test stops the car: this far short of the signed maneuver. Inside the lane
+         * view's window (LaneView.SHOW_FAST_M), and near enough for the stopped camera (zoom 18 and more)
+         * to show the board, which stands at the gore just past the maneuver.
+         */
+        const val SIGN_STOP_BEFORE_M = 130.0
+
+        /** The signboard test's fed GPS speed along the route: about 110 km/h, a few minutes to the A10. */
+        const val SIGN_DRIVE_MPS = 30.0
+
+        /**
+         * Where the signboard test routes from Centraal, tried in order (those inside the test region):
+         * Schiphol over the A10 (exit signs, full Amsterdam pack); then two places in the centre clip just
+         * past ways with OSM destination signs: Nieuwe Hemweg off Spaarndammerdijk at Westerpark
+         * ("Haarlem; Utrecht; Rotterdam", "Zaanstad", S102) and Amstelstation down Wibautstraat (A10).
+         */
+        val SIGN_DESTINATIONS = listOf(
+            "geo:52.3105,4.7683?q=52.3105,4.7683(Schiphol)" to "Schiphol",
+            "geo:52.3946,4.8630?q=52.3946,4.8630(Nieuwe Hemweg)" to "Nieuwe Hemweg",
+            "geo:52.3467,4.9178?q=52.3467,4.9178(Amstelstation)" to "Amstelstation",
+        )
+
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
 
