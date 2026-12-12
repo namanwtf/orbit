@@ -143,14 +143,13 @@ class MainActivity : ComponentActivity() {
             val themeHold = remember { ThemeHold() }
             val uiTheme = ThemeSwitch.ui(theme, themeHold.held)
             val isNight = ThemeSwitch.isNight(theme, themeHold.held)
-            // While guiding, the dark turn card is behind the status bar: light icons by day too (ui/TurnCardBar).
-            val cardUnderBar = TurnCardBar.underStatusBar(nav.active, nav.arrived, screen == Screen.MAP, inPip)
-            LaunchedEffect(isNight, cardUnderBar) {
+            // While guiding, the turn card behind the status bar is light glass by day, dark at night (ui/TurnCardBar).
+            LaunchedEffect(isNight) {
                 val bars = if (isNight) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 // Dark icons over a light map, light icons over a dark one.
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = TurnCardBar.darkIcons(isNight, cardUnderBar)
+                    isAppearanceLightStatusBars = TurnCardBar.darkIcons(isNight)
                     isAppearanceLightNavigationBars = !isNight
                 }
             }

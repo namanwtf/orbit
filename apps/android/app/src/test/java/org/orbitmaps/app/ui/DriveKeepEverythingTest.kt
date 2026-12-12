@@ -164,9 +164,13 @@ class DriveKeepEverythingTest {
 
     @Test
     fun theNotesThatDoNotFitWaitTheFurthestFirstAndNeverThePill() {
-        assertEquals(3, NoteStack.fit(pillHeight = 72, noteHeights = listOf(36, 36, 36), room = 300, gap = 6))
-        assertEquals(2, NoteStack.fit(pillHeight = 72, noteHeights = listOf(36, 36, 36), room = 160, gap = 6))
-        assertEquals(0, NoteStack.fit(pillHeight = 72, noteHeights = listOf(36), room = 100, gap = 6))
+        // Under the pill, nearest first; beside it once the room under it runs out (no room beside here).
+        fun shown(room: Float) = SpeedCorner.place(0f, 0f, 72f, 72f, List(3) { 200f to 36f }, room, 210f, emptyList(), 8f, 6f)
+        assertEquals(3, shown(300f).notes.size)
+        assertEquals(2, shown(160f).notes.size)
+        val tight = shown(100f)
+        assertEquals(0, tight.notes.size)
+        assertEquals("the pill stays, whole", 1f, tight.scale, 0f)
     }
 
     // ---- The current road ----------------------------------------------------------------------
@@ -209,16 +213,17 @@ class DriveKeepEverythingTest {
         val layout = HudLayout(1f)
         // Four buttons while following (overview, search, compass, sound), five once panned (re-center).
         for ((w, h) in listOf(360f to 640f, 393f to 803f, 411f to 843f, 803f to 393f)) for (buttonsH in listOf(222f, 280f)) {
-            val cornerW = layout.roadLimitMaxWidth(w, h, 48f).coerceAtMost(260f)
-            // The speed pill with the over-limit rows and a note above it.
-            val f = layout.frame(w, h, 132f, 110f, 0f, 0f, 48f, buttonsH, cornerW, 160f)
+            val cornerW = layout.cornerMaxWidth(w, h, 48f).coerceAtMost(260f)
+            // The speed pill with the over-limit rows (about 265 dp), and a note under it.
+            val f = layout.frame(w, h, 132f, 110f, 76f, 265f, 48f, buttonsH, notes = listOf(cornerW to 40f))
             val rail = f.rail
             assertNotNull("rail on ${w}x$h", rail)
             val buttons = f.buttons
             assertNotNull("buttons on ${w}x$h", buttons)
             assertEquals("buttons beside the rail on ${w}x$h", rail!!.x - layout.gap, buttons!!.right, 0.01f)
-            assertNotNull("speed corner on ${w}x$h", f.roadLimit)
-            if (!f.landscape) assertTrue("the corner is at least 240 dp wide on ${w}x$h", cornerW >= 240f)
+            assertNotNull("speed pill on ${w}x$h", f.speed)
+            assertEquals("top-left on ${w}x$h", if (f.landscape) f.free.x else layout.margin, f.speed!!.x, 0.01f)
+            if (!f.landscape) assertTrue("the notes may be at least 240 dp wide on ${w}x$h", cornerW >= 240f)
             val slots = f.slots
             for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))
             for (i in slots.indices) for (j in i + 1 until slots.size) assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h", slots[i].overlaps(slots[j]))

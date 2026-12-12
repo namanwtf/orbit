@@ -115,18 +115,93 @@ class OrbitContrastTest {
     }
 
     /**
-     * The turn card is dark glass over either map (TurnCardInk.glass): the light night glass over the
-     * night map is in [checks]; here the denser night glass over the bright day map, with the card's
-     * quietest text (night muted) and its body text.
+     * Everything the turn card, its junction picture and lane row draw, over the card's own glass
+     * (TurnCardInk.glass) composited on every area colour of its map and on the route line under it
+     * (at night the brightest thing under the card); the satellite panel's inks over the panel's own
+     * frosted fill (OrbitColors.glassSolid, as Frosted draws it in the moving HUD). The same thresholds
+     * for night and day: 4.5:1 for text, 3:1 for the arrows, the route and the bar.
      */
+    private fun turnCardChecks(c: OrbitColors, map: List<Color>): List<Check> {
+        val g = org.orbitmaps.app.ui.GlassInks.of(c.night)
+        val glass = org.orbitmaps.app.ui.TurnCardInk.glass(c)
+        val route = Color(0xFF000000.toInt() or if (c.night) org.orbitmaps.app.map.RouteInk.NIGHT else org.orbitmaps.app.map.RouteInk.DAY)
+        val backs = (map + route).map { Contrast.stack(listOf(it, glass)) }
+        val panel = (map + route).map { Contrast.stack(listOf(it, c.glassSolid)) }
+        val out = ArrayList<Check>()
+        fun worst(what: String, fg: Color, min: Double, on: List<Color>) {
+            out += Check(what, on.minOf { Contrast.of(fg, it) }, min)
+        }
+        fun on(layer: Color) = backs.map { Contrast.over(layer, it) }
+        // Texts on the glass: the distance and road, the verb and "Then", the unit and landmark, the GPS line.
+        worst("card ink", g.ink, Contrast.TEXT, backs)
+        worst("card ink2", g.ink2, Contrast.TEXT, backs)
+        worst("card muted", g.muted, Contrast.TEXT, backs)
+        worst("card gps line", g.gps, Contrast.TEXT, backs)
+        // The arrow and the "Then" glyph.
+        worst("card arrow", g.ink, Contrast.GRAPHIC, backs)
+        worst("card then glyph", g.ink2, Contrast.GRAPHIC, backs)
+        // The service-area notice's pill; the satellite chip, closed and open.
+        worst("ink on pill", g.ink, Contrast.TEXT, on(g.pill))
+        worst("satellite chip count", g.chipOnInk, Contrast.TEXT, on(g.chip))
+        worst("satellite chip count (open)", g.chipOnInk, Contrast.TEXT, on(g.chipOn))
+        // The satellite panel on its own fill: texts (also under the blue glow), the close pill, the
+        // "Simulated" tag and the NavIC count.
+        fun onPanel(layer: Color) = panel.map { Contrast.over(layer, it) }
+        for ((what, fg) in listOf("ink" to g.ink, "ink2" to g.ink2, "muted" to g.muted)) {
+            worst("panel $what", fg, Contrast.TEXT, panel)
+            worst("panel $what on glow", fg, Contrast.TEXT, onPanel(g.glow))
+        }
+        worst("panel close pill", g.ink2, Contrast.TEXT, onPanel(g.pill))
+        worst("panel simulated tag", g.simulatedInk, Contrast.TEXT, onPanel(g.simulated))
+        worst("panel navic count", g.chipOnInk, Contrast.TEXT, onPanel(g.glow))
+        // The junction picture's well: its label, the route on the well and on a road.
+        val well = backs.map { Contrast.over(g.well, Contrast.over(org.orbitmaps.app.ui.TurnCardInk.wellBase(c), it)) }
+        worst("junction label on well", g.muted, Contrast.TEXT, well)
+        worst("junction route on well", g.route, Contrast.GRAPHIC, well)
+        worst("junction route on road", g.route, Contrast.GRAPHIC, well.map { Contrast.over(g.road, it) })
+        worst("reroute glyph", g.route, Contrast.GRAPHIC, backs)
+        // The lane row: the lane to take on its chip (and an estimated lane's softer chip), the others on inset cells.
+        worst("lane arrow on its chip", g.laneArrow, Contrast.GRAPHIC, on(g.laneChip))
+        val soft = g.laneChip.copy(alpha = g.laneChip.alpha * org.orbitmaps.app.ui.LaneEstimateStyle.CHIP_ALPHA)
+        worst("lane arrow on estimated chip", g.laneArrow, Contrast.GRAPHIC, on(soft))
+        worst("other lane arrow on inset", c.muted, Contrast.GRAPHIC, backs.map { Contrast.over(c.inset, Contrast.over(c.inset, it)) })
+        // The countdown bar's fill against its track.
+        worst("countdown fill on track", g.barFill, Contrast.GRAPHIC, on(g.barTrack))
+        return out
+    }
+
     @Test
-    fun turnCardGlassOverTheDayMapKeepsItsText() {
+    fun turnCardInksMeetWcagAaOverTheirGlassInDayAndNight() {
+        val failures = report("night card", turnCardChecks(NightColors, mapColours(true))) +
+            report("night saver card", turnCardChecks(NightColors.saver(), mapColours(true))) +
+            report("day card", turnCardChecks(DayColors, mapColours(false))) +
+            report("day saver card", turnCardChecks(DayColors.saver(), mapColours(false)))
+        assertEquals(failures.joinToString("\n"), 0, failures.size)
+    }
+
+    @Test
+    fun turnCardGlassOverTheNightMapAndTheRouteKeepsItsText() {
         val n = NightColors
-        val backs = mapColours(night = false).map { Contrast.stack(listOf(it, n.glassSolid)) }
+        val glass = org.orbitmaps.app.ui.TurnCardInk.glass(n)
+        // The night map's own colours and the night route line, the brightest thing under the card.
+        val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
+        val backs = (mapColours(night = true) + route).map { Contrast.stack(listOf(it, glass)) }
         for ((what, fg) in listOf("text" to n.text, "muted" to n.muted, "white" to white)) {
             val r = backs.minOf { Contrast.of(fg, it) }
-            assertTrue("night $what on the turn card over the day map: $r", r >= Contrast.TEXT)
+            assertTrue("night $what on the turn card over the night map and route: $r", r >= Contrast.TEXT)
         }
+    }
+
+    @Test
+    fun theDayCardIsLightGlassOverTheDayMap() {
+        val d = DayColors
+        val backs = mapColours(night = false).map { Contrast.stack(listOf(it, org.orbitmaps.app.ui.TurnCardInk.glass(d))) }
+        // Light: every composite is brighter than the darkest day ink by far, and the day text keeps its contrast.
+        for ((what, fg) in listOf("text" to d.text, "muted" to d.muted)) {
+            val r = backs.minOf { Contrast.of(fg, it) }
+            assertTrue("day $what on the day turn card: $r", r >= Contrast.TEXT)
+        }
+        assertTrue(backs.all { Contrast.luminance(it) > 0.7 })
     }
 
     private fun report(name: String, checks: List<Check>): List<String> {
