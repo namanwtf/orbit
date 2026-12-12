@@ -35,9 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
@@ -56,6 +58,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.ServiceReminders
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.search.categories.SearchCategory
+import org.orbitmaps.app.stops.AheadStop
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
@@ -121,12 +124,36 @@ object HighwayText {
         append("Show highway ahead")
     }
 
+    /** The name a place ahead goes by as a stop: a service area's or a station's (toll gates are passed, not stopped at). */
+    fun placeName(stop: HighwayStop): String = if (stop.isService) serviceName(stop.feature) else stationName(stop)
+
+    /** Places on the list that can be tapped to add as a stop: service areas, petrol and charging stations. */
+    fun canStop(stop: HighwayStop): Boolean = stop.isService || stop.isPetrol
+
     /** The reminder line shown in the turn card: "Helong Service Area in 2.0 km", "Helong Service Area: exit in 500 m". */
     fun notice(p: ServiceReminders.Prompt, units: Units): String = when (p.stage) {
         ServiceReminders.Stage.APPROACH -> "${ServiceReminders.name(p.feature)} in ${units.roadDistance(p.distanceM)}"
         ServiceReminders.Stage.EXIT -> "${ServiceReminders.name(p.feature)}: exit in ${units.distance(p.distanceM)}"
     }
 }
+
+/**
+ * What lies ahead on the motorway for [route] at [travelled] (features/HighwayAhead). Debug builds
+ * take the stretch and places the end-to-end test lays on the route instead, when it lays some
+ * (features/HighwaySeam: only those, so the pack's own stations cannot come first); release builds
+ * never read it.
+ */
+internal fun highwayAheadOf(route: org.orbitmaps.app.nav.RouteInfo, features: List<org.orbitmaps.app.features.RouteFeature>, travelled: Double): HighwayAhead? {
+    val seam = if (org.orbitmaps.app.BuildConfig.DEBUG) org.orbitmaps.app.features.HighwaySeam.lay?.invoke(route.line, route.cum) else null
+    if (seam == null) return HighwayAhead.of(route.highway, features, travelled)
+    return HighwayAhead.of(seam.profile, seam.features.sortedBy { it.at }, travelled)
+}
+
+/**
+ * The highway sheet's surface: the theme's solid panel, as Orbit's dialogs and the "End navigation?"
+ * card over the drive screen, so neither the turn card nor the map reads through it.
+ */
+internal fun highwaySheetFill(c: org.orbitmaps.app.ui.theme.OrbitColors): Color = c.panelSolid
 
 /** Service-area green and toll blue, as light tints on the frosted panels (text stays [OrbitColors.text]). */
 @Composable
@@ -162,7 +189,16 @@ fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
  * exist are drawn; with none, nothing. Tap for the [HighwaySheet].
  */
 @Composable
-fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: () -> Unit, modifier: Modifier = Modifier, note: String? = null) {
+fun HighwayCard(
+    state: HighwayAhead,
+    travelled: Double,
+    units: Units,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    note: String? = null,
+    /** A tap on the service area or station shown: the add-as-stop choice (the toll gate and note still open the sheet). */
+    onPlace: ((HighwayStop) -> Unit)? = null,
+) {
     val c = LocalOrbitColors.current
     val service = state.nextService(travelled)
     val toll = state.nextToll(travelled)
@@ -177,7 +213,7 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
                 .semantics { contentDescription = said },
         ) {
             if (service != null) {
-                Column(Modifier.fillMaxWidth().background(serviceTint()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Column(Modifier.fillMaxWidth().background(serviceTint()).placeTap(service, travelled, units, onPlace).padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val amenities = service.info.amenities
                     // Packs built before amenities were indexed have none: no empty row then.
                     if (amenities.isNotEmpty()) {
@@ -192,7 +228,7 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
                 }
             }
             if (petrol != null) {
-                Column(Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Column(Modifier.fillMaxWidth().background(stationTint()).placeTap(petrol, travelled, units, onPlace).padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AmenityIcon(if (petrol.isFuel) Amenity.FUEL else Amenity.CHARGING, c.text, 16.dp)
                         Spacer(Modifier.width(6.dp))
@@ -231,6 +267,24 @@ fun HighwayCard(state: HighwayAhead, travelled: Double, units: Units, onOpen: ()
 }
 
 /**
+ * A place on the HUD card as its own 48 dp button: the add-as-stop choice, with its own TalkBack
+ * words ("Indraprastha CNG station, 4.8 kilometres, fuel station"). Without [onPlace], nothing changes.
+ */
+private fun Modifier.placeTap(stop: HighwayStop, travelled: Double, units: Units, onPlace: ((HighwayStop) -> Unit)?): Modifier {
+    if (onPlace == null || !HighwayText.canStop(stop)) return this
+    val d = stop.at - travelled
+    val said = if (stop.isService) HighwayText.serviceCard(stop, d, units, reminded = null) else HighwayText.stationCard(stop, d, units)
+    return this
+        .heightIn(min = MinTouch)
+        .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }
+        .clearAndSetSemantics {
+            contentDescription = said
+            role = Role.Button
+            onClick(AheadStop.ACTION) { onPlace(stop); true }
+        }
+}
+
+/**
  * "10.5 km" with the number large; capped at 1.5× with large text so the card stays a card. The unit
  * goes under the number when the card is too narrow for both on one line (beside the car's ring).
  */
@@ -260,6 +314,8 @@ fun HighwaySheet(
     reminded: Set<RoadFeature>,
     onRemind: (RoadFeature, Boolean) -> Unit,
     onClose: () -> Unit,
+    /** A tap on a service area or station row: the add-as-stop choice. */
+    onPlace: ((HighwayStop) -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
     BackHandler(onBack = onClose)
@@ -286,6 +342,7 @@ fun HighwaySheet(
                     // Taps on the sheet itself must not reach the scrim.
                     .pointerInput(Unit) { detectTapGestures { } },
                 RoundedCornerShape(22.dp),
+                tint = highwaySheetFill(c),
             ) {
                 Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -315,9 +372,9 @@ fun HighwaySheet(
                             when {
                                 stop.isService -> {
                                     val on = stop.feature in reminded
-                                    ServiceRow(stop, stop.at - travelled, units, on) { onRemind(stop.feature, !on) }
+                                    ServiceRow(stop, stop.at - travelled, units, on, onPlace?.let { { it(stop) } }) { onRemind(stop.feature, !on) }
                                 }
-                                stop.isPetrol -> StationRow(stop, stop.at - travelled, units)
+                                stop.isPetrol -> StationRow(stop, stop.at - travelled, units, onPlace?.let { { it(stop) } })
                                 else -> TollRow(stop, stop.at - travelled, units)
                             }
                         }
@@ -349,20 +406,32 @@ private fun SheetStat(value: String, label: String, modifier: Modifier) {
     }
 }
 
-/** One service area: one TalkBack item, whose action toggles the reminder. */
+/**
+ * One service area: one TalkBack item. With [onOpen] a tap on the row opens the add-as-stop choice
+ * (its "Add stop" chip says so) and the reminder is the chip's tap and a TalkBack action; without
+ * it, the item's action toggles the reminder.
+ */
 @Composable
-private fun ServiceRow(stop: HighwayStop, distanceM: Double, units: Units, reminded: Boolean, onToggle: () -> Unit) {
+private fun ServiceRow(stop: HighwayStop, distanceM: Double, units: Units, reminded: Boolean, onOpen: (() -> Unit)?, onToggle: () -> Unit) {
     val c = LocalOrbitColors.current
     val said = HighwayText.serviceCard(stop, distanceM, units, reminded)
+    val remindLabel = if (reminded) "Turn the reminder off" else "Remind me"
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(serviceTint())
+            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = AheadStop.ACTION, onClick = onOpen) else Modifier)
             .clearAndSetSemantics {
                 contentDescription = said
                 role = Role.Button
-                onClick(if (reminded) "Turn the reminder off" else "Remind me") { onToggle(); true }
+                if (onOpen != null) {
+                    onClick(AheadStop.ACTION) { onOpen(); true }
+                    customActions = listOf(CustomAccessibilityAction(remindLabel) { onToggle(); true })
+                } else {
+                    onClick(remindLabel) { onToggle(); true }
+                }
             }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -379,6 +448,10 @@ private fun ServiceRow(stop: HighwayStop, distanceM: Double, units: Units, remin
             HighwayText.brands(stop)?.let {
                 Spacer(Modifier.height(4.dp))
                 Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (onOpen != null) {
+                Spacer(Modifier.height(6.dp))
+                AddStopChip()
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -427,9 +500,12 @@ private fun TollRow(stop: HighwayStop, distanceM: Double, units: Units) {
     }
 }
 
-/** A petrol or charging station by the road: its icon, name (and brand) and distance. */
+/**
+ * A petrol or charging station by the road: its icon, name (and brand) and distance. With [onOpen]
+ * the row is a button for the add-as-stop choice, with an "Add stop" chip under the distance.
+ */
 @Composable
-private fun StationRow(stop: HighwayStop, distanceM: Double, units: Units) {
+private fun StationRow(stop: HighwayStop, distanceM: Double, units: Units, onOpen: (() -> Unit)? = null) {
     val c = LocalOrbitColors.current
     val said = HighwayText.stationCard(stop, distanceM, units)
     Row(
@@ -438,7 +514,14 @@ private fun StationRow(stop: HighwayStop, distanceM: Double, units: Units) {
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(stationTint())
-            .clearAndSetSemantics { contentDescription = said }
+            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = AheadStop.ACTION, onClick = onOpen) else Modifier)
+            .clearAndSetSemantics {
+                contentDescription = said
+                if (onOpen != null) {
+                    role = Role.Button
+                    onClick(AheadStop.ACTION) { onOpen(); true }
+                }
+            }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -451,6 +534,12 @@ private fun StationRow(stop: HighwayStop, distanceM: Double, units: Units) {
             }
         }
         Spacer(Modifier.width(10.dp))
-        BigDistance(units, distanceM, 20f)
+        Column(horizontalAlignment = Alignment.End) {
+            BigDistance(units, distanceM, 20f)
+            if (onOpen != null) {
+                Spacer(Modifier.height(4.dp))
+                AddStopChip()
+            }
+        }
     }
 }

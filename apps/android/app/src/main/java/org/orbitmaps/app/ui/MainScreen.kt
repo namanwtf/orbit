@@ -789,6 +789,20 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 cameraBearing = camBearing,
                 northUp = northUp,
                 onCompass = onCompass,
+                // A place on the road ahead: the car and the place in view, in free look (Recenter follows again).
+                onShowPlace = { p ->
+                    overview = false
+                    following = false
+                    c?.let { m ->
+                        val car = nav.hud?.position
+                        if (car == null) {
+                            m.flyTo(p, 15.0, ReduceMotion.cameraMs(600, still))
+                        } else {
+                            val pad = overviewPadding(hudGeometry, m.view.width.toFloat(), m.view.height.toFloat(), with(density) { 48.dp.toPx() })
+                            m.fit(listOf(car, p), pad, ReduceMotion.fitMs(700, still))
+                        }
+                    }
+                },
             )
             // "Download this area": over a spot the fix is in that no downloaded region covers, so the
             // owner driving in Noida gets the prompt (and an honest line on an otherwise blank map)

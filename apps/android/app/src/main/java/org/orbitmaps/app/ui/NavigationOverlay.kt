@@ -113,6 +113,8 @@ fun NavigationOverlay(
     northUp: Boolean = false,
     /** A tap on the compass button: reset the map orientation (ui/CompassReset, wired in MainScreen). */
     onCompass: () -> Unit = {},
+    /** "Show on map" for a place on the road ahead: the map leaves the follow to show it (Recenter comes back). */
+    onShowPlace: ((org.orbitmaps.app.geo.LngLat) -> Unit)? = null,
 ) {
     val shareContext = androidx.compose.ui.platform.LocalContext.current
     val nav by vm.nav.collectAsStateWithLifecycle()
@@ -301,7 +303,7 @@ fun NavigationOverlay(
     // is rebuilt every 50 m of driving or on a new route, not per fix; distances use the fix.
     val bucket = hud?.let { HighwayAhead.bucket(it.travelled) }
     val highway = remember(route, features, bucket) {
-        if (hud != null && route != null) HighwayAhead.of(route.highway, features, hud.travelled) else null
+        if (hud != null && route != null) highwayAheadOf(route, features, hud.travelled) else null
     }
     // Electric car: the next charging station when it is the last one in range (ev/ChargingPlan), a line on the
     // highway card. Worked out with the highway list (same 50 m bucket, new route), never on a timer of its own.
@@ -316,6 +318,9 @@ fun NavigationOverlay(
     var highwaySheet by remember { mutableStateOf(false) }
     LaunchedEffect(highway == null) { if (highway == null) highwaySheet = false }
     val reminded by vm.reminded.collectAsStateWithLifecycle()
+    // "Add as stop" for a place in the highway sheet or on its card (stops/AheadStops, ui/AheadStopUi).
+    val aheadChoice by vm.aheadStops.choice.collectAsStateWithLifecycle()
+    val aheadUndo by vm.aheadStops.undo.collectAsStateWithLifecycle()
     val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
@@ -384,6 +389,8 @@ fun NavigationOverlay(
         pill = {
           // The road being driven, in a small pill centred just above the trip bar (ui/RoadNamePill).
           Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // "Stop added: …" with Undo (ui/AheadStopUi), in this column so the HUD makes room for it.
+            aheadUndo?.let { u -> AheadUndoChip(u, onUndo = vm.aheadStops::undoAdd, onGone = vm.aheadStops::dismissUndo, modifier = Modifier.hudOrder(HudOrder.PILL)) }
             RoadNamePill(hud?.road, Modifier.hudOrder(HudOrder.ROAD_LIMIT))
             if (overview) {
                 OverviewSheet(
@@ -456,7 +463,10 @@ fun NavigationOverlay(
         // Bottom-left above the trip bar: services, fuel and tolls ahead on the motorway, kept off the car and its ring.
         callout = {
             if (highway != null && hud != null) {
-                HighwayCard(highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.hudOrder(HudOrder.ALERTS), note = evNote)
+                HighwayCard(
+                    highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.hudOrder(HudOrder.ALERTS), note = evNote,
+                    onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
+                )
             }
         },
         buttons = {
@@ -513,7 +523,38 @@ fun NavigationOverlay(
     }
 
     if (highwaySheet && highway != null && hud != null && !confirmEnd) {
-        HighwaySheet(highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false })
+        HighwaySheet(
+            highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false },
+            onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = false) },
+        )
+    }
+
+    val choice = aheadChoice
+    if (choice != null && !confirmEnd) {
+        AheadStopChoice(
+            choice,
+            units,
+            onAdd = {
+                highwaySheet = false
+                vm.aheadStops.add()
+            },
+            onShowOnMap = onShowPlace?.let { show ->
+                {
+                    vm.aheadStops.close()
+                    highwaySheet = false
+                    show(choice.place.position)
+                }
+            },
+            onAllAhead = if (choice.fromCard && highway != null) {
+                {
+                    vm.aheadStops.close()
+                    highwaySheet = true
+                }
+            } else {
+                null
+            },
+            onCancel = vm.aheadStops::close,
+        )
     }
 
     if (confirmEnd) EndConfirm(onEnd = vm::stopNavigation, onKeepGoing = vm::keepNavigating)
