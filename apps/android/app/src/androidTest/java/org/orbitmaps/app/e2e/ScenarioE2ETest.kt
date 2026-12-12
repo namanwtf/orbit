@@ -1035,8 +1035,8 @@ class ScenarioE2ETest {
 
     /**
      * The 3D map where it read flat or blocky: the tilted city, a flyover deck from the side, a
-     * drive over Piet Heinkade's bridge (the route on the deck, the car lifted with it) and one
-     * under decks (in the IJ-tunnel under Piet Heinkade, then at ground under Kraaienplein). Each
+     * drive that first passes at ground under Piet Heinkade's bridge and then rides it (the route
+     * on the deck, the car lifted with it), and one through the IJ-tunnel under that bridge. Each
      * picture by day and by night, as this build draws it and then with the paint as it was
      * before, set back on the same map ([Decks3d.oldPaint]).
      */
@@ -1076,10 +1076,13 @@ class ScenarioE2ETest {
 
         openLink()
         val over = startGuidance(Decks3d.FLYOVER_FROM)
-        report.step("over the flyover") {
-            val bridge = over.levels.filter { it.bridge && it.level == org.orbitmaps.app.map.RouteLevel.RAISED && it.end - it.start >= Decks3d.MIN_BRIDGE_M }.maxByOrNull { it.end - it.start }
+        val bridge = report.step("the flyover on the route") {
+            over.levels.filter { it.bridge && it.level == org.orbitmaps.app.map.RouteLevel.RAISED && it.end - it.start >= Decks3d.MIN_BRIDGE_M }.maxByOrNull { it.end - it.start }
+                ?.also { report.metric("flyover_bridge", "${it.start.toInt()}-${it.end.toInt()} m of ${over.lineLength.toInt()} m") }
                 ?: throw StepFailed("no bridge of ${Decks3d.MIN_BRIDGE_M.toInt()} m or more on the route: " + over.levels.joinToString { "${it.level} ${it.start.toInt()}-${it.end.toInt()}${if (it.bridge) " bridge" else ""}" })
-            report.metric("flyover_bridge", "${bridge.start.toInt()}-${bridge.end.toInt()} m of ${over.lineLength.toInt()} m")
+        }
+        underDeck(over, "street", "the street under Piet Heinkade's bridge", Decks3d.UNDER_STREET, bridge.start)
+        report.step("over the flyover") {
             holdAt(over, (bridge.start + bridge.end) / 2)
             beforeAfter("flyover", "Driving over Piet Heinkade's bridge, the car held mid-deck", " (the car's lift is this build's)") { t ->
                 val n = drawnSoon(org.orbitmaps.app.map.RouteRibbon.LAYER)
@@ -1092,23 +1095,27 @@ class ScenarioE2ETest {
         report.step("to the underpass drive's start") { gps!!.follow(listOf(TestFix(Decks3d.UNDER_FROM, 45.0, 0.0))) }
         openLink()
         val under = startGuidance(Decks3d.UNDER_FROM)
-        for ((i, deck) in Decks3d.UNDER_DECKS.withIndex()) {
-            val (what, p) = deck
-            report.step("under $what") {
-                val (at, off) = Decks3d.along(under.line, under.cum, p)
-                if (off > 40) throw StepFailed("the route does not pass under $what (${off.toInt()} m from it)")
-                val level = under.levels.firstOrNull { at >= it.start && at <= it.end }
-                report.metric("under_${i + 1}_route_level", level?.let { "${it.level}${if (it.bridge) " bridge" else ""}" } ?: "unknown")
-                holdAt(under, at - Decks3d.BEFORE_DECK_M)
-                beforeAfter("under-${i + 1}", "The route under $what, the car ${Decks3d.BEFORE_DECK_M.toInt()} m before it") { t ->
-                    val n = drawnSoon(org.orbitmaps.app.map.Buildings.DECK)
-                    report.check("ui", "under $what by $t: the deck drawn over the route", n > 0, n, "> 0 flyover-deck features drawn")
-                    val plain = onMap { f -> f.map?.let(Decks3d::tunnelContinuous) }
-                    report.check("ui", "by $t: the route in a tunnel is one continuous line", plain != false, plain ?: "no tunnel layer", "no dashes")
-                }
-            }
-        }
+        underDeck(under, "tunnel", "the IJ-tunnel under Piet Heinkade's bridge", Decks3d.UNDER_TUNNEL)
         endNavigation()
+    }
+
+    /**
+     * The car held [Decks3d.BEFORE_DECK_M] before where [route] passes under a deck at [p] (within
+     * its first [before] metres), and the before/after pictures there as `under-[name]`.
+     */
+    private fun underDeck(route: org.orbitmaps.app.nav.RouteInfo, name: String, what: String, p: LngLat, before: Double = Double.POSITIVE_INFINITY) = report.step("under: $what") {
+        val (at, off) = Decks3d.along(route.line, route.cum, p, before)
+        if (off > 40) throw StepFailed("the route does not pass $what (${off.toInt()} m from it)")
+        val level = route.levels.firstOrNull { at >= it.start && at <= it.end }
+        report.metric("under_${name}_route_level", level?.let { "${it.level}${if (it.bridge) " bridge" else ""}" } ?: "unknown")
+        report.metric("under_${name}_at_m", at.toInt())
+        holdAt(route, at - Decks3d.BEFORE_DECK_M)
+        beforeAfter("under-$name", "The route through $what, the car ${Decks3d.BEFORE_DECK_M.toInt()} m before the deck") { t ->
+            val n = drawnSoon(org.orbitmaps.app.map.Buildings.DECK)
+            report.check("ui", "$what by $t: the deck drawn over the route", n > 0, n, "> 0 flyover-deck features drawn")
+            val plain = onMap { f -> f.map?.let(Decks3d::tunnelContinuous) }
+            report.check("ui", "$what by $t: the route in a tunnel is one continuous line", plain != false, plain ?: "no tunnel layer", "no dashes")
+        }
     }
 
     /** The place the next [openLink] opens and [routeOptions] routes to. */
@@ -1161,6 +1168,9 @@ class ScenarioE2ETest {
             check(t)
             s.screenshot("$name-$t-after", "$what, by $t: this build")
             val changed = onMap { f -> f.map?.let { Decks3d.oldPaint(it, night) } } ?: 0
+            // The browse map at rest draws a new frame for the change: a nudge of the camera too
+            // (a hundredth of a degree), so the picture cannot be the frame from before it.
+            if (vm?.nav?.value?.active != true) onMap { f -> f.map?.let { m -> m.moveCamera(CameraUpdateFactory.bearingTo(m.cameraPosition.bearing + 0.01)) } }
             s.settle()
             Thread.sleep(1_000)
             report.metric("old_paint_layers_${name}_$t", changed)

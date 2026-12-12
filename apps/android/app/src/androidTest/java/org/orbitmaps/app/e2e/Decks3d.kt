@@ -35,24 +35,28 @@ object Decks3d {
     const val DECK_ZOOM = 17.0
     const val DECK_BEARING = 350.0
 
-    /** The flyover drive: from De Ruijterkade east over Piet Heinkade's bridge. */
+    /**
+     * The flyover drive: from De Ruijterkade east, first at ground under Piet Heinkade's bridge
+     * (round the roundabout below it), then up onto the bridge and over it; the destination far
+     * enough on that no arrival card covers the map on the deck.
+     */
     val FLYOVER_FROM = LngLat(4.9070, 52.37772)
-    const val FLYOVER_LINK = "geo:52.3770,4.9160?q=52.3770,4.9160(Piet Heinkade east)"
-    const val FLYOVER_NAME = "Piet Heinkade east"
+    const val FLYOVER_LINK = "geo:52.3745,4.9360?q=52.3745,4.9360(Oostelijke Handelskade)"
+    const val FLYOVER_NAME = "Oostelijke Handelskade"
 
-    /** The underpass drive: north through the IJ-tunnel (under Piet Heinkade) and on at ground under Kraaienplein. */
+    /** Where that route passes at ground under the bridge it rides later (from OpenStreetMap and the deck pipeline). */
+    val UNDER_STREET = LngLat(4.90995, 52.37759)
+
+    /** The underpass drive: north through the IJ-tunnel, which passes under Piet Heinkade's bridge. */
     val UNDER_FROM = LngLat(4.90955, 52.37055)
     const val UNDER_LINK = "geo:52.3895,4.9195?q=52.3895,4.9195(Johan van Hasseltweg)"
     const val UNDER_NAME = "Johan van Hasseltweg"
 
-    /** Where a deck crosses over that route (from OpenStreetMap): the route in the tunnel, then at ground. */
-    val UNDER_DECKS: List<Pair<String, LngLat>> = listOf(
-        "Piet Heinkade over the IJ-tunnel" to LngLat(4.91219, 52.37545),
-        "Kraaienplein over Nieuwe Leeuwarderweg" to LngLat(4.91414, 52.38640),
-    )
+    /** Where the IJ-tunnel passes under the bridge's full-height deck. */
+    val UNDER_TUNNEL = LngLat(4.91169, 52.37747)
 
     /** The car is held this far before a deck it passes under, so the deck is ahead in the picture. */
-    const val BEFORE_DECK_M = 70.0
+    const val BEFORE_DECK_M = 45.0
 
     /** Speed of the fed fixes (m/s). */
     const val DRIVE_MPS = 12.0
@@ -60,8 +64,14 @@ object Decks3d {
     /** A bridge run of the route this long or longer is the flyover to stop on. */
     const val MIN_BRIDGE_M = 100.0
 
-    /** Metres along [line] ([cum]) nearest [p], and how far [p] is from the line. */
-    fun along(line: List<LngLat>, cum: DoubleArray, p: LngLat): Pair<Double, Double> = projectOnLine(line, cum, p).let { (off, at) -> at to off }
+    /**
+     * Metres along [line] ([cum]) nearest [p] among the first [before] metres (a route that later
+     * rides the bridge it first passes under is over the same spot twice), and how far [p] is from it.
+     */
+    fun along(line: List<LngLat>, cum: DoubleArray, p: LngLat, before: Double = Double.POSITIVE_INFINITY): Pair<Double, Double> {
+        val n = cum.indexOfFirst { it > before }.let { if (it < 0) line.size else maxOf(2, it + 1) }
+        return projectOnLine(line.subList(0, n), cum.copyOf(n), p).let { (off, at) -> at to off }
+    }
 
     /** The style's layers made from [template] (a source's instance carries a prefix). */
     private fun layers(map: MapLibreMap, template: String): List<Layer> =
@@ -147,6 +157,7 @@ object Decks3d {
             it.intensity = if (night) 0.3f else 0.15f
             it.position = Position(1.15f, 210f, 30f)
         }
+        map.triggerRepaint()
         return n
     }
 }
