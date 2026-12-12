@@ -31,10 +31,16 @@ the data is all there, so a pack missing an area or a layer stops the build
            not compared (tiny islands vary by more than that from week to week); nor
            is a search index without Overture places this time (an Overture fetch that
            failed leaves the OSM part, by design).
-    region_checks.py clip --bbox W,S,E,N [--min-cover F] FILEINFO.json|-
+    region_checks.py clip --bbox W,S,E,N [--min-cover F] [--own-extract] FILEINFO.json|-
         `osmium fileinfo -e -j` of a region's clip (clip-region.sh): it must hold
         nodes and ways, inside the region's box, and its data must span at least
-        --min-cover of the box's width and of its height.
+        --min-cover of the box's width and of its height. --own-extract: the
+        clip is the region's own extract used as it is (CLIP=0), which its
+        provider cut along the very polygon the box was made from; it cannot
+        miss part of the region, and its data need not span the box: an island
+        country's box is its sea area (Nauru: land and territorial sea fill 9 %
+        of it west to east, 7 % south to north). It must still hold nodes and
+        ways inside the box. Gaps in it are the pack check's coverage step.
     region_checks.py published --manifest packs.json --id ID --kind KIND
         Exit status 0 when the published manifest lists a KIND file (e.g. transit)
         for region ID, 1 when not (or there is no such manifest).
@@ -295,8 +301,30 @@ def check_pack(a):
     return 1 if errors else 0
 
 
-def clip_errors(info, bbox, min_cover=CLIP_MIN_COVER):
-    """Problems with a clip, from its `osmium fileinfo -e -j` (see the module docstring)."""
+def clip_spans(bb, bbox):
+    """Shares of the box's width and height the data box `bb` spans (None: no overlap)."""
+    w, s, e, n = bbox
+    dx = min(e, bb[2]) - max(w, bb[0])
+    dy = min(n, bb[3]) - max(s, bb[1])
+    if dx <= 0 or dy <= 0:
+        return None
+    return dx / (e - w), dy / (n - s)
+
+
+def clip_data_box(info):
+    """The data box [w, s, e, n] in `osmium fileinfo -e -j` output, or None."""
+    data = info.get("data") if isinstance(info, dict) else None
+    bb = data.get("bbox") if isinstance(data, dict) else None
+    if isinstance(bb, list) and len(bb) == 2 and all(isinstance(p, list) for p in bb):
+        bb = bb[0] + bb[1]
+    if isinstance(bb, list) and len(bb) == 4 and all(is_num(v) for v in bb):
+        return bb
+    return None
+
+
+def clip_errors(info, bbox, min_cover=CLIP_MIN_COVER, own_extract=False):
+    """Problems with a clip, from its `osmium fileinfo -e -j` (see the module docstring).
+    own_extract: the clip is the region's own extract, used as it is (no span rule)."""
     data = info.get("data") if isinstance(info, dict) else None
     if not isinstance(data, dict):
         return ["osmium fileinfo has no data section"]
@@ -304,17 +332,17 @@ def clip_errors(info, bbox, min_cover=CLIP_MIN_COVER):
     nodes, ways = count.get("nodes", 0), count.get("ways", 0)
     if not nodes or not ways:
         return [f"the clip has {nodes} nodes and {ways} ways: the source extract does not cover the region"]
-    bb = data.get("bbox")
-    if isinstance(bb, list) and len(bb) == 2 and all(isinstance(p, list) for p in bb):
-        bb = bb[0] + bb[1]
-    if not (isinstance(bb, list) and len(bb) == 4 and all(is_num(v) for v in bb)):
+    bb = clip_data_box(info)
+    if bb is None:
         return ["the clip has no data bounding box"]
-    w, s, e, n = bbox
-    dx = min(e, bb[2]) - max(w, bb[0])
-    dy = min(n, bb[3]) - max(s, bb[1])
-    if dx <= 0 or dy <= 0:
+    spans = clip_spans(bb, bbox)
+    if spans is None:
         return [f"the clip's data ({','.join(map(str, bb))}) lies outside the region's box"]
-    cx, cy = dx / (e - w), dy / (n - s)
+    cx, cy = spans
+    if own_extract:
+        # Cut by its provider along the region's own polygon, BBOX's source: what
+        # it spans is the share of the box that is land, not what the source missed.
+        return []
     if cx < min_cover or cy < min_cover:
         return [f"the clip's data ({','.join(f'{v:.3f}' for v in bb)}) spans only {cx:.0%} of the region's box "
                 f"from west to east and {cy:.0%} from south to north (at least {min_cover:.0%} each): "
@@ -328,11 +356,18 @@ def check_clip(a):
     except (OSError, ValueError) as e:
         print(f"error: osmium fileinfo output is not readable: {e}", file=sys.stderr)
         return 1
-    errors = clip_errors(info, parse_bbox(a.bbox), a.min_cover)
-    data = info.get("data") or {}
+    bbox = parse_bbox(a.bbox)
+    errors = clip_errors(info, bbox, a.min_cover, a.own_extract)
+    data = (info.get("data") if isinstance(info, dict) else None) or {}
     count = data.get("count") or {}
     print(f"clip: {count.get('nodes', 0)} nodes, {count.get('ways', 0)} ways, {count.get('relations', 0)} relations, "
           f"data box {data.get('bbox')}", file=sys.stderr)
+    bb = clip_data_box(info)
+    spans = clip_spans(bb, bbox) if bb else None
+    if a.own_extract and not errors and spans and min(spans) < a.min_cover:
+        print(f"clip: the region's own extract spans {spans[0]:.0%} of the box from west to east and {spans[1]:.0%} "
+              f"from south to north; not held to {a.min_cover:.0%}: its provider cut it along the region's polygon",
+              file=sys.stderr)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
     return 1 if errors else 0
@@ -363,6 +398,8 @@ def main(argv=None):
     c = sub.add_parser("clip")
     c.add_argument("--bbox", required=True)
     c.add_argument("--min-cover", type=float, default=CLIP_MIN_COVER)
+    c.add_argument("--own-extract", action="store_true",
+                   help="the clip is the region's own extract, used as it is (CLIP=0): no --min-cover rule")
     c.add_argument("fileinfo")
     q = sub.add_parser("published")
     q.add_argument("--manifest", default="")
