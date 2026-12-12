@@ -45,9 +45,9 @@ import org.maplibre.android.style.sources.GeoJsonSource
  * with no edge between (one outline). All widths follow the route line's own over the zoom
  * ([ROUTE_W]).
  *
- * A faint copy of the ground and tunnel arrow ([XRAY_EDGE], [XRAY], their tails, [XRAY_HEAD]) goes over the
- * 3D buildings and decks with the route's own see-through line, so a block in front of the turn
- * never hides it.
+ * A see-through copy of the ground and tunnel arrow ([XRAY_EDGE], [XRAY], their tails, [XRAY_HEAD])
+ * goes over the 3D buildings and decks with the route's own see-through line, so a block in front
+ * of the turn never hides it.
  *
  * The part driven over is cut from the arrow ([TurnArrows.cut]) and the driven grey of the route
  * (map/TrailLayers, over these layers) shows there. Added on every style load ([install]), its
@@ -69,7 +69,7 @@ object TurnArrowLayers {
     /** The head as the sweep lights it: a white core in the sweep's halo, faded in over the head. */
     private const val HEAD_LIT_IMAGE = "orbit-turn-arrow-head-lit"
 
-    /** The head for the faint copy: no glow, no shadow (the head's own are under it). */
+    /** The head for the see-through copy: no glow, no shadow (the head's own are under it). */
     private const val XRAY_HEAD_IMAGE = "orbit-turn-arrow-xray-head"
 
     /** The levels, each with its own layers. */
@@ -94,15 +94,15 @@ object TurnArrowLayers {
     fun head(level: RouteLevel) = id(level, "head")
     fun headLit(level: RouteLevel) = id(level, "head-lit")
 
-    /** The faint copy over the 3D buildings and decks: the edge, the core (each with its fading tail), the head. */
+    /** The see-through copy over the 3D buildings and decks: the edge, the core (each with its fading tail), the head. */
     const val XRAY_EDGE_TAIL = "$SOURCE-xray-edge-tail"
     const val XRAY_EDGE = "$SOURCE-xray-edge"
     const val XRAY_TAIL = "$SOURCE-xray-tail"
     const val XRAY = "$SOURCE-xray"
     const val XRAY_HEAD = "$SOURCE-xray-head"
 
-    /** The faint copy's opacity (the route's own see-through line is 0.4). */
-    const val XRAY_OPACITY = 0.45f
+    /** The see-through copy's opacity: stronger than the route's own see-through line (0.4), the arrow being what to follow. */
+    const val XRAY_OPACITY = 0.7f
 
     /** Every glow layer: shown except in battery saver. */
     val GLOW_IDS: List<String> = LEVELS.flatMap { listOf(glowTail(it), glow(it)) }
@@ -290,9 +290,9 @@ object TurnArrowLayers {
                 under = layer.id
             }
         }
-        // The faint copy of the arrow on the ground and in a tunnel, just over the route's own
+        // The see-through copy of the arrow on the ground and in a tunnel, just over the route's own
         // see-through line (over the 3D buildings and the decks, under the raised level): a block
-        // or a deck in front of the turn shows the arrow faintly, as it shows the route; where
+        // or a deck in front of the turn shows the arrow through it, as it shows the route; where
         // nothing covers it, it lies on the arrow's own colours and does not show.
         if (style.getLayer(OrbitStyle.ROUTE_XRAY) != null) {
             val under = """["in",["get","${TurnArrows.LEVEL}"],["literal",["${RouteLevel.GROUND.code}","${RouteLevel.TUNNEL.code}"]]]"""

@@ -528,10 +528,17 @@ class ScenarioE2ETest {
             return
         }
         val plan = TurnArrowRoute.of(route)
-        val turn = plan.maneuvers.indices.firstOrNull { i ->
+        val candidates = plan.maneuvers.indices.filter { i ->
             val t = plan.maneuvers[i]
             t.turn && t.along - ARROW_AHEAD_M >= from + 20 && TurnArrows.arrow(plan, i) != null
         }
+        // Preferably a turn whose maneuver point is its corner (no bend mapped before it), so the
+        // whole arrow, head and all, is in the follow camera's view.
+        val turn = candidates.firstOrNull { TurnArrows.bendBefore(plan, plan.maneuvers[it].along) == null } ?: candidates.firstOrNull()
+        report.metric("turn_arrow_candidates", candidates.joinToString(" ") { i ->
+            val t = plan.maneuvers[i]
+            "$i@${t.along.toInt()}" + (TurnArrows.bendBefore(plan, t.along)?.let { b -> "(bend ${b.toInt()})" } ?: "")
+        })
         if (turn == null) {
             report.note("turn arrow: no turn more than ${ARROW_AHEAD_M.toInt() + 20} m ahead on the route (${route.lineLength.toInt()} m long, at ${from.toInt()} m)")
             return
@@ -1452,8 +1459,8 @@ class ScenarioE2ETest {
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
 
-        /** The turn arrow's pictures are taken this far before the turn: far enough back for the whole arrow, head and all, at the standing car's zoom. */
-        const val ARROW_AHEAD_M = 140.0
+        /** The turn arrow's pictures are taken this far before the turn: far enough back for the whole arrow at the standing car's zoom. */
+        const val ARROW_AHEAD_M = 100.0
 
         /** The chip of the category pins check: the first in the row, and every pack answers it (road features). */
         val PIN_CHIP = org.orbitmaps.app.search.categories.SearchCategory.FUEL
