@@ -94,10 +94,14 @@ object TurnCardInk {
     val fill = Color(NotificationTile.FILL)
 
     /**
-     * The card itself, also behind the status bar: the night frosted glass ([OrbitColors.glassSolid],
-     * battery saver's more opaque one included), so the roads under the card still show through it.
+     * The card itself, also behind the status bar: frosted dark glass, so the roads under the card
+     * show through it. Over the night map the light glass ([OrbitColors.glass], 55 %): the map is dark,
+     * so the card's text keeps its contrast. Over the bright day map the denser glass
+     * ([OrbitColors.glassSolid], 85 %), the least that keeps the quietest text readable there
+     * (OrbitContrastTest). Battery saver's near-opaque glass replaces both. No blur: blurring a moving
+     * map means reading it back every frame, which costs battery; the tint alone does not.
      */
-    fun glass(night: OrbitColors): Color = night.glassSolid
+    fun glass(night: OrbitColors, mapNight: Boolean): Color = if (mapNight) night.glass else night.glassSolid
 
     /** The well the junction picture sits in: a faint light veil over the glass, a shade lighter than the card. */
     val well = Color.White.copy(alpha = 0.05f)
@@ -212,8 +216,10 @@ fun GlassTurnCard(
         .takeIf { GpsNote.shownWith(it, satellitesOpen) }
     val barTop = WindowInsets.statusBars.getTop(LocalDensity.current)
     val shape = RoundedCornerShape(bottomStart = GlassTurnLayout.CORNER_DP.dp, bottomEnd = GlassTurnLayout.CORNER_DP.dp)
+    // The map's own theme, read before DarkGlass switches the card's inks to night.
+    val mapNight = LocalOrbitColors.current.night
     DarkGlass {
-        val glass = TurnCardInk.glass(LocalOrbitColors.current)
+        val glass = TurnCardInk.glass(LocalOrbitColors.current, mapNight)
         BoxWithConstraints(
             modifier
                 .fillMaxWidth()
