@@ -208,12 +208,18 @@ object TurnCardInk {
     /**
      * How much more of the glass's tint the junction picture gets under its well. Map roads and the
      * route seen through the card read as part of the drawing there, so the picture sits on nearly
-     * solid glass: over the night card (78 %) about 91 %, over the day card (90 %) about 96 %.
+     * solid glass: over the night card (78 %) about 91 %.
      */
     const val WELL_BASE_ALPHA = 0.6f
 
-    /** The junction picture's backing under the well: more of the card's own glass tint, [WELL_BASE_ALPHA]. */
-    fun wellBase(c: OrbitColors): Color = c.glass.copy(alpha = WELL_BASE_ALPHA)
+    /**
+     * The same over the day card, a little more: the light map's building outlines and grey roads
+     * look just like the picture's own grey roads, so by day the picture sits on about 98.5 % white.
+     */
+    const val DAY_WELL_BASE_ALPHA = 0.85f
+
+    /** The junction picture's backing under the well: more of the card's own glass tint ([WELL_BASE_ALPHA], by day [DAY_WELL_BASE_ALPHA]). */
+    fun wellBase(c: OrbitColors): Color = c.glass.copy(alpha = if (c.night) WELL_BASE_ALPHA else DAY_WELL_BASE_ALPHA)
 
     /**
      * The day card's edge on the light map, as the trip bar's: a 1 dp rim ([OrbitColors.glassEdge])

@@ -265,8 +265,8 @@ class GlassTurnCardTest {
     fun theJunctionPictureSitsOnNearlySolidGlassSoMapRoadsDoNotJoinTheDrawing() {
         for (c in listOf(NightColors, DayColors)) {
             fun seeThrough(card: Float) = (1 - card) * (1 - TurnCardInk.wellBase(c).alpha)
-            // How much of the map shows through behind the junction picture: at most a tenth at night, less by day.
-            assertTrue(seeThrough(TurnCardInk.glass(c).alpha) <= if (c.night) 0.1f else 0.05f)
+            // How much of the map shows through behind the junction picture: at most a tenth at night, a fiftieth by day.
+            assertTrue(seeThrough(TurnCardInk.glass(c).alpha) <= if (c.night) 0.1f else 0.02f)
             // The same tint as the card, so the well still reads as part of the glass, a shade off it.
             assertEquals(c.glass.copy(alpha = 1f), TurnCardInk.wellBase(c).copy(alpha = 1f))
         }
