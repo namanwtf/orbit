@@ -33,6 +33,7 @@ Dates are UTC.
 
 ### Fixed
 - Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
+- Navigation: fixed a crash that could happen when a trip ended, or a new route or the next leg replaced it, at the moment a new position arrived. (2026-12-12)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

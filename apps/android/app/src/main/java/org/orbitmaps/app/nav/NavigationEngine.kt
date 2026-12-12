@@ -87,21 +87,35 @@ data class RoutingConfig(
  * set, is asked of the delegate instead: the travel mode's GPS interval (2 s
  * on foot, `TravelMode.navigationFixIntervalMs`), so a walk wakes the GNSS
  * chip half as often.
- *
- * [onFix] is told of each position just before Ferrostar processes it, on Ferrostar's
- * location coroutine (the reroute gate counts them, nav/RerouteGate; a step the car has
- * passed without Ferrostar noticing is left first, nav/StepCatchUp).
  */
 class SwitchingLocationProvider(
     var delegate: NavigationLocationProviding,
-    private val onFix: (Location) -> Unit = {},
 ) : NavigationLocationProviding {
     @Volatile
     var fixIntervalMs: Long? = null
 
     override suspend fun lastLocation(): Location? = delegate.lastLocation()
     override fun locationUpdates(intervalMillis: Long): Flow<Location> =
-        delegate.locationUpdates(fixIntervalMs ?: intervalMillis).onEach { onFix(it) }
+        delegate.locationUpdates(fixIntervalMs ?: intervalMillis)
+}
+
+/**
+ * The positions one Ferrostar core follows: [source]'s, only while that core's session is open
+ * ([gate], nav/SessionGate), so a fix being processed when the trip ends or a new one replaces it
+ * never reaches a destroyed session.
+ *
+ * [beforeFix] is told of each position just before Ferrostar processes it, on Ferrostar's
+ * location coroutine and inside the gate (the reroute gate counts them, nav/RerouteGate; a step
+ * the car has passed without Ferrostar noticing is left first, nav/StepCatchUp).
+ */
+class GatedLocationProvider(
+    private val source: NavigationLocationProviding,
+    val gate: SessionGate,
+    private val beforeFix: (Location) -> Unit = {},
+) : NavigationLocationProviding {
+    override suspend fun lastLocation(): Location? = source.lastLocation()
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> =
+        source.locationUpdates(intervalMillis).whileOpen(gate, beforeFix)
 }
 
 /**
@@ -140,7 +154,7 @@ class NavigationEngine(
     @Volatile
     private var catchingUp = false
 
-    private val provider = SwitchingLocationProvider(bridged, onFix = ::beforeFix)
+    private val provider = SwitchingLocationProvider(bridged)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
     // The guidance for the route being driven, for the notice's estimated lanes (none until it is built).
     private val serviceManager = NavigationServiceManager(
@@ -386,6 +400,8 @@ class NavigationEngine(
         }
         pending = null
         config = next
+        // A core replaced after its trip completed still follows the GPS until its session ends.
+        running?.takeIf { it.state.value.tripState !is TripState.Idle }?.let(::end)
         core.value = buildCore(next)
     }
 
@@ -418,7 +434,11 @@ class NavigationEngine(
             )
         }
         onlineTrip = routes as? OnlineTripRoutes
-        val c = FerrostarCore(
+        // This core's own gate: its session is ended only through [end], never while a fix, a
+        // passed step or a new route is going into it (nav/SessionGate).
+        lateinit var c: FerrostarCore
+        val fixes = GatedLocationProvider(provider, SessionGate()) { fix -> beforeFix(c, fix) }
+        c = FerrostarCore(
             // Reroutes in both modes go through the stops still ahead (never one already reached).
             customRouteProvider = TripStopsProvider(
                 routes,
@@ -428,7 +448,7 @@ class NavigationEngine(
             ),
             // Only HTTP route providers use Ferrostar's client; both providers here make their own calls.
             httpClient = noNetwork,
-            locationProvider = provider,
+            locationProvider = fixes,
             navigationControllerConfig = controllerConfig(),
             foregroundServiceManager = serviceManager,
         )
@@ -448,14 +468,29 @@ class NavigationEngine(
         // Off-route: Ferrostar fetches new routes; take the first and remember it, so
         // the HUD gets the new steps and annotations, not just the new geometry.
         c.alternativeRouteProcessor = AlternativeRouteProcessor { owner, routes ->
-            // A reroute asked by a core a newer trip has replaced is not for that trip.
-            if (owner !== core.value) return@AlternativeRouteProcessor
-            val first = routes.firstOrNull() ?: return@AlternativeRouteProcessor
-            currentRoute.value = first
-            rerouteAskedFlag = false
-            owner.replaceRoute(first, controllerConfig(tripMode))
+            // Not once the trip has ended (the route would come back after End) or while it ends.
+            owner.gate.ifOpen {
+                // A reroute asked by a core a newer trip has replaced is not for that trip.
+                if (owner !== core.value) return@ifOpen
+                val first = routes.firstOrNull() ?: return@ifOpen
+                currentRoute.value = first
+                rerouteAskedFlag = false
+                owner.replaceRoute(first, controllerConfig(tripMode))
+            }
         }
         return c
+    }
+
+    /** The gate of this core's session ([buildCore], nav/SessionGate). */
+    private val FerrostarCore.gate: SessionGate
+        get() = (locationProvider as GatedLocationProvider).gate
+
+    /**
+     * Ends [c]'s session: Ferrostar's `stopNavigation` destroys it without waiting for a fix it is
+     * processing, so it is called through the core's gate, after that fix and before any other.
+     */
+    private fun end(c: FerrostarCore) {
+        c.gate.close { c.stopNavigation() }
     }
 
     private val rerouteFailedFlow = MutableStateFlow(false)
@@ -538,12 +573,15 @@ class NavigationEngine(
                 // goes on away from the route.
                 return@launch
             }
-            // A newer trip, or a route that changed meanwhile (Ferrostar rerouted by itself): this one is stale.
-            if (core.value !== c || currentRoute.value !== route) return@launch
-            val first = routes.firstOrNull() ?: return@launch
-            currentRoute.value = first
-            rerouteAskedFlag = false
-            c.replaceRoute(first, controllerConfig(tripMode))
+            // Not once the trip has ended, nor while it ends (nav/SessionGate).
+            c.gate.ifOpen {
+                // A newer trip, or a route that changed meanwhile (Ferrostar rerouted by itself): this one is stale.
+                if (core.value !== c || currentRoute.value !== route) return@ifOpen
+                val first = routes.firstOrNull() ?: return@ifOpen
+                currentRoute.value = first
+                rerouteAskedFlag = false
+                c.replaceRoute(first, controllerConfig(tripMode))
+            }
         }
         return true
     }
@@ -646,6 +684,10 @@ class NavigationEngine(
         }
         prepareVoice()
         NavigationServiceManager.destinationName = destinationName
+        // The trip (or leg) this one replaces ends first, before its route, its position source or
+        // the core change under it: a fix or a reroute of its own in progress is let finish, and none
+        // reaches it afterwards (nav/SessionGate).
+        if (old.state.value.tripState !is TripState.Idle) end(old)
         if (simulate) {
             simulator.setRoute(route)
             provider.delegate = simulator
@@ -660,7 +702,6 @@ class NavigationEngine(
         // Ferrostar starts the session from the last position its core saw: with the old core that is
         // the previous trip's end, or how far a simulation got, and the first prompt would be one for
         // there (said at once, then never at its own turn). A fresh core starts at the route's start.
-        if (old.state.value.tripState !is TripState.Idle) old.stopNavigation()
         val c = buildCore(cfg)
         core.value = c
         rerouteFailedFlow.value = false
@@ -679,7 +720,7 @@ class NavigationEngine(
      * and leave the steps the car has already passed ([StepCatchUp]) so Ferrostar measures the
      * fix against the step it is on.
      */
-    private fun beforeFix(location: Location) {
+    private fun beforeFix(c: FerrostarCore, location: Location) {
         rerouteGate.onFix()
         val fix = StepCatchUp.Probe(
             position = LngLat(location.longitude, location.latitude),
@@ -688,7 +729,6 @@ class NavigationEngine(
             speedMps = if (location.hasSpeed()) location.speed.toDouble() else null,
         )
         latestFix = fix
-        val c = core.value ?: return
         val trip = c.state.value.tripState as? TripState.Navigating ?: return
         val n = catchUp.onFix(stepLines(trip.remainingSteps, CATCH_UP_STEPS), fix)
         if (n <= 0) return
@@ -738,6 +778,9 @@ class NavigationEngine(
     }
 
     fun stop() {
+        // First, so nothing of the trip (a fix, a passed step, a reroute's new route) reaches its session
+        // or the route below once this has cleared them (nav/SessionGate).
+        core.value?.let(::end)
         // However the trip ended, it is no longer the car's to end.
         org.orbitmaps.app.car.CarTrips.end()
         currentRoute.value = null
@@ -747,7 +790,6 @@ class NavigationEngine(
         rerouteFailedFlow.value = false
         rerouteAskedFlag = false
         parallelJob?.cancel()
-        core.value?.stopNavigation()
         simulating.value = false
         provider.delegate = bridged
         provider.fixIntervalMs = null
@@ -762,7 +804,8 @@ class NavigationEngine(
      */
     fun requestStop() {
         if (!org.orbitmaps.app.car.CarTrips.owned && unattended == null) {
-            NavigationServiceManager.requestStop()
+            // Ferrostar's stop, through the session's gate (nav/SessionGate); nothing when no trip runs.
+            core.value?.takeIf { it.state.value.tripState !is TripState.Idle }?.let(::end)
             return
         }
         voiceGuidance = null

@@ -1,5 +1,6 @@
 package org.orbitmaps.app.nav
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,10 +34,10 @@ class NavigationEngineWiringTest {
         assertTrue("start() builds its own core", fresh >= 0)
         assertTrue(start.indexOf("core.value = c") > fresh)
         assertTrue(start.indexOf("c.startNavigation(") > fresh)
-        // The previous trip's core stops following the GPS first.
-        assertTrue(start.indexOf("old.stopNavigation()") in 0 until fresh)
+        // The previous trip's core stops following the GPS first, through its session's gate.
+        assertTrue(start.indexOf("end(old)") in 0 until fresh)
         // A reroute the old core asked for is not applied to the new trip.
-        assertTrue(engine.contains("if (owner !== core.value) return@AlternativeRouteProcessor"))
+        assertTrue(engine.contains("if (owner !== core.value) return@ifOpen"))
     }
 
     @Test
@@ -76,6 +77,33 @@ class NavigationEngineWiringTest {
         assertTrue(body("fun releaseVoice(").contains("stopAlertLinger()"))
         // No mute of Ferrostar's own is read any more: the mode is the one switch.
         assertFalse(engine.contains("tts.isMuted"))
+    }
+
+    @Test
+    fun everySessionEndsThroughItsGateAfterTheFixInProgress() {
+        // Ferrostar's stopNavigation destroys the session without waiting for a fix it is processing
+        // (the crash "NavigationSession object has already been destroyed"): only ever called through
+        // the core's gate (nav/SessionGate), which waits for that fix.
+        assertEquals(1, Regex("""\.stopNavigation\(\)""").findAll(engine).count())
+        assertTrue(body("private fun end(").contains("c.gate.close { c.stopNavigation() }"))
+        // Each core follows the GPS through its own gate, with the app's step check inside it.
+        val build = body("private fun buildCore(")
+        assertTrue(build.contains("val fixes = GatedLocationProvider(provider, SessionGate()) { fix -> beforeFix(c, fix) }"))
+        assertTrue(build.contains("locationProvider = fixes,"))
+        assertFalse(engine.contains("locationProvider = provider,"))
+        // A trip's end ends its session first; a new trip or leg ends the one it replaces before it changes
+        // anything under it; so does the notification's End and a settings change after a trip completed.
+        val stop = body("fun stop(")
+        assertTrue(stop.indexOf("core.value?.let(::end)") in 0 until stop.indexOf("currentRoute.value = null"))
+        val start = body("fun start(")
+        assertTrue(start.indexOf("end(old)") in 0 until start.indexOf("provider.delegate ="))
+        assertTrue(start.indexOf("end(old)") < start.indexOf("currentRoute.value = route"))
+        assertTrue(body("fun requestStop(").contains("?.let(::end)"))
+        assertTrue(body("fun configure(").contains("running?.takeIf { it.state.value.tripState !is TripState.Idle }?.let(::end)"))
+        // Steps passed by the app and new routes go into the session only while it is open.
+        assertEquals(2, Regex("""replaceRoute\(first""").findAll(engine).count())
+        assertEquals(2, Regex("""gate\.ifOpen \{""").findAll(engine).count())
+        assertFalse(File(root, "nav/NavigationServiceManager.kt").readText().contains("stop?.invoke()"))
     }
 
     @Test
