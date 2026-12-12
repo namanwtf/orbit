@@ -1056,23 +1056,24 @@ class ScenarioE2ETest {
             s.click(By.desc("Close place card"), "Close on the place card")
             s.need(By.desc("Search places"), 10_000, "the search box on the map")
         }
-        report.step("tilted city") {
+        val city = BrowseView("city", "The city around the Dam, tilted (3D map on)") { t ->
             placeCamera(Decks3d.CITY, Decks3d.CITY_ZOOM, Decks3d.CITY_BEARING, org.orbitmaps.app.map.Map3d.MAX_PITCH)
-            onMap { it.map?.cameraPosition?.tilt }?.let { report.metric("city_tilt", it) }
-            beforeAfter("city", "The city around the Dam, tilted (3D map on)") { t ->
+            if (t != null) {
+                onMap { it.map?.cameraPosition?.tilt }?.let { report.metric("city_tilt_$t", it) }
                 val n = drawnSoon(org.orbitmaps.app.map.Buildings.EXTRUDED)
                 report.check("ui", "city by $t: the buildings stand up", n > 0, n, "> 0 building-3d features drawn")
             }
         }
-        report.step("deck from the side") {
+        val deck = BrowseView("deck", "Piet Heinkade's bridge from the south, tilted") { t ->
             placeCamera(Decks3d.DECK, Decks3d.DECK_ZOOM, Decks3d.DECK_BEARING, org.orbitmaps.app.map.Map3d.MAX_PITCH)
-            beforeAfter("deck", "Piet Heinkade's bridge from the south, tilted") { t ->
+            if (t != null) {
                 val n = drawnSoon(org.orbitmaps.app.map.Buildings.DECK)
                 report.check("ui", "deck by $t: drawn", n > 0, n, "> 0 flyover-deck features drawn")
                 report.metric("deck_pillars_$t", drawn(org.orbitmaps.app.map.Buildings.PILLAR))
                 report.metric("deck_shadow_$t", drawn(org.orbitmaps.app.map.Buildings.DECK_SHADOW))
             }
         }
+        browseBeforeAfter(listOf(city, deck))
 
         openLink()
         val over = startGuidance(Decks3d.FLYOVER_FROM)
@@ -1118,6 +1119,46 @@ class ScenarioE2ETest {
         }
     }
 
+    /** A browse-map view of the 3D scenario: [show] places the camera and, given "day" or "night", checks the map. */
+    private class BrowseView(val name: String, val what: String, val show: (String?) -> Unit)
+
+    /**
+     * The browse-map [views] as this build draws them, by day then by night, and only then with the
+     * old paint ([Decks3d.oldPaint]), by night then by day. A style load straight after the old paint
+     * was set back can draw the new style's extrusions black on the emulator (its first frames reuse
+     * what the old paint laid out), so this build's pictures all come first, from clean style loads;
+     * the scenario then opens the map anew (a fresh map and style) for the drives.
+     */
+    private fun browseBeforeAfter(views: List<BrowseView>) {
+        for (night in listOf(false, true)) {
+            val t = if (night) "night" else "day"
+            report.step("browse by $t: this build") {
+                theme(night)
+                for (v in views) {
+                    v.show(t)
+                    s.screenshot("${v.name}-$t-after", "${v.what}, by $t: this build")
+                }
+            }
+        }
+        for (night in listOf(true, false)) {
+            val t = if (night) "night" else "day"
+            report.step("browse by $t: the old paint") {
+                theme(night)
+                for (v in views) {
+                    v.show(null)
+                    val changed = onMap { f -> f.map?.let { Decks3d.oldPaint(it, night) } } ?: 0
+                    // The browse map at rest draws a new frame for the change: a nudge of the camera too
+                    // (a hundredth of a degree), so the picture cannot be the frame from before it.
+                    onMap { f -> f.map?.let { m -> m.moveCamera(CameraUpdateFactory.bearingTo(m.cameraPosition.bearing + 0.01)) } }
+                    s.settle()
+                    Thread.sleep(1_000)
+                    report.metric("old_paint_layers_${v.name}_$t", changed)
+                    s.screenshot("${v.name}-$t-before", "${v.what}, by $t: the paint as it was before, set back on the same map in the test")
+                }
+            }
+        }
+    }
+
     /** The place the next [openLink] opens and [routeOptions] routes to. */
     private fun goTo(geo: String, name: String) {
         link = geo
@@ -1157,9 +1198,9 @@ class ScenarioE2ETest {
     }
 
     /**
-     * The map as it is by day, then by night: [check] (given "day" or "night"), this build's
+     * The drive map as it is by day, then by night: [check] (given "day" or "night"), this build's
      * picture, then the old paint ([Decks3d.oldPaint]) and its picture; the day map again at the end
-     * (a style load puts this build's paint back).
+     * (a style load puts this build's paint back; the drive camera redraws the map every frame).
      */
     private fun beforeAfter(name: String, what: String, beforeNote: String = "", check: (String) -> Unit) {
         for (night in listOf(false, true)) {
@@ -1168,9 +1209,6 @@ class ScenarioE2ETest {
             check(t)
             s.screenshot("$name-$t-after", "$what, by $t: this build")
             val changed = onMap { f -> f.map?.let { Decks3d.oldPaint(it, night) } } ?: 0
-            // The browse map at rest draws a new frame for the change: a nudge of the camera too
-            // (a hundredth of a degree), so the picture cannot be the frame from before it.
-            if (vm?.nav?.value?.active != true) onMap { f -> f.map?.let { m -> m.moveCamera(CameraUpdateFactory.bearingTo(m.cameraPosition.bearing + 0.01)) } }
             s.settle()
             Thread.sleep(1_000)
             report.metric("old_paint_layers_${name}_$t", changed)
