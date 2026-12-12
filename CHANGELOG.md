@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
+
 ## 1.1.57 — 2026-12-12
 
 ### Changed

@@ -157,9 +157,13 @@ class CameraModelTest {
         // card (462 px) to 8 dp above the trip bar (bar top 2220 px).
         val clear = CameraModel.CAR_CLEAR_DP * 2.75
         val f = CameraModel.headingUpFocalY(462.0, 2_198.0, 2_420.0, clear)
-        assertEquals(0.74, f, 1e-9)
+        // As low as heading-up goes: the owner found the space behind the car wasted.
+        assertEquals(CameraModel.HEADING_UP_MAX_FOCAL_Y, f, 1e-9)
         val aboveBar = (2_220.0 - f * 2_420.0) / 2_420.0
-        assertTrue("15-20 % of the map above the bar: $aboveBar", aboveBar in 0.15..0.20)
+        assertTrue("10-13 % of the map above the bar: $aboveBar", aboveBar in 0.10..0.13)
+        // The flattened compass ring (about 30 dp below the car's centre) stays above the road name pill
+        // (about 34 dp above the bar).
+        assertTrue((2_220.0 - f * 2_420.0) / 2.75 - 30.0 > 34.0)
         // Lower than the spread-through-the-band place it had (0.66, mid-screen in the owner's picture).
         assertTrue(f > CameraModel.focalY(462.0, 2_198.0, 2_420.0))
         // Panels under the turn card (satellites, junction) do not move it; nor does a pixel of jitter.
