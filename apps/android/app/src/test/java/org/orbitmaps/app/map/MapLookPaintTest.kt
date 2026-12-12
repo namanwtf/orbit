@@ -176,7 +176,8 @@ class MapLookPaintTest {
                 Triple("waterway", "line-color", p.waterLine),
                 Triple("building", "fill-color", p.building),
                 Triple("building", "fill-outline-color", p.buildingOutline),
-                Triple("building-3d", "fill-extrusion-color", p.building3d),
+                Triple("flyover-pillar", "fill-extrusion-color", p.deckPillar),
+                Triple("flyover-deck-shadow", "fill-color", p.deckShadow),
                 Triple("road-highway", "line-color", p.motorway),
                 Triple("road-major", "line-color", p.primary),
                 Triple("road-minor", "line-color", p.minor),
@@ -197,6 +198,10 @@ class MapLookPaintTest {
                 Triple("water-label", "text-color", p.waterLabel),
             )
             for ((id, prop, want) in pairs) assertEquals("${theme.id}: $id $prop", LookPalette.hex(want), paint(id, prop))
+            // The 3D buildings by height and the decks by class: the same expressions as the pass writes.
+            fun expr(id: String, prop: String) = byId.getValue(id).getJSONObject("paint").get(prop).toString()
+            assertEquals(MapLookPaint.byHeight(p).toString(), expr("building-3d", "fill-extrusion-color"))
+            assertEquals(MapLookPaint.colours("flyover-deck", p)!!["fill-extrusion-color"].toString(), expr("flyover-deck", "fill-extrusion-color"))
         }
     }
 }

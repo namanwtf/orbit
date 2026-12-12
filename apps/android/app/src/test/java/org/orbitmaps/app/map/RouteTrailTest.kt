@@ -38,7 +38,7 @@ class RouteTrailTest {
             // About 100 m (a sliver at a level's end joins its neighbour).
             assertTrue(c.length <= RouteTrail.CELL_M + RouteTrail.MIN_CELL_M || c.level == RouteLevel.TUNNEL)
         }
-        // The tunnel (200 m) is one cell, so the grey's dashes start where the dashed tunnel line's do.
+        // The tunnel (200 m) is one cell: its grey starts and ends with the tunnel's own stretch.
         val tunnel = cells.filter { it.level == RouteLevel.TUNNEL }
         assertEquals(1, tunnel.size)
         assertEquals(cum[12], tunnel[0].start, 1e-6)

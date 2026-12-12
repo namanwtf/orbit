@@ -169,9 +169,9 @@ object MapWorldPaint {
     /** The bundled bold face (assets/glyphs): every glyph server Orbit uses serves it too. */
     const val BOLD = "Noto Sans Bold"
 
-    /** A colour by building height: render_height (10 m when unknown) stepped through [stops]. */
+    /** A colour by building height ([Buildings.HEIGHT]: low where unknown) stepped through [stops]. */
     fun byHeight(stops: List<Pair<Double, Int>>): JSONArray {
-        val a = JSONArray().put("step").put(JSONArray("""["coalesce",["get","render_height"],10]""")).put(LookPalette.hex(stops.first().second))
+        val a = JSONArray().put("step").put(JSONArray(Buildings.HEIGHT)).put(LookPalette.hex(stops.first().second))
         for ((h, c) in stops.drop(1)) a.put(h).put(LookPalette.hex(c))
         return a
     }

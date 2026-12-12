@@ -16,10 +16,16 @@ Dates are UTC.
 - Navigation: tap a service area, petrol, CNG or charging station in "Details of the highway ahead", or on the card bottom-left, to see how far ahead it is, which side of the road it is on and what the detour costs ("+3 min, +1.2 km", worked out on your phone), then add it as a stop without leaving guidance, with Undo for a few seconds (longer if you set a longer "Time to take action" in Accessibility settings); the sheet is now solid, so the turn card and map no longer show through it. (2026-12-12)
 
 ### Changed
+- 3D map: flyovers now stand up at a believable height (about three floors on a main road) with a soft shadow below, and pillars once your map is updated. While you drive over one, the route and the car ride up on the deck. A route under a bridge or through an underpass stays one continuous, dimmed line instead of zebra-like stripes, with the deck drawn over it. Buildings look calmer: those without a known height are lower, all are slightly see-through, and taller ones are lighter in colour. All of it stays off with 3D buildings off and in battery saver. (2026-12-12)
+
+## 1.1.58 — 2026-12-12
+
+### Changed
 - Driving: the speed, limit sign and speed notes now sit top-left, just under the turn card and anything below it, and slide along when a junction picture or panel comes or goes. The bottom-left above the trip bar now holds what is coming up along the road (services, fuel, tolls), which narrows or moves up so it never covers your car or its compass ring. Free drive is laid out the same way. (2026-12-12)
 - Navigation by day: the turn card at the top is now light frosted glass with dark text, like the trip bar and the buttons, instead of a dark block over the bright map. The lanes, the junction picture, the satellite panel and the status bar icons follow it. At night it looks as before. (2026-12-12)
 - Navigation: the turn card at the top is less see-through at night. The route and roads behind it had been running right behind the arrow and the road name; now they show only faintly. The junction picture sits on nearly solid glass, so map roads no longer look like part of the drawing. By day and in battery saver the card is unchanged apart from the junction picture's backing. (2026-12-12)
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
+- Navigation: the direction signboard on the map at a junction now looks like a real road sign: crisp at every screen size, softly rounded corners, a thin border line set in from the edge as on highway signs, a soft shadow, and the place names fully inside with even margins. Before, its border was thick and blurry and long names ran into it. (2026-12-12)
 
 ### Fixed
 - Map packs: Nauru's pack builds again. A data check measured the island against its whole sea area and turned away its complete map data; a country's own download now only has to hold data inside the country, and data cut out of a bigger download is still checked for how much of the area it covers. (2026-12-12)

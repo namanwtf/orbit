@@ -12,11 +12,14 @@ import org.json.JSONObject
  *  - [FLAT] ("building"), the flat footprints, exported hidden;
  *
  * and, just before [EXTRUDED], the raised flyover decks ([DECK],
- * "flyover-deck"): road bridges extruded as slabs at their OSM layer's
- * height, from the tiles' flyover_deck layer (packs built since
- * infra/scripts/flyover_decks.py; older packs have none and draw nothing
- * there). The decks are an extrusion too, so they go with [EXTRUDED]: shown
- * and hidden together.
+ * "flyover-deck"): road bridges extruded as slabs, about three storeys up for
+ * an elevated road ([DeckHeight]: class, OSM level, ramp), from the tiles'
+ * flyover_deck layer (packs built since infra/scripts/flyover_decks.py;
+ * older packs have none and draw nothing there), with their soft shadow on
+ * the ground under them ([DECK_SHADOW], a fill) and the pillars that carry
+ * them ([PILLAR], from the tiles' flyover_pillar layer, packs built with
+ * the rules' version 2). They go with [EXTRUDED]: shown and hidden together,
+ * as does the route's ribbon on a deck (map/RouteRibbon, MapController).
  *
  * Exactly one of the building layers is visible: [EXTRUDED] while 3D buildings are [shown]
  * (on the browse map the "3D map" switch, while navigating or driving the
@@ -37,7 +40,20 @@ object Buildings {
 
     /** The raised flyover decks: visible with [EXTRUDED]. */
     const val DECK = "flyover-deck"
-    val IDS: Set<String> = setOf(FLAT, EXTRUDED, DECK)
+
+    /** The decks' shadow on the ground and their pillars: visible with [EXTRUDED]. */
+    const val DECK_SHADOW = "flyover-deck-shadow"
+    const val PILLAR = "flyover-pillar"
+
+    /** What goes with [EXTRUDED]: the decks, their shadow and pillars. */
+    val WITH_3D: List<String> = listOf(DECK_SHADOW, PILLAR, DECK)
+    val IDS: Set<String> = setOf(FLAT, EXTRUDED) + WITH_3D
+
+    /** A building's height where the tiles give none (OpenMapTiles' own 5 m guess included): low, never a tall cube. */
+    const val DEFAULT_HEIGHT_M = 4
+
+    /** A building's height in metres, as the exported style has it (apps/web/src/map/style.ts BUILDING_HEIGHT). */
+    const val HEIGHT = """["case",["==",["get","render_height"],5],4,["coalesce",["get","render_height"],4]]"""
 
     private const val NONE = "none"
     private const val VISIBLE = "visible"
@@ -47,7 +63,7 @@ object Buildings {
 
     /** layout.visibility of the building layers (and the decks) [present] in a style, for 3D buildings [on] or off. */
     fun visibility(on: Boolean, present: Set<String>): Map<String, String> = buildMap {
-        if (DECK in present) put(DECK, if (on) VISIBLE else NONE)
+        for (id in WITH_3D) if (id in present) put(id, if (on) VISIBLE else NONE)
         if (EXTRUDED !in present) {
             if (FLAT in present) put(FLAT, VISIBLE)
             return@buildMap

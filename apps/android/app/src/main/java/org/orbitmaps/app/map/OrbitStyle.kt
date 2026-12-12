@@ -74,7 +74,7 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * what passes over what: a flyover the route goes under draws its deck (its
  * raised slab where the pack has one, its lines and its shadow) over the route; the route's own bridges are drawn over every
  * deck, with a soft shadow of their own ([ROUTE_RAISED_SHADOW]); a tunnel
- * (an underpass tagged as one) is a dashed, see-through line under the roads
+ * (an underpass tagged as one) is a continuous, dimmed line under the roads
  * that cross over it. The ground level sits under the 3D buildings (a block
  * in front of the road hides it, as it hides the road), the raised level
  * over them, as before. So that neither a block nor a flyover's deck ever
@@ -105,7 +105,7 @@ object OrbitStyle {
     /** The route's ground stretches in coloured pieces: only on a route with a tunnel (no whole line, [RouteLevels]). */
     const val ROUTE_PIECES = "orbit-route-pieces"
 
-    /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, dashed and see-through. */
+    /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, continuous and dimmed ([TUNNEL_OPACITY]). */
     const val ROUTE_TUNNEL = "orbit-route-tunnel"
     const val ROUTE_TUNNEL_CASING = "orbit-route-tunnel-casing"
 
@@ -121,6 +121,17 @@ object OrbitStyle {
 
     /** A soft shadow under the route where it really is on a bridge: it reads as lifted off the ground. */
     const val ROUTE_RAISED_SHADOW = "orbit-route-raised-shadow"
+
+    /**
+     * The route in a tunnel or underpass: one continuous line, dimmed to this, under the roads
+     * that cross over it, so it reads as passing beneath them. (It was dashed: on the tilted map
+     * the dashes of its stacked lines drew a ladder of stripes that read as a zebra crossing.)
+     */
+    const val TUNNEL_OPACITY = 0.55
+
+    /** The route gloss's opacity by night and by day. */
+    const val SHEEN_NIGHT = 0.12
+    const val SHEEN_DAY = 0.16
     const val ALTERNATES_RAISED = "orbit-alternates-raised"
     const val ALTERNATES_BRIDGE_CASING = "orbit-alternates-bridge-casing"
 
@@ -502,7 +513,7 @@ object OrbitStyle {
         fun sheen(id: String, filter: JSONArray, layout: JSONObject = round) = line(
             id, ROUTE, filter,
             JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
-                .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+                .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) SHEEN_NIGHT else SHEEN_DAY),
             layout,
         )
         fun altCasing(id: String, filter: JSONArray, layout: JSONObject = round) =
@@ -511,7 +522,7 @@ object OrbitStyle {
             line(id, ALTERNATES, filter, JSONObject().put("line-color", altColor).put("line-width", w(3.0, 8.0, 24.0)))
 
         // Under the ground roads, so a road crossing over the tunnel is drawn over it. A dim
-        // rim and a dashed line in the route's colour: the route is still there, below.
+        // rim and a continuous, dimmed line in the route's colour: the route goes on, below.
         val tunnel = listOf(
             line(
                 ROUTE_TUNNEL_CASING, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
@@ -519,8 +530,7 @@ object OrbitStyle {
             ),
             line(
                 ROUTE_TUNNEL, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
-                JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", if (night) 0.85 else 0.9)
-                    .put("line-dasharray", JSONArray(listOf(1.6, 1.1))),
+                JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", TUNNEL_OPACITY),
                 flat,
             ),
         )
