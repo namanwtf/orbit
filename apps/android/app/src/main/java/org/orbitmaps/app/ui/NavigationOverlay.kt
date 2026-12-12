@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -31,12 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -81,9 +85,6 @@ private const val NEW_ROUTE_MS = 2_600L
  * it is never left out for being tall: it takes the room the camera chip and junction card leave.
  */
 private const val SAT_PRIORITY = 2
-
-/** The highway card's place in the alert column: after the camera, junction and satellites. */
-private const val HIGHWAY_PRIORITY = 3
 
 /**
  * In-drive HUD: turn card, trip bar, the speed pill with its one hazard note,
@@ -224,9 +225,9 @@ fun NavigationOverlay(
     }
 
     val cameraAlert = hud?.let { RoadAhead.camera(nav.nextCamera, it.travelled, nav.speed, it.speedLimit) }
-    // A mapped railway level crossing ahead (nav/RailCrossingWatch): a note above the speed pill.
+    // A mapped railway level crossing ahead (nav/RailCrossingWatch): a note with the speed pill.
     val railAheadM = hud?.let { h -> nav.nextRailCrossing?.let { it.at - h.travelled } }?.takeIf { it > 0 }
-    // The notes above the speed pill (ui/DriveNotes), nearest next to it: the camera within reach and the one
+    // The notes with the speed pill (ui/DriveNotes), nearest next to it: the camera within reach and the one
     // further ahead, the start of an average-speed check, the railway crossing, the speed breakers, and a limit
     // change while an average-speed check holds the pill's small text.
     val zones = remember(features) { org.orbitmaps.app.features.SpeedZones.along(features) }
@@ -349,6 +350,8 @@ fun NavigationOverlay(
 
     // The junction picture hangs under the turn card, in its window; not while rerouting (TurnCardJunction).
     val junctionShown = TurnCardJunction.attached(junction, junctionM, rerouting)
+    // The speed pill slides when the panels above it change; it snaps with reduced motion or battery saver.
+    val still = LocalReduceMotion.current || frost.saver
     val openSatellites = {
         gpsDetails = !gpsDetails
         gpsDetailsAuto = false
@@ -426,34 +429,44 @@ fun NavigationOverlay(
         },
         attribution = { Attribution(Modifier.hudOrder(HudOrder.CREDIT)) },
         // The trip's progress strip down the right edge (also the thin line on the trip bar), off while the
-        // satellite panel spans the screen; the speed sits in the one speed pill, in the roadLimit slot.
+        // satellite panel spans the screen.
         rail = { DriveRail(route, nav.progressBeforeM, hud?.remainingM, hidden = gpsDetails, Modifier.hudOrder(HudOrder.RAIL)) },
-        speed = {},
-        roadLimit = {
-            NotesAbovePill(notes, Modifier.hudOrder(HudOrder.ROAD_LIMIT)) {
-                val limit = hud?.shownSpeedLimit
-                Box {
-                    // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
-                    val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
-                    val red = SpeedPill.redFill(alerts, live)
-                    DriveSpeedPill(
-                        nav.speed, units, limit, RoadSigns.speedSign(country),
-                        over = red, live = live,
-                        // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
-                        secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(nav.drivenM, nav.tripTimeS), red),
-                        limitCue = limitCue,
-                        // Over the limit: the average speed and the distance left grow under it, as before.
-                        overRows = SpeedPill.overRows(red, alerts.zone, nav.drivenM, nav.tripTimeS, SpeedCluster.remainingM(hud?.routeLength, hud?.travelled), units),
-                    )
-                    // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
-                    SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
-                    val zoneText = when (val e = alerts.zoneEvent) {
-                        is ZoneTracker.Event.Entered -> SpeedText.zoneEntered(alerts.zone, e, units)
-                        is ZoneTracker.Event.Left -> SpeedText.zoneLeft(e, units)
-                        null -> null
-                    }
-                    SpeedAnnouncement(alerts.zoneSeq, zoneText)
+        // The one speed pill, top-left right under the turn card and the panels below it (HudLayout); it
+        // slides along when they grow or shrink, and compacts rather than leave when the room is short.
+        speed = {
+            val limit = hud?.shownSpeedLimit
+            Box(Modifier.hudOrder(HudOrder.SPEED).slideToPlace(still)) {
+                // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
+                val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
+                val red = SpeedPill.redFill(alerts, live)
+                DriveSpeedPill(
+                    nav.speed, units, limit, RoadSigns.speedSign(country),
+                    over = red, live = live,
+                    // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
+                    secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(nav.drivenM, nav.tripTimeS), red),
+                    limitCue = limitCue,
+                    // Over the limit: the average speed and the distance left grow under it, as before.
+                    overRows = SpeedPill.overRows(red, alerts.zone, nav.drivenM, nav.tripTimeS, SpeedCluster.remainingM(hud?.routeLength, hud?.travelled), units),
+                )
+                // TalkBack, politely and once: over the limit, into and out of an average-speed zone.
+                SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+                val zoneText = when (val e = alerts.zoneEvent) {
+                    is ZoneTracker.Event.Entered -> SpeedText.zoneEntered(alerts.zone, e, units)
+                    is ZoneTracker.Event.Left -> SpeedText.zoneLeft(e, units)
+                    null -> null
                 }
+                SpeedAnnouncement(alerts.zoneSeq, zoneText)
+            }
+        },
+        // The hazard notes go with the pill: under it, nearest first (else beside it); one child each.
+        notes = { for (n in notes) DriveNoteView(n, Modifier.hudOrder(HudOrder.SPEED).slideToPlace(still)) },
+        // Bottom-left above the trip bar: services, fuel and tolls ahead on the motorway, kept off the car and its ring.
+        callout = {
+            if (highway != null && hud != null) {
+                HighwayCard(
+                    highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.hudOrder(HudOrder.ALERTS), note = evNote,
+                    onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
+                )
             }
         },
         buttons = {
@@ -473,14 +486,13 @@ fun NavigationOverlay(
         },
         wideStack = gpsDetails,
         turnJunction = junctionShown,
+        headingUp = !northUp && nav.mode.headingUp,
         stack = { fitReserve ->
-            // The alerts start at the top, under the turn card (the speed circle follows them in
-            // portrait); the highway card sits at the bottom of the column (bottom-left, above the
-            // limit pill in portrait, above the pill in landscape).
-            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, atBottom = setOf(HIGHWAY_PRIORITY), onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
+            // The alerts start at the top, under the turn card (the speed pill follows them in portrait).
+            PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
                 // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card, then the
-                // other cards below it. The junction picture and the GPS line are on the turn card.
+                // other cards below it. The junction picture and the GPS line are on the turn card; the highway card is the callout.
                 if (gpsDetails) {
                     SatellitePanel(
                         snapshot = { gnss.value },
@@ -492,12 +504,6 @@ fun NavigationOverlay(
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 }
-                if (highway != null && hud != null) {
-                    HighwayCard(
-                        highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.priority(HIGHWAY_PRIORITY), note = evNote,
-                        onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
-                    )
-                }
                 if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
             }
         },
@@ -505,12 +511,12 @@ fun NavigationOverlay(
 
     // The reroute cue floats over the HUD, eased in and out a single time. When hidden the
     // AnimatedVisibility draws nothing, so it costs no frames while idle.
-    val still = LocalReduceMotion.current
+    val reduced = LocalReduceMotion.current
     Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = showNewRoute,
-            enter = fadeIn(OrbitMotion.spec(still)) + scaleIn(OrbitMotion.spec(still), initialScale = 0.9f),
-            exit = fadeOut(OrbitMotion.spec(still)) + scaleOut(OrbitMotion.spec(still), targetScale = 0.9f),
+            enter = fadeIn(OrbitMotion.spec(reduced)) + scaleIn(OrbitMotion.spec(reduced), initialScale = 0.9f),
+            exit = fadeOut(OrbitMotion.spec(reduced)) + scaleOut(OrbitMotion.spec(reduced), targetScale = 0.9f),
         ) {
             NewRouteChip()
         }
@@ -559,8 +565,10 @@ fun NavigationOverlay(
  * may emit nothing. Measurement uses the turn card's real height, so a lane
  * strip or a "Then" row pushes the rail and the alert column down instead of
  * covering them. In portrait the alert column is measured before the speed
- * circle, which is placed right below the column's content (the column's
- * panel choice leaves it room, see `fitReserve`).
+ * pill is placed, right below the column's content (the column's panel choice
+ * leaves it room, see `fitReserve`); its hazard notes follow it. The follow
+ * car with its compass ring is worked out with the camera's own rules
+ * ([HudLayout.carKeepOut]) so the pill, the notes and the callout stay off it.
  */
 @Composable
 private fun HudScaffold(
@@ -572,21 +580,30 @@ private fun HudScaffold(
     pill: @Composable () -> Unit,
     attribution: @Composable () -> Unit,
     rail: @Composable () -> Unit,
+    /** The speed pill (top-left, under the column's content). */
     speed: @Composable () -> Unit,
-    roadLimit: @Composable () -> Unit,
+    /** The hazard notes, one child each, nearest first: under the speed pill, as many as fit. */
+    notes: @Composable () -> Unit,
+    /** The along-the-route callout (bottom-left above the trip pill, clear of the car). */
+    callout: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
-    /** The alert column; gets the room (px) it must leave free for the speed circle below its content. */
+    /** The alert column; gets the room (px) it must leave free for the speed pill below its content. */
     stack: @Composable (fitReserve: () -> Int) -> Unit,
     /** True while the satellite panel is open: in portrait the alert column spans the full width. */
     wideStack: Boolean = false,
     /** The junction picture hangs under the turn card: the card may be that much taller (HudLayout.turnMaxHeight). */
     turnJunction: Boolean = false,
+    /** The camera follows heading-up (the car sits low): the car's place follows the same rule. */
+    headingUp: Boolean = true,
 ) {
     val density = LocalDensity.current.density
     val rules = remember(density) { HudLayout(density) }
     val reserve = remember { IntArray(1) }
     val stackContent: @Composable () -> Unit = { stack { reserve[0] } }
-    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stackContent, roadLimit), modifier = modifier) { m, c ->
+    // The map fills the window and this HUD sits inside the system bars: the car's place is worked out in the map's terms.
+    val bars = WindowInsets.systemBars
+    val direction = LocalLayoutDirection.current
+    Layout(contents = listOf(turn, pill, attribution, rail, speed, buttons, stackContent, notes, callout), modifier = modifier) { m, c ->
         val w = c.maxWidth
         val h = c.maxHeight
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
@@ -597,42 +614,59 @@ private fun HudScaffold(
         // Anchored to the top edge: the whole width in portrait, the left column in landscape.
         val turnW = rules.turnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = turnW, maxWidth = turnW, maxHeight = turnMax))
-        // The limit and road pill takes its natural width, up to what is left of the bottom row beside the buttons.
-        val limitW = rules.roadLimitMaxWidth(w.toFloat(), h.toFloat(), (buttonsP?.width ?: 0).toFloat()).toInt()
-        val limitP = m[7].firstOrNull()?.measure(Constraints(maxWidth = limitW, maxHeight = h / 3))?.takeIf { it.width > 0 && it.height > 0 }
-        // The speed circle (zone panel) takes its natural size; over the limit it grows downward, but never
-        // lower than the limit pill (so the alert column below it only gets what is left).
-        val speedMaxH = rules.speedMaxHeight(w.toFloat(), h.toFloat(), (turnP?.height ?: 0).toFloat(), pillH.toFloat(), (limitP?.height ?: 0).toFloat()).toInt()
-        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = (w * 2) / 3, maxHeight = speedMaxH.coerceAtLeast(0)))
-        fun frameFor(contentH: Int, lowH: Int) = rules.frame(
+        // The speed pill takes its natural size (over the limit it grows downward); the layout compacts it if need be.
+        val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h))
+        // The notes and the callout take their natural width, up to what is left beside the buttons and the rail.
+        val cornerW = rules.cornerMaxWidth(w.toFloat(), h.toFloat(), (buttonsP?.width ?: 0).toFloat()).toInt().coerceAtLeast(0)
+        val noteP = m[7].map { it.measure(Constraints(maxWidth = cornerW, maxHeight = h)) }.filter { it.width > 0 && it.height > 0 }
+        val calloutM = m[8].firstOrNull()
+        val calloutSize = calloutM?.let { cm ->
+            val natural = cm.maxIntrinsicWidth(h)
+            if (natural <= 0) null else CalloutSize(natural.toFloat()) { width -> cm.maxIntrinsicHeight(width.toInt().coerceAtLeast(0)).toFloat() }
+        }
+        fun frameFor(contentH: Int, car: Slot?) = rules.frame(
             w.toFloat(), h.toFloat(),
             (turnP?.height ?: 0).toFloat(), pillH.toFloat(),
             (speedP?.width ?: 0).toFloat(), (speedP?.height ?: 0).toFloat(),
             (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
-            (limitP?.width ?: 0).toFloat(), (limitP?.height ?: 0).toFloat(),
-            wideStack = wideStack, stackContentHeight = contentH.toFloat(), stackLowHeight = lowH.toFloat(),
+            wideStack = wideStack, stackContentHeight = contentH.toFloat(),
+            notes = noteP.map { it.width.toFloat() to it.height.toFloat() },
+            callout = calloutSize, car = car,
         )
-        // First the alert column, in the room under the turn card: with the speed circle it shares
-        // the box, so the panels it shows are picked to leave the circle's height free below them.
-        val box = frameFor(0, 0)
-        reserve[0] = if (!box.landscape && box.speed != null && speedP != null) speedP.height + rules.gap.toInt() else 0
+        // The car's place depends only on the free band (turn card, trip pill), never on the speed pill or the callout.
+        val car = rules.carKeepOut(
+            frameFor(0, null).free, w.toFloat(), h.toFloat(),
+            bars.getTop(this).toFloat(), bars.getBottom(this).toFloat(), bars.getLeft(this, direction).toFloat(), bars.getRight(this, direction).toFloat(),
+            headingUp,
+        )
+        // First the alert column, in the room under the turn card: the speed pill shares that room, so the
+        // panels it shows are picked to leave the pill's height free below them.
+        val box = frameFor(0, car)
+        reserve[0] = if (!box.landscape && speedP != null) speedP.height + rules.gap.toInt() else 0
         val stackP = m[6].firstOrNull()?.measure(Constraints(maxWidth = box.stackBox.w.toInt().coerceAtLeast(0), maxHeight = box.stackBox.h.toInt().coerceAtLeast(0)))
         val contentH = stackP?.get(StackContentBottom)?.takeIf { it != AlignmentLine.Unspecified } ?: 0
-        val lowTop = stackP?.get(StackLowTop)?.takeIf { it != AlignmentLine.Unspecified }
-        val lowH = if (lowTop != null && stackP != null) stackP.height - lowTop else 0
-        val f = if (box.landscape) box else frameFor(contentH, lowH)
+        val f = if (box.landscape) box else frameFor(contentH, car)
         onFrame(f)
         val attrP = m[2].firstOrNull()?.measure(Constraints(maxWidth = f.attribution.w.toInt().coerceAtLeast(0), maxHeight = f.attribution.h.toInt().coerceAtLeast(0)))
         val railP = f.rail?.let { r -> m[3].firstOrNull()?.measure(Constraints.fixed(r.w.toInt(), r.h.toInt())) }
+        val calloutP = f.callout?.let { s -> calloutM?.measure(Constraints(maxWidth = s.w.toInt().coerceAtLeast(0), maxHeight = h)) }
         layout(w, h) {
             turnP?.place(f.turn.x.toInt(), f.turn.y.toInt())
             pillP?.place(f.pill.x.toInt(), f.pill.y.toInt())
             attrP?.place((f.attribution.x + (f.attribution.w - attrP.width) / 2).toInt(), (f.attribution.y + (f.attribution.h - attrP.height) / 2).toInt())
             f.rail?.let { r -> railP?.place(r.x.toInt(), r.y.toInt()) }
-            f.speed?.let { s -> speedP?.place(s.x.toInt(), s.y.toInt()) }
-            f.roadLimit?.let { r -> limitP?.place(r.x.toInt(), r.y.toInt()) }
             f.buttons?.let { b -> buttonsP?.place(b.x.toInt(), b.y.toInt()) }
             stackP?.place(f.stackBox.x.toInt(), f.stackBox.y.toInt())
+            f.callout?.let { s -> calloutP?.place(s.x.toInt(), (s.bottom - calloutP.height).toInt()) }
+            // Last, so a compacted pill is never under a panel.
+            f.speed?.let { s ->
+                speedP?.placeWithLayer(s.x.toInt(), s.y.toInt()) {
+                    scaleX = f.speedScale
+                    scaleY = f.speedScale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                }
+            }
+            f.notes.forEachIndexed { i, s -> noteP.getOrNull(i)?.place(s.x.toInt(), s.y.toInt()) }
         }
     }
 }

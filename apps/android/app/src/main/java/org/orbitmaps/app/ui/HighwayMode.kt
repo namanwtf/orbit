@@ -217,7 +217,8 @@ fun HighwayCard(
                     val amenities = service.info.amenities
                     // Packs built before amenities were indexed have none: no empty row then.
                     if (amenities.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Wraps when the card is narrowed beside the car's compass ring (CalloutPlacement): every icon stays.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (a in amenities.take(6)) AmenityIcon(a, c.goodInk, 16.dp)
                         }
                         Spacer(Modifier.height(4.dp))
@@ -249,13 +250,14 @@ fun HighwayCard(
                     }
                 }
             }
-            // Electric car: "Last charger in range: Ionity Hub, 34 km" (ev/ChargingPlan), one calm line.
+            // Electric car: "Last charger in range: Ionity Hub, 34 km" (ev/ChargingPlan), one calm line
+            // (up to four when the card is narrowed beside the car's compass ring).
             if (note != null) {
                 Text(
                     note,
                     color = c.text,
                     fontSize = 12.sp,
-                    maxLines = 2,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
@@ -282,14 +284,17 @@ private fun Modifier.placeTap(stop: HighwayStop, travelled: Double, units: Units
         }
 }
 
-/** "10.5 km" with the number large; capped at 1.5× with large text so the card stays a card. */
+/**
+ * "10.5 km" with the number large; capped at 1.5× with large text so the card stays a card. The unit
+ * goes under the number when the card is too narrow for both on one line (beside the car's ring).
+ */
 @Composable
 private fun BigDistance(units: Units, m: Double, size: Float) {
     val c = LocalOrbitColors.current
     val q = units.roadDistance(m)
-    Row(verticalAlignment = Alignment.Bottom) {
+    FlowRow {
         Text(q.value, color = c.text, fontSize = cappedSp(size, FontScaleCap.HUD_NUMBERS), fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(" ${q.unit}", color = c.text, fontSize = cappedSp(size * 0.55f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(bottom = (size / 10).dp))
+        Text(" ${q.unit}", color = c.text, fontSize = cappedSp(size * 0.55f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.align(Alignment.Bottom).padding(bottom = (size / 10).dp))
     }
 }
 

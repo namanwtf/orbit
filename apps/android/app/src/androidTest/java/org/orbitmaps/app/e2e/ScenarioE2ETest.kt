@@ -600,7 +600,7 @@ class ScenarioE2ETest {
             Device.waitFor(15_000, 250) { m.location.value?.let { haversine(LngLat(it.longitude, it.latitude), first) < 20 } == true }
             s.click(By.text("Start"), "Start (guidance on GPS)")
             s.need(By.descStartsWith("In "), 45_000, "the turn card")
-            // A real trip opens the satellite panel by itself; closed, so the alert column has room for the highway card.
+            // A real trip opens the satellite panel by itself; closed, as a driver would, so it covers nothing in the pictures.
             Device.find(By.desc("Close satellite positioning"), 10_000)?.let { s.click(By.desc("Close satellite positioning"), "close the satellite panel") }
             phase("drive")
             s.need(By.descStartsWith("$SEED_NAME,"), 60_000, "the seeded petrol station on the highway card")
