@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.59 — 2026-12-12
+
 ### Added
 - Navigation: tap a service area, petrol, CNG or charging station in "Details of the highway ahead", or on the card bottom-left, to see how far ahead it is, which side of the road it is on and what the detour costs ("+3 min, +1.2 km", worked out on your phone), then add it as a stop without leaving guidance, with Undo for a few seconds (longer if you set a longer "Time to take action" in Accessibility settings); the sheet is now solid, so the turn card and map no longer show through it. (2026-12-12)
 
