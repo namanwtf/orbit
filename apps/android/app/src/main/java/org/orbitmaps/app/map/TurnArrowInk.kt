@@ -3,80 +3,91 @@ package org.orbitmaps.app.map
 import kotlin.math.pow
 
 /**
- * The turn arrow's colours (0xRRGGBB), all from the route's own (map/RouteInk), so the arrow
- * reads as the route's own maneuver glyph laid on it:
+ * The turn arrow's colours (0xRRGGBB) and glow, all from the route's own colour (map/RouteInk),
+ * so the arrow reads as a lit-up piece of the route:
  *
- *  - [fill]: a light tint of the route's colour, solid along the arrow: [DAY_LIGHT] of the way
- *    to white by day (the indigo goes to a soft periwinkle, near the night route colour), paler
- *    at night ([NIGHT_LIGHT]: a pale lavender on the lighter night indigo). Never so light that
- *    it fades into its rim: the tint is eased back until the fill keeps [MIN_RIM_CONTRAST] on
- *    it, so a world's own route colour (Blueprint's magenta, the neon styles' lime) is tinted
- *    the same way and stays clear;
- *  - [rim]: the route's own rim ([RouteInk.casing]): white by day, the night route casing at
- *    night, so the arrow's edge is the route's edge;
+ *  - [core]: the arrow's body and head, a near-white tint of the route's colour, [NIGHT_LIGHT]
+ *    of the way to white at night (a pale lavender on the night indigo), a touch deeper by day
+ *    ([DAY_LIGHT]) so it holds on a light map;
+ *  - [edge]: a thin line just outside the core in the route's own colour, deepened only as much
+ *    as it takes for the core to keep [MIN_EDGE_CONTRAST] on it (a world's light route colour,
+ *    the neon styles' lime, goes a little darker), so the core never melts into its edge;
+ *  - [glow] at [glowOpacity]: a soft blurred halo in the route's colour round the whole arrow,
+ *    [glowShare] of the route's width across, feathered over [glowBlurShare] of it: wide and
+ *    plain at night, narrow and faint by day. Battery saver drops it (a blurred line);
+ *  - [flare]: the route's colour lightened, the halo of the light sweep that runs along the
+ *    arrow when it shows (map/TurnArrowSweep), with a white [shine] down the core;
  *  - [shadow] at [shadowOpacity]: the soft dark edge under Orbit's route chevrons
- *    (RouteExtras.chevron draws 0x4d000000 under its white stroke), blurred, for depth;
- *  - [glow] at [glowOpacity]: a soft halo in the route's colour, plain at night where it makes
- *    the arrow carry, faint by day. Battery saver drops it (a blurred line).
+ *    (RouteExtras.chevron draws 0x4d000000 under its white stroke), blurred, for lift.
  *
  * Pure, unit-tested (TurnArrowInkTest checks the contrasts on every style and world).
  */
 data class TurnArrowInk(
-    val fill: Int,
-    val rim: Int,
-    val shadow: Int,
-    val shadowOpacity: Float,
+    val core: Int,
+    val edge: Int,
     val glow: Int,
     val glowOpacity: Float,
+    val glowShare: Double,
+    val glowBlurShare: Double,
+    val flare: Int,
+    val shine: Int,
+    val shadow: Int,
+    val shadowOpacity: Float,
 ) {
     companion object {
-        /** The fill is this share of the way from the route colour to white: by day, at night. */
-        const val DAY_LIGHT = 0.35
-        const val NIGHT_LIGHT = 0.65
+        /** The core is this share of the way from the route colour to white: by day, at night. */
+        const val DAY_LIGHT = 0.80
+        const val NIGHT_LIGHT = 0.88
 
-        /** The fill keeps at least this contrast on its rim (WCAG ratio). */
-        const val MIN_RIM_CONTRAST = 3.1
+        /** The core keeps at least this contrast on its edge (WCAG ratio). */
+        const val MIN_EDGE_CONTRAST = 3.0
+
+        /** The glow at night: opacity, width and feather as shares of the route line's width. */
+        const val GLOW_NIGHT = 0.6f
+        const val GLOW_NIGHT_SHARE = 3.2
+        const val GLOW_NIGHT_BLUR = 1.9
+
+        /** The glow by day: subtle. */
+        const val GLOW_DAY = 0.28f
+        const val GLOW_DAY_SHARE = 2.4
+        const val GLOW_DAY_BLUR = 1.0
+
+        /** The sweep's halo is the route colour this share of the way to white. */
+        const val FLARE_LIGHT = 0.3
 
         /** The chevrons' shadow: black at 0x4d. */
         const val SHADOW = 0x000000
         const val SHADOW_OPACITY = 0x4d / 255f
 
-        /** The glow's opacity at night and by day. */
-        const val GLOW_NIGHT = 0.42f
-        const val GLOW_DAY = 0.16f
-
-        /** The arrow on a route drawn in [route] (0xRRGGBB) in [theme], with the route's rim there. */
+        /** The arrow on a route drawn in [route] (0xRRGGBB) in [theme]. */
         fun of(route: Int, theme: MapTheme): TurnArrowInk {
             val night = theme == MapTheme.NIGHT
             val r = route and 0xFFFFFF
-            val rim = RouteInk.casing(theme)
+            val core = mix(r, 0xFFFFFF, if (night) NIGHT_LIGHT else DAY_LIGHT)
             return TurnArrowInk(
-                fill = tint(r, rim, if (night) NIGHT_LIGHT else DAY_LIGHT),
-                rim = rim,
-                shadow = SHADOW,
-                shadowOpacity = SHADOW_OPACITY,
+                core = core,
+                edge = edge(r, core),
                 glow = r,
                 glowOpacity = if (night) GLOW_NIGHT else GLOW_DAY,
+                glowShare = if (night) GLOW_NIGHT_SHARE else GLOW_DAY_SHARE,
+                glowBlurShare = if (night) GLOW_NIGHT_BLUR else GLOW_DAY_BLUR,
+                flare = mix(r, 0xFFFFFF, FLARE_LIGHT),
+                shine = 0xFFFFFF,
+                shadow = SHADOW,
+                shadowOpacity = SHADOW_OPACITY,
             )
         }
 
         /**
-         * [route] tinted up to [light] of the way to white, eased back (in steps of a hundredth)
-         * until it keeps [MIN_RIM_CONTRAST] on [rim]; a route colour already too close to its rim
-         * is deepened towards black instead, as little as that takes.
+         * The edge round [core]: [route] itself, deepened towards black (in steps of a hundredth)
+         * only until the core keeps [MIN_EDGE_CONTRAST] on it.
          */
-        fun tint(route: Int, rim: Int, light: Double): Int {
-            var k = (light * 100).toInt()
-            while (k >= 0) {
-                val c = mix(route, 0xFFFFFF, k / 100.0)
-                if (contrast(c, rim) >= MIN_RIM_CONTRAST) return c
-                k--
-            }
-            for (d in 1..100) {
+        fun edge(route: Int, core: Int): Int {
+            for (d in 0..100) {
                 val c = mix(route, 0x000000, d / 100.0)
-                if (contrast(c, rim) >= MIN_RIM_CONTRAST) return c
+                if (contrast(core, c) >= MIN_EDGE_CONTRAST) return c
             }
-            return route
+            return 0x000000
         }
 
         /** [a] blended [t] (0…1) of the way to [b], per sRGB channel. */

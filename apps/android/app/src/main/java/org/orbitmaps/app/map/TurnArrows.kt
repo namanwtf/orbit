@@ -1,7 +1,9 @@
 package org.orbitmaps.app.map
 
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.angleDelta
 import org.orbitmaps.app.geo.bearing
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -75,6 +77,8 @@ class TurnArrowPlan(
  * at its end. Rules at the edges:
  *
  *  - it never starts before the previous turn (the leg between two turns is not drawn twice);
+ *  - where the maneuver point lies a little past the bend it is for (up to [BEND_WINDOW_M]), it
+ *    starts [BEND_LEAD_M] before the bend, so the road is always seen turning;
  *  - turns so close that their arrows would overlap are one arrow, from the first turn's start
  *    to the last one's end, with one head (at most [MAX_CHAIN] turns, [MAX_CHAIN_M] long): it
  *    never ends in the middle of the next turn; a roundabout's entry always runs on round the
@@ -114,6 +118,12 @@ object TurnArrows {
 
     /** ...or when the whole arrow would be shorter than this. */
     const val MIN_LENGTH_M = 15.0
+
+    /** A bend of at least [BEND_DEG] (read over [BEND_SPAN_M] each side) up to [BEND_WINDOW_M] before the maneuver point starts the arrow [BEND_LEAD_M] before it. */
+    const val BEND_DEG = 35.0
+    const val BEND_SPAN_M = 8.0
+    const val BEND_WINDOW_M = 45.0
+    const val BEND_LEAD_M = 15.0
 
     /** The head's bearing is read over this much of the route before the end. */
     const val HEAD_BASE_M = 6.0
@@ -173,7 +183,10 @@ object TurnArrows {
                 break
             }
         }
-        val start = maxOf(at - before(m.kmh), prevTurn.coerceAtMost(at), 0.0)
+        // A maneuver point some way past the bend it is for (a junction mapped a little on): the
+        // arrow starts before the bend all the same, so it always shows the road turning.
+        val lead = bendBefore(plan, at)?.let { minOf(at - before(m.kmh), it - BEND_LEAD_M) } ?: (at - before(m.kmh))
+        val start = maxOf(lead, prevTurn.coerceAtMost(at), 0.0)
         var last = index
         var end = at + after(m.kmh)
         var chained = 1
@@ -196,6 +209,26 @@ object TurnArrows {
         return TurnArrow(start, end, last)
     }
 
+    /**
+     * The first sharp bend of the route (at least [BEND_DEG], read over [BEND_SPAN_M] each side of
+     * a point of the line) in the [BEND_WINDOW_M] before [at], not counting the maneuver point
+     * itself; null for none.
+     */
+    fun bendBefore(plan: TurnArrowPlan, at: Double): Double? {
+        val line = plan.line
+        val cum = plan.cum
+        val from = at - BEND_WINDOW_M
+        fun p(d: Double) = RouteLevels.clip(line, cum, d, d).last()
+        for (i in 1 until line.size - 1) {
+            val d = cum[i]
+            if (d < from) continue
+            if (d >= at - BEND_SPAN_M) break
+            val turn = angleDelta(bearing(p(d - BEND_SPAN_M), p(d)), bearing(p(d), p(d + BEND_SPAN_M)))
+            if (abs(turn) >= BEND_DEG) return d
+        }
+        return null
+    }
+
     private fun nextTurnAfter(ms: List<ArrowManeuver>, i: Int): Int? {
         for (k in i + 1 until ms.size) if (ms[k].turn) return k
         return null
@@ -214,8 +247,8 @@ object TurnArrows {
         return levels.lastOrNull { it.start <= d }?.level ?: RouteLevel.RAISED
     }
 
-    /** The tail fades in over this share of the arrow's length, from see-through to solid. */
-    const val TAIL_SHARE = 0.15
+    /** The tail fades in over this share of the arrow's length, from fully see-through to solid. */
+    const val TAIL_SHARE = 0.4
 
     /** The cut where the car is on the arrow moves in steps of this many metres (a new cut, new data). */
     const val CUT_STEP_M = 2.0
@@ -254,20 +287,7 @@ object TurnArrows {
         val levels = plan.levels.ifEmpty { RouteLevels.unknown(plan.length) }
         var n = 0
         fun line(p: Double, q: Double, kind: String) {
-            for (r in levels) {
-                val x = maxOf(p, r.start)
-                val y = minOf(q, r.end)
-                if (y - x < 0.05) continue
-                if (n++ > 0) sb.append(',')
-                sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"").append(kind)
-                sb.append("\",\"$LEVEL\":\"").append(r.level.code).append('"')
-                sb.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
-                for ((i, pt) in RouteLevels.clip(plan.line, plan.cum, x, y).withIndex()) {
-                    if (i > 0) sb.append(',')
-                    GeoJsonText.coord(sb, pt)
-                }
-                sb.append("]}}")
-            }
+            n = appendLines(sb, plan, levels, p, q, kind, "", n)
         }
         line(a, minOf(fadeEnd, b), TAIL)
         line(maxOf(a, fadeEnd), b, STRETCH)
@@ -280,6 +300,30 @@ object TurnArrows {
         GeoJsonText.coord(sb, tip)
         sb.append("}}]}")
         return sb.toString()
+    }
+
+    /**
+     * Appends the route from [p] to [q] metres along [plan]'s line as one LineString feature of
+     * [kind] per level of [levels] it crosses (with [extra] properties, `,"x":1` style, after the
+     * level), each after a comma when [n] features came before; returns the new count.
+     */
+    internal fun appendLines(sb: StringBuilder, plan: TurnArrowPlan, levels: List<LevelRun>, p: Double, q: Double, kind: String, extra: String, n: Int): Int {
+        var count = n
+        for (r in levels) {
+            val x = maxOf(p, r.start)
+            val y = minOf(q, r.end)
+            if (y - x < 0.05) continue
+            if (count++ > 0) sb.append(',')
+            sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"").append(kind)
+            sb.append("\",\"$LEVEL\":\"").append(r.level.code).append('"').append(extra)
+            sb.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
+            for ((i, pt) in RouteLevels.clip(plan.line, plan.cum, x, y).withIndex()) {
+                if (i > 0) sb.append(',')
+                GeoJsonText.coord(sb, pt)
+            }
+            sb.append("]}}")
+        }
+        return count
     }
 
     /** How far the growing arrow has got at [t] (0…1) of the animation: fast at first, easing to rest. */

@@ -117,17 +117,33 @@ class TurnArrowsTest {
         // The head is 20 m up the new road, pointing north.
         assertEquals(0.0, haversine(headAt(json), at(200.0, 20.0)), 0.5)
         assertEquals(0.0, abs(angleDelta(headBearing(json), 0.0)), 1.0)
-        // One solid body on the ground through the corner, after a tail that fades in over the first 15%.
+        // One solid body on the ground through the corner, after a tail that fades in from nothing over the first 40%.
         val tails = features(json).filter { kind(it) == TurnArrows.TAIL }
         val stretches = features(json).filter { kind(it) == TurnArrows.STRETCH }
         assertEquals(listOf("g"), tails.map(::level))
         assertEquals(listOf("g"), stretches.map(::level))
-        assertEquals(7.5, length(tails.single()), 0.1)
-        assertEquals(42.5, length(stretches.single()), 0.1)
+        assertEquals(20.0, length(tails.single()), 0.1)
+        assertEquals(30.0, length(stretches.single()), 0.1)
         assertTrue(coords(stretches.single()).any { haversine(it, at(200.0, 0.0)) < 0.5 })
         // The tail runs on into the body, and the body ends where the head's base is.
         assertEquals(0.0, haversine(coords(tails.single()).last(), coords(stretches.single()).first()), 0.05)
         assertEquals(0.0, haversine(coords(stretches.single()).last(), headAt(json)), 0.05)
+    }
+
+    @Test
+    fun aManeuverPointMappedPastItsBendStillStartsBeforeTheBend() {
+        // The junction's point lies 31 m up the new road: the arrow still starts 15 m before the corner.
+        val p = plan(corner, turn(231.0))
+        val a = TurnArrows.arrow(p, 0)!!
+        // (The bend is found within a few metres of the corner: it is read over 8 m each side.)
+        val bend = TurnArrows.bendBefore(p, 231.0)!!
+        assertTrue("$bend", bend in 194.0..200.0)
+        assertEquals(bend - TurnArrows.BEND_LEAD_M, a.start, 1e-6)
+        assertEquals(251.0, a.end, 1e-6)
+        // A gentle curve is no bend, and the maneuver's own corner is not one before it.
+        assertNull(TurnArrows.bendBefore(p, 200.0))
+        val gentle = plan(line(0.0 to 0.0, 100.0 to 0.0, 200.0 to 20.0, 300.0 to 40.0), turn(230.0))
+        assertNull(TurnArrows.bendBefore(gentle, 230.0))
     }
 
     @Test
@@ -142,14 +158,15 @@ class TurnArrowsTest {
         assertEquals(184.0, TurnArrows.cut(p, 0, 185.3), 1e-9)
         assertEquals(184.0, TurnArrows.cut(p, 0, 184.0), 1e-9)
         assertEquals(172.0, TurnArrows.cut(p, 0, 173.9), 1e-9)
-        val past = TurnArrows.geoJson(p, a, from = 184.0)
+        assertEquals(192.0, TurnArrows.cut(p, 0, 193.1), 1e-9)
+        val past = TurnArrows.geoJson(p, a, from = 192.0)
         assertTrue(features(past).none { kind(it) == TurnArrows.TAIL })
         val body = features(past).single { kind(it) == TurnArrows.STRETCH }
-        assertEquals(0.0, haversine(coords(body).first(), at(184.0, 0.0)), 0.5)
+        assertEquals(0.0, haversine(coords(body).first(), at(192.0, 0.0)), 0.5)
         assertEquals(0.0, haversine(headAt(past), at(200.0, 20.0)), 0.5)
         // In the tail: the rest of the tail still fades in.
         val inTail = TurnArrows.geoJson(p, a, from = 172.0)
-        assertEquals(5.5, length(features(inTail).single { kind(it) == TurnArrows.TAIL }), 0.1)
+        assertEquals(18.0, length(features(inTail).single { kind(it) == TurnArrows.TAIL }), 0.1)
     }
 
     @Test

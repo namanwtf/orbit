@@ -566,6 +566,17 @@ class ScenarioE2ETest {
                     report.note("turn arrow ($label): wanted on screen for the turn 50…200 m ahead, got ${where ?: "not drawn"}, maneuver $shown, ${ahead?.toInt()} m")
                 }
                 s.screenshot("turn-arrow-$label", "The turn arrow at the next turn, ${ahead?.toInt() ?: "?"} m ahead (${if (label == "night") "night" else "day"} theme)")
+                if (label == "night" && shape != null) {
+                    // One frame of its light sweep, as it runs when the arrow shows: the band near the head, the head lighting up.
+                    val cut = TurnArrows.cut(plan, turn, hud?.travelled ?: from)
+                    fun sweepData(json: String) = Device.instrumentation.runOnMainSync {
+                        s.frames?.map?.style?.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(TurnArrowLayers.SWEEP_SOURCE)?.setGeoJson(json)
+                    }
+                    sweepData(org.orbitmaps.app.map.TurnArrowSweep.geoJson(plan, shape, 0.7, cut))
+                    Thread.sleep(800)
+                    s.screenshot("turn-arrow-night-sweep", "The turn arrow's light sweep reaching its head (night theme)")
+                    sweepData(TurnArrows.EMPTY)
+                }
             }
         } finally {
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
@@ -630,7 +641,7 @@ class ScenarioE2ETest {
             val levels = listOf(RouteLevel.GROUND, RouteLevel.RAISED, RouteLevel.TUNNEL)
             val v = f.view
             val all = RectF(0f, 0f, v.width.toFloat(), v.height.toFloat())
-            val bodyIds = levels.flatMap { listOf(TurnArrowLayers.body(it), TurnArrowLayers.bodyTail(it)) }.filter { style.getLayer(it) != null }
+            val bodyIds = levels.flatMap { listOf(TurnArrowLayers.core(it), TurnArrowLayers.coreTail(it)) }.filter { style.getLayer(it) != null }
             val headIds = levels.map(TurnArrowLayers::head).filter { style.getLayer(it) != null }
             val body = if (bodyIds.isEmpty()) 0 else map.queryRenderedFeatures(all, *bodyIds.toTypedArray()).size
             val heads = if (headIds.isEmpty()) emptyList() else map.queryRenderedFeatures(all, *headIds.toTypedArray())
