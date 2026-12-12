@@ -56,8 +56,80 @@ def qc_items():
         row("Saint-Jean-Baptiste", "area", -71.22299, 46.80969, 70),
         row("Pointe-du-Moulin", "area", -73.54969, 45.49959, 70),
         row("Hochelaga", "area", -73.53, 45.545, 70),
+        # Streets: Quebec's old town has the most of them here, then Old Montreal (whose
+        # streets reach Pointe-du-Moulin); East Angus and Ottawa have none in Quebec's extract.
         row("Rue Saint-Jean", "road", -71.215, 46.811, 30),
+        row("Grande Allée", "road", -71.218, 46.808, 30),
+        row("Côte de la Montagne", "road", -71.205, 46.814, 30),
+        row("Rue Notre-Dame", "road", -73.564, 45.502, 30),
+        row("Rue de la Commune", "road", -73.553, 45.5005, 30),
     ]
+
+
+def poly_text(name, rings):
+    """An Osmosis .poly file with these outer rings."""
+    return name + "\n" + "".join(f"{i}\n" + "".join(f"   {x} {y}\n" for x, y in ring) + "END\n"
+                                  for i, ring in enumerate(rings, 1)) + "END\n"
+
+
+def street_chain(a, b, step=0.003, name="Street"):
+    """Street rows every `step` degrees from a to b: the mapped streets of a town."""
+    n = max(1, round(max(abs(b[0] - a[0]), abs(b[1] - a[1])) / step))
+    return [row(f"{name} {i}", "road", round(a[0] + (b[0] - a[0]) * i / n, 6), round(a[1] + (b[1] - a[1]) * i / n, 6), 30)
+            for i in range(n + 1)]
+
+
+# Taiwan as the 2026-12-11 pack run had it: Wuqiu, a township of two islets off the coast of
+# China with no road or ferry between them, came out as a main place, and its drive went to
+# Xiaoqiu Village on the other islet ("Impossible route between points"). Wuqiu has more
+# names in the index than the cities here, few streets; Taipei, Kaohsiung and Magong (on
+# Penghu, an island with its own roads) have many.
+TW_BBOX = (119.3, 21.8, 122.1, 25.4)
+WUQIU, XIAOQIU = (119.45316, 24.99160), (119.437, 25.001)
+
+
+def tw_items(cities=True):
+    rows = [row("Wuqiu", "city", *WUQIU)] + [row(f"Wuqiu {i}", "city", *WUQIU) for i in range(5)]
+    rows += [row("Xiaoqiu Village", "area", *XIAOQIU, 70)]
+    if cities:
+        rows += [row("Taipei", "city", 121.5654, 25.033), row("臺北", "city", 121.5654, 25.033),
+                 row("Kaohsiung", "city", 120.3014, 22.6273), row("高雄", "city", 120.3014, 22.6273)]
+    rows += [row("Magong", "city", 119.5664, 23.5655), row("Huxi", "area", 119.6, 23.58, 70)]
+    if cities:
+        rows += [row("Zhongzheng", "area", 121.518, 25.0324, 70), row("Zuoying", "area", 120.294, 22.687, 70)]
+    # Daqiu, Wuqiu's islet: three streets within 300 m. Xiaoqiu: one, 2 km of sea away.
+    rows += [row("Daqiu Road", "road", 119.4545, 24.9925, 30), row("Daqiu Harbour", "road", 119.452, 24.9905, 30),
+             row("Daqiu Lane", "road", 119.456, 24.99, 30), row("Xiaoqiu Road", "road", 119.4375, 25.0015, 30)]
+    if cities:
+        rows += street_chain((121.518, 25.0324), (121.5654, 25.033), name="Zhongxiao Road")
+        rows += street_chain((121.55, 25.02), (121.58, 25.05), name="Dunhua Road")
+        rows += street_chain((120.3014, 22.6273), (120.294, 22.687), name="Bo'ai Road")
+        rows += street_chain((120.29, 22.615), (120.32, 22.64), name="Zhonghua Road")
+    rows += street_chain((119.5664, 23.5655), (119.6, 23.58), name="Zhongzheng Road")
+    return rows
+
+
+# Dadra and Nagar Haveli and Daman and Diu: three enclaves in a box that is mostly Gujarat,
+# Maharashtra and sea (BBOX of its catalog profile; the pieces as boxes round
+# openstreetmap.fr's polygon of the extract).
+DNH_BBOX = (70.85, 20.02, 73.24, 20.79)
+DNH_PIECES = [
+    [(70.855, 20.68), (71.03, 20.68), (71.03, 20.765), (70.855, 20.765)],     # Diu
+    [(71.125, 20.74), (71.175, 20.74), (71.175, 20.79), (71.125, 20.79)],     # Simbor, an islet of Diu
+    [(72.8, 20.345), (72.92, 20.345), (72.92, 20.49), (72.8, 20.49)],         # Daman
+    [(72.905, 20.025), (73.24, 20.025), (73.24, 20.385), (72.905, 20.385)],  # Dadra and Nagar Haveli
+]
+
+
+def dnh_items():
+    rows = [row("Vapi", "city", 72.93, 20.40), row("Una", "city", 71.04, 20.82),  # Gujarat, in the box
+            row("Silvassa", "city", 73.0169, 20.2738), row("Daman", "city", 72.8328, 20.417),
+            row("Diu", "city", 70.9874, 20.7141)]
+    rows += street_chain((72.93, 20.40), (72.99, 20.43), name="Vapi Road")  # the biggest town of all
+    rows += street_chain((73.0169, 20.2738), (73.05, 20.3), name="Silvassa Road")
+    rows += street_chain((72.8328, 20.417), (72.85, 20.43), name="Daman Road")
+    rows += street_chain((70.9874, 20.7141), (70.97, 20.72), name="Diu Road")
+    return rows
 
 
 def locations(req):
@@ -77,7 +149,7 @@ class ProbeTest(unittest.TestCase):
         # first in the index (Toronto is what the check drove from, and failed, before).
         self.assertNotIn((-79.38393, 43.65348), starts)
         self.assertNotIn((-75.69011, 45.42088), starts)
-        # Montreal and Quebec have the most names; East Angus (one name) comes last.
+        # Quebec and Montreal have the most streets around them; East Angus (none) comes last.
         self.assertEqual(starts, [(-71.20841, 46.81374), (-73.56981, 45.50318), (-71.65948, 45.48286)])
         self.assertIn("Quebec (-71.20841, 46.81374) to Saint-Jean-Baptiste", [label for label, _ in got])
 
@@ -138,6 +210,59 @@ class ProbeTest(unittest.TestCase):
         got = P.probes((0, 0, 1, 1), [row("Two\tWords\nhere", "city", 0.5, 0.5)], None)
         self.assertEqual(got[1][0], "Two Words here (0.50000, 0.50000)")
 
+    def test_main_population_centres_first(self):
+        got = P.probes(TW_BBOX, tw_items(), None)
+        starts = [locations(req)[0] for _, req in got[1:]]
+        # Wuqiu has the most names (six) but three streets: the cities with the most
+        # streets come first, and it is left out.
+        self.assertEqual(starts, [(121.5654, 25.033), (120.3014, 22.6273), (119.5664, 23.5655)])
+        self.assertNotIn(WUQIU, starts)
+        self.assertIn("Taipei (121.56540, 25.03300) to Zhongzheng", [label for label, _ in got])
+        # By names alone (the rule before), Wuqiu came first.
+        inside = P.places(tw_items(), P.G.bbox_boundary(*TW_BBOX))
+        self.assertEqual(P.main_places(inside, 1)[0]["name"], "Wuqiu")
+
+    def test_a_drive_stays_on_its_island(self):
+        items = tw_items()
+        inside = P.places(items, P.G.bbox_boundary(*TW_BBOX))
+        grid = P.DataGrid(items, (TW_BBOX[1] + TW_BBOX[3]) / 2)
+        wuqiu = next(p for p in inside if p["name"] == "Wuqiu")
+        # Without the patches (the rule before): the village on the other islet, 2 km of sea away.
+        self.assertEqual(P.drive_end(wuqiu, inside)[1]["name"], "Xiaoqiu Village")
+        self.assertNotIn(grid.key(*XIAOQIU), grid.patch(*WUQIU))
+        end, to = P.drive_end(wuqiu, inside, grid)
+        # The farthest mapped point of Daqiu itself: a short drive, on the islet.
+        self.assertEqual(end, (119.456, 24.99))
+        self.assertEqual(to["name"], "a mapped point (119.45600, 24.99000)")
+        self.assertLess(P.km(WUQIU, end), P.NEAR_MIN_KM)
+        # Streets that reach the next place make it one patch: Magong drives to Huxi.
+        magong = next(p for p in inside if p["name"] == "Magong")
+        self.assertEqual(P.drive_end(magong, inside, grid)[1]["name"], "Huxi")
+        # A place node without any streets around it keeps the old offset.
+        lone = [row("Lone", "city", 120.0, 23.0)]
+        a = P.places(lone, P.G.bbox_boundary(*TW_BBOX))
+        self.assertEqual(P.drive_end(a[0], a, P.DataGrid(lone, 23.0)), ((120.0 + P.OFFSET[0], 23.0 + P.OFFSET[1]), None))
+
+    def test_a_region_of_pieces_drives_inside_them(self):
+        region = P.G.Boundary(DNH_PIECES)
+        centre = ((DNH_BBOX[0] + DNH_BBOX[2]) / 2, (DNH_BBOX[1] + DNH_BBOX[3]) / 2)
+        self.assertFalse(region.contains(*centre))  # the Arabian Sea off Daman (2026-12-11: "could not snap")
+        got = P.probes(DNH_BBOX, dnh_items(), region)
+        label, req = got[0]
+        self.assertTrue(label.startswith("the middle of the region's largest piece"), label)
+        start, end = locations(req)
+        self.assertTrue(P.G.Boundary([DNH_PIECES[3]]).contains(*start), start)  # Dadra and Nagar Haveli
+        self.assertTrue(region.contains(*end), end)
+        starts = sorted(locations(r)[0] for _, r in got[1:])
+        # Vapi and Una (Gujarat) lie in the box, not in the region: never a drive.
+        self.assertEqual(starts, sorted([(73.0169, 20.2738), (72.8328, 20.417), (70.9874, 20.7141)]))
+        # Without a polygon the box's centre stays the first drive.
+        self.assertTrue(P.probes(DNH_BBOX, dnh_items(), None)[0][0].startswith("the centre of the box (72.04500"))
+        # A concave piece whose centroid lies outside it: a point inside it is found.
+        ell = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+        mid = P.ring_middle(ell)
+        self.assertTrue(P.G.Boundary([ell]).contains(*mid), mid)
+
     def test_poly_file_and_fallback_to_the_box(self):
         with tempfile.TemporaryDirectory() as d:
             poly = os.path.join(d, "qc.poly")
@@ -174,17 +299,25 @@ class ProbeTest(unittest.TestCase):
 # A stand-in docker: `docker info` works; `docker run … valhalla_service CONFIG route JSON`
 # answers like valhalla_service in OSRM format: a route on the side STUB_SIDE when the
 # drive's start lies inside one of the boxes in STUB_ROADS ("w,s,e,n;w,s,e,n"), else
-# NoSegment (no road within reach).
+# NoSegment (no road within reach). With STUB_ISLANDS=1 every box is a road network of
+# its own (an island): the drive's end snaps to the nearest box, and a drive whose end
+# snaps to another box than its start gets NoRoute ("Impossible route between points").
 DOCKER = r"""#!/usr/bin/env bash
 if [[ "$1" == info ]]; then exit 0; fi
 printf '%s\n' "${@: -1}" >> "$STUB_DIR/requests"
 exec python3 -I -c '
 import json, os, sys
 req = json.loads(sys.argv[1])
-x, y = req["locations"][0]["lon"], req["locations"][0]["lat"]
-for box in filter(None, os.environ.get("STUB_ROADS", "").split(";")):
-    w, s, e, n = map(float, box.split(","))
-    if w <= x <= e and s <= y <= n:
+(x, y), (ex, ey) = [(p["lon"], p["lat"]) for p in req["locations"]]
+boxes = [tuple(map(float, b.split(","))) for b in filter(None, os.environ.get("STUB_ROADS", "").split(";"))]
+def gap(b, px, py):
+    w, s, e, n = b
+    return max(w - px, 0, px - e) ** 2 + max(s - py, 0, py - n) ** 2
+for box in boxes:
+    if gap(box, x, y) == 0:
+        if os.environ.get("STUB_ISLANDS") == "1" and min(boxes, key=lambda b: gap(b, ex, ey)) != box:
+            print(json.dumps({"code": "NoRoute", "message": "Impossible route between points"}))
+            sys.exit()
         step = {"driving_side": os.environ.get("STUB_SIDE", "right")}
         print(json.dumps({"code": "Ok", "routes": [{"distance": 1234.4, "legs": [{"steps": [step]}]}]}))
         sys.exit()
@@ -216,14 +349,14 @@ class CheckRoutingTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def region(self, rid, items=None, side="right", poly=True):
-        lines = [f'REGION_NAME="{rid}"', 'BBOX="-79.85,44.98,-57.08,62.63"',
+    def region(self, rid, items=None, side="right", poly=True, bbox=QC_BBOX, rings=(QC_POLY,)):
+        lines = [f'REGION_NAME="{rid}"', f'BBOX="{",".join(map(str, bbox))}"',
                  'OSM_EXTRACT_URL="https://download.geofabrik.de/north-america/canada/quebec-latest.osm.pbf"',
                  f'DRIVING_SIDE="{side}"']
         if poly:
             lines.append(f"OSM_CLIP_POLY='../polys/{rid}.poly'")
             with open(os.path.join(self.catalog, "polys", rid + ".poly"), "w", encoding="utf-8") as f:
-                f.write(rid + "\n1\n" + "".join(f"   {x} {y}\n" for x, y in QC_POLY) + "END\nEND\n")
+                f.write(poly_text(rid, rings))
         with open(os.path.join(self.catalog, "regions", rid + ".env"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         if items is not None:
@@ -304,6 +437,41 @@ class CheckRoutingTest(unittest.TestCase):
         self.assertIn("drive from the centre of the box", p.stderr)
         p = self.check("canada-quebec", roads="")
         self.assertIn("none of the 1 drives routes", p.stderr)
+
+    def test_an_islet_without_a_road_link_routes_on_itself(self):
+        # Islands only: Wuqiu and Magong are the main places. Each box of roads is its own
+        # network; before, Wuqiu's drive went to Xiaoqiu and failed the region.
+        self.region("taiwan", tw_items(cities=False), poly=False, bbox=TW_BBOX)
+        roads = "119.45,24.988,119.458,24.995;119.435,24.999,119.44,25.004;119.55,23.55,119.62,23.6"
+        p = self.check("taiwan", roads=roads, STUB_ISLANDS="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # The centre of the box is in the mountains (no road here): tolerated, as before.
+        self.assertIn("check taiwan: ok — 2 of 3 drives route", p.stderr)
+        self.assertNotIn("Xiaoqiu", p.stderr)
+        wuqiu = [r for r in self.requests() if locations(r)[0] == WUQIU]
+        self.assertEqual([locations(r)[1] for r in wuqiu], [(119.456, 24.99)])
+
+    def test_routing_tiles_missing_a_main_city_still_fail(self):
+        self.region("taiwan", tw_items(), poly=False, bbox=TW_BBOX)
+        taipei, kaohsiung, magong = "121.5,25.0,121.6,25.06", "120.28,22.6,120.32,22.7", "119.55,23.55,119.62,23.6"
+        p = self.check("taiwan", roads=";".join((taipei, kaohsiung, magong)), STUB_ISLANDS="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("check taiwan: ok — 3 of 4 drives route", p.stderr)
+        # Tiles without Taipei: the region fails, as it should.
+        p = self.check("taiwan", roads=";".join((kaohsiung, magong)), STUB_ISLANDS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("check taiwan: 1 of the 4 drives do not route (from Taipei (121.56540, 25.03300) to Zhongzheng)",
+                      p.stderr)
+
+    def test_a_region_of_pieces(self):
+        self.region("dnh", dnh_items(), side="left", bbox=DNH_BBOX, rings=DNH_PIECES)
+        p = self.check("dnh", roads=";".join(",".join(f"{v}" for v in (r[0][0], r[0][1], r[2][0], r[2][1]))
+                                             for r in DNH_PIECES), side="left")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("check dnh: ok — 4 of 4 drives route", p.stderr)
+        self.assertNotIn("the centre of the box", p.stderr)
+        start = locations(self.requests()[0])[0]
+        self.assertTrue(P.G.Boundary([DNH_PIECES[3]]).contains(*start), start)
 
     def test_each_region_reads_its_own_profile(self):
         self.region("canada-quebec", qc_items())

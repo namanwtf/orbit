@@ -10,7 +10,8 @@ Geofabrik's extract index. Standard library only.
     polys    --index index-v1.json --out DIR
              Download the .poly boundary of every catalog region whose index
              entry has no geometry (index-v1-nogeom.json, or a feature without
-             one), for build --polys. Network; CI only.
+             one), and of every openstreetmap.fr part (OSMFR_SPLITS,
+             OSMFR_SUBSPLITS), for build --polys. Network; CI only.
     borders  --opl BOUNDARIES.opl [--out infra/regions/borders] [--grid 0.001] [SPLIT…]
              Write the border .poly of every part of the BORDER_SPLITS entries
              (default: all) from the OpenStreetMap boundary relations in an
@@ -98,6 +99,15 @@ Rules (all in the tables below, none per region):
     first candidate whose own polygon contains the region's (`contains`) and
     cuts the region out of it along the region's polygon, so the pack covers
     the same area as from Geofabrik.
+  * Polygon of an openstreetmap.fr region (OSMFR_SPLITS, OSMFR_SUBSPLITS):
+    its extract's own .poly file from --polys, when there, is written to
+    polys/<id>.poly and named in its profile (OSM_CLIP_POLY), so the pack's
+    checks, its Overture places and its border gateways follow the area the
+    extract covers, not its box. Dadra and Nagar Haveli and Daman and Diu is
+    three enclaves in a box that is mostly Gujarat, Maharashtra and sea: judged
+    by its box, 62 % of the box's cells with Overture places had no OSM data
+    (2026-12-11) and its data check failed. Its extract is not cut along the
+    polygon (CLIP=0): the extract is the region.
 """
 import argparse
 import datetime as dt
@@ -1156,6 +1166,9 @@ def build_catalog(index, polys_dir=None, sizes=None, reserved=(), strict=False, 
             except ValueError as e:
                 problems.append(str(e))
                 continue
+            if provider == "osmfr":
+                # Its extract's polygon (`polys`), when there: OSM_CLIP_POLY.
+                r["_rings"] = read_rings(polys_dir, r["id"])
             if provider == "geofabrik" and gid in OSMFR_SUBSPLITS:
                 parts, missing = subsplit_regions(r, gid, polys_dir)
                 if parts:
@@ -1315,6 +1328,31 @@ def geofabrik_region(index, gid, continent, polys_dir):
     })
 
 
+def osmfr_part_id(gid, part):
+    """Region id of an OSMFR_SPLITS part: its own name for a part listed as a country
+    (hong-kong), else "<country>-<part>" (china-anhui)."""
+    name_osmfr, _name, iso, _box = part
+    return slug(name_osmfr) if iso is not None else slug(f"{gid}-{name_osmfr}")
+
+
+def osmfr_part_poly_url(gid, part):
+    return f"{OSMFR_POLYGONS}{OSMFR_SPLITS[gid]['path']}/{part[0]}.poly"
+
+
+def read_rings(polys_dir, rid):
+    """The rings of polys_dir/<rid>.poly, or [] when there is no such (readable) file."""
+    pf = os.path.join(polys_dir, rid + ".poly") if polys_dir else ""
+    if not (pf and os.path.isfile(pf)):
+        return []
+    try:
+        with open(pf, encoding="utf-8") as f:
+            rings = poly_rings(f.read())
+    except (OSError, ValueError) as e:
+        print(f"warning: {pf}: {e}", file=sys.stderr)
+        return []
+    return rings if any(not hole and len(pts) >= 3 for hole, pts in rings) else []
+
+
 def osmfr_region(index, gid, part, continent):
     name_osmfr, name, iso, box = part
     split = OSMFR_SPLITS[gid]
@@ -1322,7 +1360,7 @@ def osmfr_region(index, gid, part, continent):
     country_entry = index.props(gid)
     own_country = iso is not None
     codes = [iso] if own_country else index.codes(gid)
-    rid = slug(name_osmfr) if own_country else slug(f"{gid}-{name_osmfr}")
+    rid = osmfr_part_id(gid, part)
     country_name = DISPLAY_NAMES.get(codes[0]) if codes else name
     return finish({
         "id": rid,
@@ -1362,14 +1400,16 @@ def subsplit_regions(r, gid, polys_dir):
         pid = subsplit_id(r["id"], name)
         pf = os.path.join(polys_dir, pid + ".poly") if polys_dir else ""
         lons = lats = None
+        text = ""
         if pf and os.path.isfile(pf):
             with open(pf, encoding="utf-8") as f:
-                lons, lats = poly_points(f.read())
+                text = f.read()
+            lons, lats = poly_points(text)
         box, wrapped = bbox_of_points(lons or [], lats or [])
         if not box or not (box[0] < box[2] and box[1] < box[3]):
             missing.append(pid)
             continue
-        boxes[name] = (round_bbox(box), wrapped)
+        boxes[name] = (round_bbox(box), wrapped, read_rings(polys_dir, pid))
     if missing:
         return None, missing
     # The parts of a whole country go to the country's own release, like the
@@ -1378,7 +1418,7 @@ def subsplit_regions(r, gid, polys_dir):
     out = []
     for name, display in split["parts"]:
         path = f"{split['path']}/{name}"
-        box, wrapped = boxes[name]
+        box, wrapped, rings = boxes[name]
         out.append(finish({
             "id": subsplit_id(r["id"], name),
             "name": display,
@@ -1397,6 +1437,8 @@ def subsplit_regions(r, gid, polys_dir):
             "fallback": None,
             # catalog:<the Geofabrik path> still selects the parts.
             "scope_path": f"{r['source']['path']}/{slug(name)}",
+            # The extract's own polygon, for polys/<id>.poly and OSM_CLIP_POLY (not in catalog.json).
+            "_rings": rings,
         }))
     return out, []
 
@@ -1540,6 +1582,10 @@ def profile_text(r):
             'OSM_FALLBACK="none"',
             'OSM_PARENT_EXTRACT_URL=""',
         ]
+        if r.get("_rings"):
+            # The area the extract covers (its own .poly): the pack's checks, its
+            # Overture places and its border gateways follow it instead of BBOX.
+            lines.append(f"OSM_CLIP_POLY={shell_quote('../polys/' + r['id'] + '.poly')}")
     lines += [
         f"COUNTRY={shell_quote(r['country'])}",
         f"COUNTRY_NAME={shell_quote(r['valhalla_name'] if r['country'] else '')}",
@@ -1599,6 +1645,10 @@ def cmd_build(a):
             os.remove(os.path.join(polys_out, f))
     for r in regions:
         if r["source"]["provider"] != "geofabrik":
+            # An openstreetmap.fr region: its extract's polygon, when `polys` got it.
+            if r.get("_rings"):
+                with open(os.path.join(polys_out, r["id"] + ".poly"), "w", encoding="utf-8") as f:
+                    f.write(poly_text(r["id"], r["_rings"]))
             continue
         rings = region_rings(index, r, a.polys)
         with open(os.path.join(polys_out, r["id"] + ".poly"), "w", encoding="utf-8") as f:
@@ -1625,14 +1675,17 @@ def _fetch(url, timeout=60):
         return resp.read()
 
 
-def cmd_polys(a):
-    index = Index(load_json(a.index))
-    os.makedirs(a.out, exist_ok=True)
+def poly_downloads(index):
+    """[(region id, .poly URL)] that `polys` downloads (see the module docstring)."""
     wanted = []
     for top in [g for g in index.order if not index.props(g).get("parent")]:
         if index.is_grouping(top):
             continue
-        for provider, gid, _part in leaves(index, top):
+        for provider, gid, part in leaves(index, top):
+            if provider == "osmfr":
+                # The polygon of its openstreetmap.fr extract: OSM_CLIP_POLY.
+                wanted.append((osmfr_part_id(gid, part), osmfr_part_poly_url(gid, part)))
+                continue
             if provider == "geofabrik" and gid in OSMFR_SUBSPLITS:
                 # The boundaries of its openstreetmap.fr parts: with all of
                 # them, `build` splits the region (OSMFR_SUBSPLITS).
@@ -1641,6 +1694,13 @@ def cmd_polys(a):
                 continue
             url = index.props(gid)["urls"]["pbf"]
             wanted.append((geofabrik_id(index, gid)[0], re.sub(r"-latest\.osm\.pbf$", ".poly", url)))
+    return wanted
+
+
+def cmd_polys(a):
+    index = Index(load_json(a.index))
+    os.makedirs(a.out, exist_ok=True)
+    wanted = poly_downloads(index)
 
     def get(item):
         rid, url = item
