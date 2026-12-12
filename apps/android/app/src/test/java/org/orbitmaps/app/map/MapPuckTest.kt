@@ -158,11 +158,13 @@ class MapPuckTest {
         val layers = style.getJSONArray("layers")
         val puck = (0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("id") == OrbitStyle.PUCK }
         val image = puck.getJSONObject("layout").getJSONArray("icon-image").toString()
-        assertTrue(image.contains(OrbitStyle.PUCK_CAR))
         assertTrue(image.contains(OrbitStyle.PUCK_ARROW))
         assertTrue(image.contains(OrbitStyle.PUCK_DOT))
-        // The car is chosen by the feature's kind and still needs a bearing; the arrow is the fallback.
-        assertTrue(image.indexOf(OrbitStyle.PUCK_CAR) < image.indexOf(OrbitStyle.PUCK_ARROW))
+        // The car is drawn by its own layer, chosen by the feature's kind and still needing a bearing;
+        // the arrow is the fallback (theTopDownCarLiesFlatOnTheRoadSoItNeverLooksParkedOnASlope).
+        val carLayer = (0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("id") == OrbitStyle.PUCK_CAR_LAYER }
+        assertEquals(OrbitStyle.PUCK_CAR, carLayer.getJSONObject("layout").getString("icon-image"))
+        assertTrue(carLayer.getJSONArray("filter").toString().contains("\"bearing\""))
         val car = JSONObject(MapController.pointFeature(LngLat(4.9, 52.0), 10.0, OrbitStyle.PUCK_KIND_CAR)).getJSONObject("properties")
         assertEquals(OrbitStyle.PUCK_KIND_CAR, car.getString(OrbitStyle.PUCK_KIND))
     }
@@ -214,6 +216,30 @@ class MapPuckTest {
         val layout = puck.getJSONObject("layout")
         assertEquals("map", layout.getString("icon-rotation-alignment"))
         assertEquals("viewport", layout.getString("icon-pitch-alignment"))
+    }
+
+    @Test
+    fun theTopDownCarLiesFlatOnTheRoadSoItNeverLooksParkedOnASlope() {
+        val candidates = listOf(File("src/main/assets/styles/orbit-night.json"), File("app/src/main/assets/styles/orbit-night.json"))
+        val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
+        val layers = (0 until style.getJSONArray("layers").length()).map { style.getJSONArray("layers").getJSONObject(it) }
+        val ids = layers.map { it.getString("id") }
+        // The car has its own layer, on top, above the 3D buildings and the arrow/dot layer.
+        assertEquals(OrbitStyle.PUCK_CAR_LAYER, ids.last())
+        assertTrue(ids.indexOf(OrbitStyle.PUCK_CAR_LAYER) > ids.indexOf("building-3d"))
+        val car = layers.first { it.getString("id") == OrbitStyle.PUCK_CAR_LAYER }
+        val layout = car.getJSONObject("layout")
+        // A drawing seen from straight above lies on the ground plane with the roads, so a tilted,
+        // turned map foreshortens it as it does the road under it.
+        assertEquals("map", layout.getString("icon-pitch-alignment"))
+        assertEquals("map", layout.getString("icon-rotation-alignment"))
+        assertEquals(OrbitStyle.PUCK_CAR, layout.getString("icon-image"))
+        assertEquals(OrbitStyle.CAR_FILTER.replace(" ", ""), car.getJSONArray("filter").toString())
+        // The arrow/dot layer never draws the car, so the two never show at once; both dim alike.
+        val puck = layers.first { it.getString("id") == OrbitStyle.PUCK }
+        assertEquals("[\"!\",${OrbitStyle.CAR_FILTER}]".replace(" ", ""), puck.getJSONArray("filter").toString())
+        assertFalse(puck.getJSONObject("layout").toString().contains(OrbitStyle.PUCK_CAR))
+        assertEquals(puck.getJSONObject("paint").toString(), car.getJSONObject("paint").toString())
     }
 
     @Test

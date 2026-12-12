@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.RectF
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.geojson.Feature
 import org.orbitmaps.app.map.Borders
 import java.util.Locale
 
@@ -52,14 +53,40 @@ data class LabelsDrawn(
                     placed += n
                     val key = Borders.templateId(id)
                     counts[key] = (counts[key] ?: 0) + n
-                    if (key in STREET_LAYERS) {
-                        for (f in features) f.properties()?.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.let { streets += it }
-                    }
+                    if (key in STREET_LAYERS) features.mapNotNullTo(streets, ::name)
                 }
                 result = LabelsDrawn(ids.size, placed, counts.entries.sortedByDescending { it.value }.map { it.key to it.value }, streets)
             }
             return result
         }
+
+        /**
+         * Only the street names placed now ([streetNames] of a [read]), in a single query of the
+         * street layers; null while there is no map or style. MapLibre answers each query on its
+         * render thread between two frames, so on the CI emulator, whose frames take 10 to 20 s, a
+         * query made while a frame is under way waits for it, and a [read] of every symbol layer (a
+         * query per layer, 25) spans two or three frames. One query waits for one at most.
+         */
+        fun streetNames(frames: MapFrames): Set<String>? {
+            var result: Set<String>? = null
+            Device.instrumentation.runOnMainSync {
+                val map = frames.map ?: return@runOnMainSync
+                val style = map.style ?: return@runOnMainSync
+                val ids = style.layers.filterIsInstance<SymbolLayer>()
+                    .filter { it.visibility.value != "none" && Borders.templateId(it.id) in STREET_LAYERS }.map { it.id }
+                // Without layer ids a query asks every layer.
+                if (ids.isEmpty()) {
+                    result = emptySet()
+                    return@runOnMainSync
+                }
+                val view = RectF(0f, 0f, frames.view.width.toFloat(), frames.view.height.toFloat())
+                result = map.queryRenderedFeatures(view, *ids.toTypedArray()).mapNotNullTo(LinkedHashSet(), ::name)
+            }
+            return result
+        }
+
+        private fun name(f: Feature): String? =
+            f.properties()?.get("name")?.takeIf { it.isJsonPrimitive }?.asString
     }
 }
 

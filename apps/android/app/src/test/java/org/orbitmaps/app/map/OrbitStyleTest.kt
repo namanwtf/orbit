@@ -42,7 +42,7 @@ class OrbitStyleTest {
         assertTrue(order.indexOf(OrbitStyle.ROUTE) < order.indexOf("road-label"))
         assertTrue(order.indexOf(OrbitStyle.ROUTE_RAISED) < order.indexOf("road-label"))
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
-        assertEquals(OrbitStyle.PUCK, order.last())
+        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
         // The whole line's speed colours are a line gradient (RouteLevels.WHOLE): line metrics, as before levels.
         assertTrue(style.getJSONObject("sources").getJSONObject(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
         // Written out so it can be checked with the MapLibre style validator.

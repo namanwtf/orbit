@@ -298,7 +298,7 @@ class RouteLevelsStyleTest {
             }
             assertTrue(order.indexOf(OrbitStyle.ROUTE_TUNNEL) < order.indexOf(OrbitStyle.ROUTE))
             assertTrue(order.indexOf(OrbitStyle.ROUTE) < order.indexOf(OrbitStyle.ROUTE_RAISED))
-            assertEquals(OrbitStyle.PUCK, order.last())
+            assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
         }
     }
 }

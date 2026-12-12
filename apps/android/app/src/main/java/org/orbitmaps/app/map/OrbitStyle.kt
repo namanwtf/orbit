@@ -169,6 +169,16 @@ object OrbitStyle {
     const val PUCK_KIND = "kind"
     const val PUCK_KIND_CAR = "car"
 
+    /** The layer drawing the car puck flat on the road; the [PUCK] layer draws the arrow and the dot. */
+    const val PUCK_CAR_LAYER = "orbit-puck-car-layer"
+
+    /** Matches the puck feature that is the car: it has a bearing and its [PUCK_KIND] is [PUCK_KIND_CAR]. */
+    internal const val CAR_FILTER = """["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]]"""
+
+    /** As the navigation HUD's puck: dimmed while the position is estimated (GPS lost). */
+    private fun puckPaint(): JSONObject =
+        JSONObject().put("icon-opacity", JSONArray("""["case",["==",["get","$ESTIMATED"],true],${PuckLook.DIMMED_ALPHA},1]"""))
+
     /** Puck feature property: true while the position is dead-reckoned (drawn dimmed). */
     const val ESTIMATED = "estimated"
     const val BUNDLED_GLYPHS = "asset://glyphs/{fontstack}/{range}.pbf"
@@ -573,18 +583,16 @@ object OrbitStyle {
             JSONObject().put("id", DESTINATION).put("type", "circle").put("source", DESTINATION)
                 .put("paint", JSONObject().put("circle-radius", 7).put("circle-color", "#ef4444").put("circle-stroke-color", "#ffffff").put("circle-stroke-width", 2.5)),
             JSONObject().put("id", PUCK).put("type", "symbol").put("source", PUCK)
+                .put("filter", JSONArray("""["!",$CAR_FILTER]"""))
                 .put(
                     "layout",
                     JSONObject()
-                        // The car for a drive-mode free-look puck, else the arrow (a bearing) or the dot (none).
-                        .put(
-                            "icon-image",
-                            JSONArray("""["case",["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]],"$PUCK_CAR",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""),
-                        )
+                        // The arrow (a bearing) or the dot (none); the car has its own layer below.
+                        .put("icon-image", JSONArray("""["case",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""))
                         .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
                         // Rotation stays map-aligned, so the arrow turns with the map and keeps
                         // pointing along the road through a full hand-rotation. Pitch alignment is
-                        // the viewport, not the map: the puck stands up as a billboard instead of
+                        // the viewport, not the map: the arrow stands up as a billboard instead of
                         // lying flat on the ground, so it is never foreshortened to nothing or
                         // hidden behind the 3D buildings when the camera tilts — it stays visible,
                         // on top, at any bearing and pitch (the layer already sits above the
@@ -594,11 +602,24 @@ object OrbitStyle {
                         .put("icon-allow-overlap", true)
                         .put("icon-ignore-placement", true),
                 )
-                // As the navigation HUD's puck: dimmed while the position is estimated (GPS lost).
+                .put("paint", puckPaint()),
+            // The top-down car lies flat on the road (pitch alignment = map), like the compass ring
+            // drawn around it. Stood up to the screen it was a flat picture on a tilted map, so a car
+            // turned off the screen's up looked as if it were parked on a slope. A drawing seen from
+            // straight above only looks right when the ground plane foreshortens it with the roads.
+            JSONObject().put("id", PUCK_CAR_LAYER).put("type", "symbol").put("source", PUCK)
+                .put("filter", JSONArray(CAR_FILTER))
                 .put(
-                    "paint",
-                    JSONObject().put("icon-opacity", JSONArray("""["case",["==",["get","$ESTIMATED"],true],${PuckLook.DIMMED_ALPHA},1]""")),
-                ),
+                    "layout",
+                    JSONObject()
+                        .put("icon-image", PUCK_CAR)
+                        .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
+                        .put("icon-rotation-alignment", "map")
+                        .put("icon-pitch-alignment", "map")
+                        .put("icon-allow-overlap", true)
+                        .put("icon-ignore-placement", true),
+                )
+                .put("paint", puckPaint()),
         )
         return Runtime(tunnel, ground, raised, onTop)
     }
