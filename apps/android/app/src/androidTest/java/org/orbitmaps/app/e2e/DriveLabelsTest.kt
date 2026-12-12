@@ -130,7 +130,13 @@ class DriveLabelsTest {
     @Test
     fun onlyTheLightDayMapCounts() {
         // Seen on CI: the night map still on screen is grey all over, inside names too.
-        assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19).dayMap)
-        assertTrue(DriveLabelInk(10_000, 40, 10, 2, 0.85).dayMap)
+        // The style has already switched to day (background 0.95) but the night map is still drawn.
+        assertFalse(DriveLabelInk(10_000, 961, 228, 62, 0.19, styleLight = 0.95).dayMap)
+        assertTrue(DriveLabelInk(10_000, 40, 10, 2, 0.85, styleLight = 0.95).dayMap)
+        // Seen on CI: the day map over Amsterdam's canals, a lot of water on screen.
+        assertTrue(DriveLabelInk(10_000, 3_939, 14, 55, 0.58, styleLight = 0.95).dayMap)
+        // The night style, or no style read: never the day map, however light the screen.
+        assertFalse(DriveLabelInk(10_000, 40, 10, 2, 0.85, styleLight = 0.07).dayMap)
+        assertFalse(DriveLabelInk(10_000, 40, 10, 2, 0.85).dayMap)
     }
 }
