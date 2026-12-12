@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Tests: two checks that failed now and then are steady again. One of them found a real fault, now fixed: a change made just as the one before it was being saved (such as discarding a recording, or removing a place you had just added) could be left unsaved, so a discarded recording could be offered again the next time Orbit opened. (2026-12-12)
+
 ## 1.1.55 — 2026-12-12
 
 ### Added

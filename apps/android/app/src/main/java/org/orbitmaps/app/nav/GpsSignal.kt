@@ -7,7 +7,7 @@ import org.orbitmaps.app.location.fusion.DeadReckoner
  * What guidance says about the GPS, the same rules as free drive (drive/FreeDriveController):
  * no measured fix for [lostAfterMs] is "GPS signal lost" (the speed shows "—", the car is
  * greyed, nothing is judged on a stale or estimated speed); while positions are dead-reckoned
- * along the route the "estimating" chip says so, and only then; with the phone's location
+ * along the route the turn card's GPS line (ui/GpsNote) says so, and only then; with the phone's location
  * switched off the driver is told to turn it back on.
  */
 object GpsSignal {
