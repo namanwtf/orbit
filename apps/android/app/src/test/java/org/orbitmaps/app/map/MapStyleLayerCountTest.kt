@@ -53,8 +53,8 @@ class MapStyleLayerCountTest {
         )
         // Written out for the README table.
         File("build/test-styles").apply { mkdirs() }.resolve("layer-counts.txt").writeText(cases.entries.joinToString("\n") { "${it.key}: ${it.value}" })
-        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers), 73 before the raised flyover decks (Buildings.DECK), 74 before the country borders (Borders: four layers).
-        assertEquals(78, before)
+        // 57 before peaks and house numbers (peak and housenumber text layers, in the style the pipeline slims to). 54 before 3D buildings (building-3d next to the hidden flat footprints), 55 before the bridge shadow (Flyovers), 56 before the route gloss sheen, 59 before the route's levels (tunnel, ground, raised: RouteLevels), 67 before the see-through route (OrbitStyle.ROUTE_XRAY), 68 before the whole line in one piece with its bridges drawn again (gradient and bridge layers), 73 before the raised flyover decks (Buildings.DECK), 74 before the country borders (Borders: four layers), 78 before the car puck's own flat layer (OrbitStyle.PUCK_CAR_LAYER).
+        assertEquals(79, before)
         // The world base's own border layers (Borders.WORLD_ONLY) are drawn from it alone.
         assertEquals(before - Borders.WORLD_ONLY.size, cases["region"])
         assertEquals(before + OrbitStyle.UNDER_IDS.size, cases["region + world base"])
@@ -63,7 +63,7 @@ class MapStyleLayerCountTest {
         val worst = before + OrbitStyle.UNDER_IDS.size + MapStacking.MAX_EDGE_SOURCES * OrbitStyle.LIGHT_IDS.size
         assertTrue(cases.values.all { it <= worst })
         assertTrue("a full set per source would be ${2 * before - 23}", worst < 2 * before)
-        assertEquals(24, cases["nothing"]) // background + the runtime layers (the route on three levels and see-through, the destination, the puck)
+        assertEquals(25, cases["nothing"]) // background + the runtime layers (the route on three levels and see-through, the destination, the puck and the car)
     }
 
     @Test
@@ -121,7 +121,7 @@ class MapStyleLayerCountTest {
         }
         // The region's labels are placed before the online map's (above them).
         assertTrue(order.indexOf("place-major") > order.indexOf("${MapStacking.ONLINE_ID}/place-major"))
-        assertEquals(OrbitStyle.PUCK, order.last())
+        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
         File("build/test-styles").apply { mkdirs() }.resolve("orbit-night-stacked.json").writeText(c.json)
     }
 
