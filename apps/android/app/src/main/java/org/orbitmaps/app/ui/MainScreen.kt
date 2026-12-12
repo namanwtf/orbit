@@ -650,6 +650,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active, nav.route) { c?.setTrail(if (nav.active) nav.route else null) }
         LaunchedEffect(c, nav.active, nav.hud) { nav.hud?.let { h -> if (nav.active) c?.trailFix(nav.route?.line, h.travelled) } }
         LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
+        // The turn arrow on the route at the next turn (map/TurnArrows): looked up per fix, new map data
+        // only when the next turn changes or the car's cut on it moves a step; a new arrow grows once
+        // (at once with reduced motion or saver).
+        val arrowPlan = remember(nav.route) { nav.route?.let(org.orbitmaps.app.map.TurnArrowRoute::of) }
+        val arrowHud = nav.hud?.takeIf { nav.active && !nav.arrived }
+        val arrowAt = arrowHud?.let { h -> arrowPlan?.target(h.travelled) } ?: -1
+        val arrowFrom = if (arrowPlan != null && arrowHud != null) org.orbitmaps.app.map.TurnArrows.cut(arrowPlan, arrowAt, arrowHud.travelled) else -1.0
+        val arrowDrawer = remember(c) { c?.let { org.orbitmaps.app.map.TurnArrowDrawer(it) } }
+        LaunchedEffect(arrowDrawer, arrowPlan, arrowAt, arrowFrom) { arrowDrawer?.show(arrowPlan, arrowAt, arrowFrom, animate = !still && !saver) }
+        // Its light sweep (map/TurnArrowSweep): as it shows and once more when the turn is near, never a loop.
+        val arrowToTurn = if (arrowPlan != null && arrowHud != null && arrowAt >= 0) arrowPlan.maneuvers[arrowAt].along - arrowHud.travelled else Double.NaN
+        val arrowNear = arrowToTurn <= org.orbitmaps.app.map.TurnArrowSweep.NEAR_M
+        LaunchedEffect(arrowDrawer, arrowPlan, arrowAt, arrowNear) { arrowDrawer?.sweep(arrowPlan, arrowAt, arrowToTurn, arrowFrom, animate = !still && !saver) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             // Wait one frame, then for the sheet to come to rest at its height, so the route is fitted

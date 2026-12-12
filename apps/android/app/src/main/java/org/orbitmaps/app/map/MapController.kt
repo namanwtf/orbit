@@ -644,6 +644,7 @@ class MapController(
         // would be one more change to it (and a new symbol layout) right after the load.
         val loadTheme = theme
         RouteExtras.addImages(builder, context, loadTheme)
+        TurnArrowLayers.addImages(builder, context, arrowInk())
         SavedPins.addImages(builder, context)
         StopMarkers.addImages(builder, context)
         CategoryPinMarkers.addImages(builder, context)
@@ -654,6 +655,9 @@ class MapController(
             applied = composed
             // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
             runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
+            // The turn arrow at the next maneuver (map/TurnArrowLayers), over the chevrons on each level.
+            val arrowInk = arrowInk().also { arrowPainted = it }
+            runCatching { TurnArrowLayers.install(loaded, arrowInk, context) }.onFailure { Log.w(TAG, "Turn arrow not added", it) }
             // Saved-place pins (map/SavedPins); their data follows below like the route extras'.
             runCatching { SavedPins.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Saved pins not added", it) }
             // Numbered stop markers of a multi-stop route (map/StopMarkers); data follows below.
@@ -762,6 +766,15 @@ class MapController(
         }
     }
 
+    /** The turn arrow's colours ([TurnArrowInk]): from the route's colour while navigating (a walking or cycling route's own plain one). */
+    private fun arrowInk(): TurnArrowInk {
+        val fill = ink()?.fill ?: if (routeMotorised) RouteInk.fill(look, theme) else (org.orbitmaps.app.nav.SpeedRun.PLAIN and 0xFFFFFF).toInt()
+        return TurnArrowInk.of(fill, theme)
+    }
+
+    /** The colours the turn arrow's layers have now (null: not set since the last style load). */
+    private var arrowPainted: TurnArrowInk? = null
+
     /** The route's colours now: its one colour while navigating, else null (the preview's speed colours). */
     private fun ink(): RouteInk? = if (navigationPois) RouteInk.driving(look, theme, routeMotorised) else null
 
@@ -780,6 +793,12 @@ class MapController(
         // The speed colours stay while driving, as a band down the middle of the one colour (map/RouteExtras).
         val band = if (ink?.speedBand == true) Property.VISIBLE else Property.NONE
         for (id in RouteExtras.SPEED_BAND_IDS) s.getLayer(id)?.let { if (it.visibility.value != band) it.setProperties(PropertyFactory.visibility(band)) }
+        // The turn arrow in the route's colours (map/TurnArrowInk): again only when they changed.
+        val arrow = arrowInk()
+        if (arrow != arrowPainted) {
+            arrowPainted = arrow
+            runCatching { TurnArrowLayers.paint(s, arrow, context) }
+        }
         applyGradient(s)
         if (!trail) return
         trailApplied.forget()
@@ -920,6 +939,8 @@ class MapController(
     }
 
     private fun applyFlyovers(s: Style) {
+        // The turn arrow's glow is a blurred line too: dropped with the bridge shadows in battery saver.
+        TurnArrowLayers.setGlow(s, flyoverShadows)
         for ((id, visibility) in Flyovers.visibilities(flyoverShadows, Flyovers.IDS.filter { s.getLayer(it) != null }.toSet())) {
             val layer = s.getLayer(id) ?: continue
             if (layer.visibility.value != visibility) {
@@ -1011,6 +1032,17 @@ class MapController(
      * style reload like the route's own. A no-op when the data is unchanged.
      */
     fun setRuntimeSource(id: String, geojson: String) = put(id, geojson)
+
+    /**
+     * One frame of a one-shot animation of runtime source [id] (map/TurnArrowDrawer): straight
+     * through the gate, not logged (a frame each would flood the change log), and not kept: a
+     * style loaded meanwhile restores nothing for [id] until [setRuntimeSource] gives the data the
+     * animation ends on (which it always does, so the last frame is never what stays).
+     */
+    fun sendRuntimeFrame(id: String, geojson: String) {
+        data.remove(id)
+        gate.submit(MapGate.source(id)) { style?.getSourceAs<GeoJsonSource>(id)?.setGeoJson(geojson) }
+    }
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
