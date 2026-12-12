@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Which layers count as the map's names in the drive's labels check (DriveLabels), and its share. */
+/** Which layers count as the map's names in the drive's labels check (DriveLabels), its share, and which reads of the map it judges. */
 @RunWith(AndroidJUnit4::class)
 @SmallTest
 class DriveLabelsTest {
@@ -75,56 +75,106 @@ class DriveLabelsTest {
         assertTrue(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS))
     }
 
+    private data class Run(val reads: Int, val kept: Int?, val judgedMs: Long?)
+
     /**
-     * The CI emulator as on PR #273's and #275's runs: a frame finishes every 12 s, and a read of
-     * every symbol layer takes 26 s, so frames finish during each read. Reads at the check's
-     * 250 ms polls for [limitMs]; returns the reads taken and the names kept by the judged read.
+     * The CI emulator with the map held still: a frame finishes every [frameMs] and the next one
+     * begins at once (the car moves), and a read waits for the frame under way, plus [extraFrames]
+     * more (a read of every symbol layer, a query per layer, spanned two or three frames on PR #280's
+     * and #289's runs). Reads at the check's 250 ms polls, from 0.3 s after the drag, for [limitMs].
      */
-    private fun simulate(namesAt: (frame: Int) -> Set<String>, limitMs: Long = DriveLabels.LIMIT_MS): Pair<Int, Int?> {
+    private fun simulate(frameMs: Long, namesAt: (frame: Int) -> Set<String>, extraFrames: Int = 0, limitMs: Long = DriveLabels.LIMIT_MS): Run {
         val pairs = FramePairs()
-        fun frames(t: Long) = (t / 12_000).toInt()
-        var t = 0L
+        fun frames(t: Long) = (t / frameMs).toInt()
+        var t = 300L
         while (t < limitMs) {
-            if (pairs.wantsRead(frames(t))) {
-                val start = t
-                val done = t + 26_000
-                pairs.read(start, frames(start), namesAt(frames(done)), done, frames(done))?.let { return pairs.reads to it }
+            val low = DriveLabels.lowFrame(frames(t), underWay = true)
+            if (pairs.wantsRead(low, t)) {
+                val done = (low + extraFrames) * frameMs
+                val r = pairs.read(t, low, namesAt(frames(done)), done, frames(done))
+                if (r.settled) return Run(pairs.reads, r.kept, done)
                 t = done
             }
             t += 250
         }
-        return pairs.reads to null
+        return Run(pairs.reads, null, null)
+    }
+
+    private val street = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
+
+    @Test
+    fun aSlowRendererIsJudgedOnTheSecondFrame() {
+        // PR #289's run: about 18 s a frame, "6 frame(s) drawn, 1 read" in 60 s. One query a read: reads one frame apart pair up.
+        val run = simulate(18_000, { street })
+        assertEquals(2, run.reads)
+        assertEquals(4, run.kept)
+        assertEquals(36_000L, run.judgedMs)
     }
 
     @Test
-    fun framesFinishingDuringAReadDoNotStopTheReads() {
-        // PR #274 dropped every read during which a newer frame finished: "77 frame(s) drawn, 0 read".
-        val street = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat", "Roetersstraat")
-        val (reads, kept) = simulate({ street })
-        assertEquals(2, reads)
-        assertEquals(4, kept)
+    fun aFreshViewIsJudgedOneFrameLater() {
+        // PR #280's run: the frame after the drag had 2 street names placed, the next ones 41.
+        val run = simulate(18_000, { f -> if (f <= 1) setOf("Weesperstraat", "Muiderstraat") else street })
+        assertEquals(3, run.reads)
+        assertEquals(4, run.kept)
+        assertEquals(54_000L, run.judgedMs)
+        assertTrue(run.judgedMs!! <= DriveLabels.LIMIT_MS)
+    }
+
+    @Test
+    fun readsSpanningFramesStillPairUp() {
+        // A read that waits two frames: PR #274 dropped every read during which a newer frame finished ("77 frame(s) drawn, 0 read").
+        val run = simulate(12_000, { street }, extraFrames = 1)
+        assertEquals(2, run.reads)
+        assertEquals(4, run.kept)
+        assertEquals(48_000L, run.judgedMs)
     }
 
     @Test
     fun aMovingViewIsReadButNeverJudged() {
         // The follow camera moving: each frame read shows other streets, so no pair settles, but frames are read.
-        val (reads, kept) = simulate({ f -> setOf("a$f", "b$f", "c$f", "d$f") })
-        assertTrue(reads >= 2)
-        assertEquals(null, kept)
+        val run = simulate(12_000, { f -> setOf("a$f", "b$f", "c$f", "d$f") })
+        assertTrue(run.reads >= 4)
+        assertEquals(null, run.kept)
+        assertEquals(null, run.judgedMs)
     }
 
     @Test
     fun theSameFrameIsNotReadTwice() {
         val pairs = FramePairs()
-        val street = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat")
-        assertTrue(pairs.wantsRead(3))
-        assertEquals(null, pairs.read(0, 3, street, 26_000, 5))
-        // Frames 3 to 5 may all be in that read: the next read waits for frame 6.
-        assertFalse(pairs.wantsRead(5))
-        assertTrue(pairs.wantsRead(6))
-        // MapLibre's fade: a read starting under FADE_MS after the kept one ended is not judged.
-        assertEquals(null, pairs.read(26_000 + DriveLabels.FADE_MS - 1, 6, street, 50_000, 7))
-        assertEquals(3, pairs.read(26_000 + DriveLabels.FADE_MS, 6, street, 50_000, 7))
+        val names = setOf("Weesperstraat", "Nieuwe Kerkstraat", "Muiderstraat")
+        assertTrue(pairs.wantsRead(3, 0))
+        assertEquals(FramePairs.Outcome(null, false), pairs.read(0, 3, names, 26_000, 5))
+        // Frames 3 to 5 may all be in that read: it was of frame 3 at least, the next read waits for frame 4.
+        assertFalse(pairs.wantsRead(3, 30_000))
+        // And for MapLibre's fade after that read ended.
+        assertFalse(pairs.wantsRead(6, 26_000 + DriveLabels.FADE_MS - 1))
+        assertTrue(pairs.wantsRead(4, 26_000 + DriveLabels.FADE_MS))
+        // Of frame 4 or newer, but frame 5 may be the one read before: not judged, no earlier frame to compare with.
+        assertEquals(FramePairs.Outcome(null, false), pairs.read(26_000 + DriveLabels.FADE_MS, 4, names, 40_000, 6))
+        // Of frame 6 or newer: the first read (frame 5 at most) is of an older frame; the second (6 at most) may be the same one.
+        assertEquals(FramePairs.Outcome(3, true), pairs.read(40_000 + DriveLabels.FADE_MS, 6, names, 50_000, 7))
+    }
+
+    @Test
+    fun eachReadIsComparedWithTheLatestReadOfAnOlderFrame() {
+        val pairs = FramePairs()
+        val fresh = setOf("Weesperstraat", "Muiderstraat")
+        assertEquals(FramePairs.Outcome(null, false), pairs.read(0, 1, fresh, 18_000, 1))
+        assertEquals(FramePairs.Outcome(2, false), pairs.read(18_500, 2, street, 36_000, 2))
+        // Compared with the read just before (frame 2), not with the first one, which had 2 of these names only.
+        assertEquals(FramePairs.Outcome(4, true), pairs.read(36_500, 3, street, 54_000, 3))
+        // A moving view: the latest older read had none of these names, an older one all of them; not judged.
+        val moving = FramePairs()
+        moving.read(0, 1, street, 18_000, 1)
+        moving.read(18_500, 2, setOf("a", "b", "c"), 36_000, 2)
+        assertEquals(FramePairs.Outcome(0, false), moving.read(36_500, 3, street, 54_000, 3))
+    }
+
+    @Test
+    fun aReadWaitsForTheFrameUnderWay() {
+        assertEquals(6, DriveLabels.lowFrame(5, underWay = true))
+        assertEquals(5, DriveLabels.lowFrame(5, underWay = false))
     }
 
     @Test

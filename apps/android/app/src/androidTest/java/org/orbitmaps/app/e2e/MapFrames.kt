@@ -149,6 +149,9 @@ class MapFrames private constructor(val view: MapView) {
         idleAtFrame.get() == frames.get() && cameraChangesAtIdle.get() == cameraChanges.get() &&
             !MapRest.underWay(startedSinceDone, lastStartAt.get(), SystemClock.uptimeMillis())
 
+    /** A frame has begun and not finished yet ([MapRest.underWay]); read on the main thread, with [frames], for one moment. */
+    fun frameUnderWay(): Boolean = MapRest.underWay(startedSinceDone, lastStartAt.get(), SystemClock.uptimeMillis())
+
     /** Uptime of the latest rendered frame ([SystemClock.uptimeMillis]), 0 before the first. */
     fun lastFrameUptime(): Long = synchronized(frameTimes) { frameTimes.lastOrNull() ?: 0L }
 
