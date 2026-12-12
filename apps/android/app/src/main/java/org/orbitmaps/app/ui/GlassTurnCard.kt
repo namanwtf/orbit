@@ -18,8 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,9 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -51,48 +56,137 @@ import org.orbitmaps.app.location.SatCount
 import org.orbitmaps.app.nav.GpsSignal
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Maneuver
-import org.orbitmaps.app.ui.theme.LocalFrost
+import org.orbitmaps.app.ui.theme.DayColors
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 import org.orbitmaps.app.ui.theme.OrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
-import org.orbitmaps.app.ui.theme.NightColors
 import org.orbitmaps.app.ui.theme.OrbitMotion
 import org.orbitmaps.app.ui.theme.ReduceMotion
-import org.orbitmaps.app.ui.theme.saver
 import org.orbitmaps.guidance.phrasing.EnglishPhrasebook
 import org.orbitmaps.guidance.phrasing.roadKindTail
 
 /**
- * The dark glass inks of the drive screen's turn card and satellite panel, as in
- * apps/web/src/styles.css (`--ink`, `--ink-2`, `--muted`, `.sat-btn`, `.turn-then`,
- * `.gnss-*`). The glass itself is the night frosted fill ([NightColors]), in day and
- * night alike: these cards always read as dark glass over the map.
+ * The inks of the drive screen's turn card and satellite panel, as in apps/web/src/styles.css
+ * (`--ink`, `--ink-2`, `--muted`, `.sat-btn`, `.turn-then`, `.gnss-*`), one set per map theme. The
+ * glass under them is the theme's own frosted fill ([TurnCardInk.glass]): dark glass over the night
+ * map, light frosted glass over the day map, like the trip bar, the speed pill and the side buttons.
  */
-object GlassInk {
-    val ink = Color.White
-    val ink2 = Color(0xFFCBD5E1)
-    val muted = Color(0xFF94A3B8)
+@Immutable
+data class GlassInks(
+    /** The arrow, the distance, the road to take: the strongest text. */
+    val ink: Color,
+    /** The verb, the "Then" line, the destination. */
+    val ink2: Color,
+    /** The distance's unit, the landmark, the quietest text. */
+    val muted: Color,
     /** `.sat-btn.on`, as in the prototype screenshot: the brown/orange satellite chip. */
-    val chip = Color(0x29F97316)
+    val chip: Color,
     /** The chip while the satellite panel is open: a little stronger. */
-    val chipOn = Color(0x47F97316)
-    val chipOnInk = Color(0xFFFDBA74)
+    val chipOn: Color,
+    val chipOnInk: Color,
     /** `.turn-then`, `.gnss-close`: quiet pills on the glass. */
-    val pill = Color(0x2494A3B8)
+    val pill: Color,
     /** `.gnss-sim`: the "Simulated" tag. */
-    val simulated = Color(0x2EEAB308)
-    val simulatedInk = Color(0xFFFDE68A)
+    val simulated: Color,
+    val simulatedInk: Color,
     /** `.gnss`: the blue glow in the satellite panel's top right corner. */
-    val glow = Color(0x402563EB)
+    val glow: Color,
     /** `--line`: hairlines on the glass. */
-    val line = Color(0x2994A3B8)
+    val line: Color,
+    /** The sky plot's horizon ring, and its fainter 30° and 60° rings, cross and the signal bars' track. */
+    val skyRing: Color,
+    val skyFaint: Color,
+    /** The route's colour on the card (the map's route ink): the junction picture's way to take and the reroute glyph. */
+    val route: Color,
+    /** The GPS line: amber, a caution, never the speeding red. */
+    val gps: Color,
+    /** The well the junction picture sits in: a faint veil over the glass, a shade off the card. */
+    val well: Color,
+    /** The junction picture's roads and their casing: the other roads, grey. */
+    val road: Color,
+    val roadCasing: Color,
+    /** The lane to take: its chip and its arrow. */
+    val laneChip: Color,
+    val laneArrow: Color,
+    /** The countdown bar's track and fill. */
+    val barTrack: Color,
+    val barFill: Color,
+) {
+    companion object {
+        /** Over the night map: the dark card, exactly as before the day card. */
+        val Night = GlassInks(
+            ink = Color.White,
+            ink2 = Color(0xFFCBD5E1),
+            muted = Color(0xFF94A3B8),
+            chip = Color(0x29F97316),
+            chipOn = Color(0x47F97316),
+            chipOnInk = Color(0xFFFDBA74),
+            pill = Color(0x2494A3B8),
+            simulated = Color(0x2EEAB308),
+            simulatedInk = Color(0xFFFDE68A),
+            glow = Color(0x402563EB),
+            line = Color(0x2994A3B8),
+            skyRing = Color(0x7394A3B8),
+            skyFaint = Color(0x3394A3B8),
+            route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT),
+            gps = Color(0xFFFBBF24),
+            well = Color.White.copy(alpha = 0.05f),
+            road = Color(0xFF3C495C),
+            roadCasing = Color(0xFF0B1220),
+            // A white chip with the notification tile's opaque dark arrow (NotificationTile.FILL).
+            laneChip = Color.White,
+            laneArrow = Color(NotificationTile.FILL),
+            barTrack = Color(0x30FFFFFF),
+            barFill = Color.White,
+        )
+
+        /**
+         * Over the day map: light frosted glass in the day tokens ([DayColors]), the same family as the
+         * trip bar. Dark slate text; the satellite chip, the "Simulated" tag and the GPS line in deeper
+         * oranges and ambers that read on white; the route in the day map's indigo.
+         *
+         * The lane to take is a chip in the route's indigo with a white arrow: the same colour that marks
+         * the way on the map and in the junction picture right under it, so "take this lane" reads as
+         * "this is the route". A white chip would vanish on the light card and a black one would read as
+         * a button. The chip is a step deeper than the route line so the white arrow still has 3:1 on an
+         * estimated lane's softer chip (OrbitContrastTest).
+         */
+        val Day = GlassInks(
+            ink = DayColors.text,
+            ink2 = Color(0xFF334155),
+            muted = DayColors.muted,
+            chip = Color(0x29F97316),
+            chipOn = Color(0x47F97316),
+            chipOnInk = Color(0xFF9A3412),
+            pill = Color(0x140F172A),
+            simulated = Color(0x33EAB308),
+            simulatedInk = Color(0xFF854D0E),
+            glow = Color(0x1F2563EB),
+            line = DayColors.line,
+            skyRing = Color(0x8064748B),
+            skyFaint = Color(0x3364748B),
+            route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.DAY),
+            gps = Color(0xFFA14806),
+            well = Color(0x0A0F172A),
+            road = Color(0xFFCBD5E1),
+            roadCasing = Color(0xFF94A3B8),
+            laneChip = Color(0xFF3A2AE6),
+            laneArrow = Color.White,
+            barTrack = Color(0x1F0F172A),
+            barFill = DayColors.text,
+        )
+
+        fun of(night: Boolean): GlassInks = if (night) Night else Day
+    }
 }
 
-/** The anchored turn card's own colours: one dark card by day and by night. */
-object TurnCardInk {
-    /** The notification tile's opaque dark ([NotificationTile.FILL]): the arrow ink on a lane's white chip. */
-    val fill = Color(NotificationTile.FILL)
+/** The card's inks for the theme it is drawn in. */
+@Composable
+@ReadOnlyComposable
+fun glassInk(): GlassInks = GlassInks.of(LocalOrbitColors.current.night)
 
+/** The anchored turn card's glass: dark over the night map, light frosted over the day map. */
+object TurnCardInk {
     /**
      * How dense the card's glass is over the night map. The light glass ([OrbitColors.glass], 55 %)
      * let the bright route and roads run right behind the arrow and the road name; at 78 % they
@@ -101,50 +195,45 @@ object TurnCardInk {
     const val NIGHT_ALPHA = 0.78f
 
     /**
-     * The card itself, also behind the status bar: frosted dark glass, so the roads under the card
-     * show through it faintly. Over the night map the light glass at [NIGHT_ALPHA]. Over the bright
-     * day map the denser glass ([OrbitColors.glassSolid], 85 %), the least that keeps the quietest
-     * text readable there (OrbitContrastTest). Battery saver's near-opaque glass is never thinned:
-     * the denser of the two wins. No blur: blurring a moving map means reading it back every frame,
-     * which costs battery; the tint alone does not.
+     * The card itself, also behind the status bar: frosted glass, so the roads under the card show
+     * through it faintly. Over the night map the night glass at [NIGHT_ALPHA]. Over the bright day map
+     * the day's denser glass ([OrbitColors.glassSolid], 90 % white), the same fill as the trip bar under
+     * it. Battery saver's near-opaque glass (97 %) is never thinned: at night the denser of the two wins,
+     * by day the saver's own denser glass is used. No blur: blurring a moving map means reading it back
+     * every frame, which costs battery; the tint alone does not.
      */
-    fun glass(night: OrbitColors, mapNight: Boolean): Color =
-        if (mapNight) night.glass.copy(alpha = maxOf(night.glass.alpha, NIGHT_ALPHA)) else night.glassSolid
-
-    /** The well the junction picture sits in: a faint light veil over the glass, a shade lighter than the card. */
-    val well = Color.White.copy(alpha = 0.05f)
+    fun glass(c: OrbitColors): Color =
+        if (c.night) c.glass.copy(alpha = maxOf(c.glass.alpha, NIGHT_ALPHA)) else c.glassSolid
 
     /**
-     * How much more of the glass's tint the junction picture gets under its [well]. Map roads and the
+     * How much more of the glass's tint the junction picture gets under its well. Map roads and the
      * route seen through the card read as part of the drawing there, so the picture sits on nearly
-     * solid glass: over the night card (78 %) about 91 %, over the day card (85 %) about 94 %.
+     * solid glass: over the night card (78 %) about 91 %, over the day card (90 %) about 96 %.
      */
     const val WELL_BASE_ALPHA = 0.6f
 
-    /** The junction picture's backing under the [well]: more of the card's own glass tint, [WELL_BASE_ALPHA]. */
-    fun wellBase(night: OrbitColors): Color = night.glass.copy(alpha = WELL_BASE_ALPHA)
+    /** The junction picture's backing under the well: more of the card's own glass tint, [WELL_BASE_ALPHA]. */
+    fun wellBase(c: OrbitColors): Color = c.glass.copy(alpha = WELL_BASE_ALPHA)
 
-    /** The route's colour on the dark card (the map's night indigo): the junction picture's way to take and the reroute glyph. */
-    val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
-
-    /** The GPS line: amber, a caution, never the speeding red. */
-    val gps = Color(0xFFFBBF24)
+    /**
+     * The day card's edge on the light map, as the trip bar's: a 1 dp rim ([OrbitColors.glassEdge])
+     * along its rounded bottom and a soft shadow under it, [SHADOW_STEPS] faint bands of
+     * [SHADOW_STEP_ALPHA] over [SHADOW_DP]. Drawn once with the card, no blur. The night card keeps no
+     * rim or shadow: dark glass on the dark map needs neither.
+     */
+    val shadow = Color(0xFF0F172A)
+    const val SHADOW_DP = 8
+    const val SHADOW_STEPS = 4
+    const val SHADOW_STEP_ALPHA = 0.035f
 }
 
-/** The lane row's inks on the dark card. */
+/** The lane row's inks on the card ([LaneStrip] with onGlass). */
 object LaneOnCard {
-    /** The arrow on the lane to take, on its white chip. */
-    val recommendedInk = TurnCardInk.fill
-}
+    /** The lane to take's chip: white on the night card, the route's indigo on the day card. */
+    fun chip(c: OrbitColors): Color = GlassInks.of(c.night).laneChip
 
-/**
- * Dark glass in day and night: the content reads the night tokens (glass fill, rim,
- * inks), battery saver's more opaque fill included. The map under it keeps its theme.
- */
-@Composable
-fun DarkGlass(content: @Composable () -> Unit) {
-    val night = if (LocalFrost.current.saver) NightColors.saver() else NightColors
-    CompositionLocalProvider(LocalOrbitColors provides night, content = content)
+    /** The arrow on the lane to take's chip: dark on the white night chip, white on the indigo day chip. */
+    fun arrow(c: OrbitColors): Color = GlassInks.of(c.night).laneArrow
 }
 
 /** The satellite chip's words, kept apart from Compose so they are unit-tested. */
@@ -172,9 +261,10 @@ object SatChipText {
 }
 
 /**
- * The turn card of the drive screen, anchored to the top edge: one dark card, full width in
- * portrait, square at the top and rounded at the bottom, its colour carried up behind the status
- * bar. Day and night alike.
+ * The turn card of the drive screen, anchored to the top edge: one card, full width in portrait,
+ * square at the top and rounded at the bottom, its colour carried up behind the status bar. Dark
+ * glass over the night map; light frosted glass with a rim and a soft shadow over the day map
+ * ([TurnCardInk], [GlassInks]).
  *
  * - The maneuver's own glyph ([ManeuverIcon], about as tall as the distance): forks, slip roads,
  *   U-turns and roundabouts drawn to their shape, a roundabout's exit number inside its ring.
@@ -234,70 +324,97 @@ fun GlassTurnCard(
         .takeIf { GpsNote.shownWith(it, satellitesOpen) }
     val barTop = WindowInsets.statusBars.getTop(LocalDensity.current)
     val shape = RoundedCornerShape(bottomStart = GlassTurnLayout.CORNER_DP.dp, bottomEnd = GlassTurnLayout.CORNER_DP.dp)
-    // The map's own theme, read before DarkGlass switches the card's inks to night.
-    val mapNight = LocalOrbitColors.current.night
-    DarkGlass {
-        val glass = TurnCardInk.glass(LocalOrbitColors.current, mapNight)
-        BoxWithConstraints(
-            modifier
-                .fillMaxWidth()
-                // The card's glass goes on up behind the status bar: the card hangs from the top edge.
-                .drawBehind { if (barTop > 0) drawRect(glass, Offset(0f, -barTop.toFloat()), Size(size.width, barTop.toFloat())) }
-                .clip(shape)
-                .background(glass),
-        ) {
-            // Short of room with large text: leave out the "Then" line first, then the lanes (TurnCardFit).
-            val guiding = mode == TurnCardMode.GUIDING
-            val lanesWanted = guiding && hud != null &&
-                TurnCardLanes.shown(hud.lanes)
-            val fit = TurnCardFit.shown(
-                maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
-                fontScale = LocalDensity.current.fontScale,
-                road = guiding && hud?.target?.isNotBlank() == true,
-                sub = guiding && !(walkNote ?: hud?.instruction?.landmark).isNullOrBlank(),
-                lanes = lanesWanted,
-                then = guiding && hud?.then != null,
-                notice = notice != null,
-                junction = guiding && junction != null,
-                gps = gps != null,
-            )
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    // What is shown may not fit: scroll rather than cut it.
-                    .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
-                    val chip: @Composable () -> Unit = {
-                        SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
+    val c = LocalOrbitColors.current
+    val glass = TurnCardInk.glass(c)
+    // By day the light card gets the trip bar's rim and a soft shadow, so it parts from the light map.
+    val edge = if (c.night) null else c.glassEdge
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val corner = GlassTurnLayout.CORNER_DP.dp.toPx()
+                if (edge != null) {
+                    // Faint bands, each a little lower and rounder: a soft shadow under the rounded bottom.
+                    val step = TurnCardInk.SHADOW_DP.dp.toPx() / TurnCardInk.SHADOW_STEPS
+                    val top = -barTop - 2 * corner
+                    for (i in 1..TurnCardInk.SHADOW_STEPS) {
+                        drawRoundRect(
+                            TurnCardInk.shadow.copy(alpha = TurnCardInk.SHADOW_STEP_ALPHA), Offset(0f, top),
+                            Size(size.width, size.height - top + i * step), CornerRadius(corner + i * step),
+                        )
                     }
-                    when {
-                        mode.rerouting -> RerouteRow(mode, destination, announcement, chip)
-                        arrived || hud == null -> StartRow(arrived, destination, chip)
-                        else -> {
-                            TurnRow(hud, units, announcement, walkNote, fit.sub, chip)
-                            Countdown(hud)
-                            if (fit.lanes) {
-                                Spacer(Modifier.height(10.dp))
-                                CardLanes(hud)
-                            }
-                            val then = hud.then
-                            if (fit.then && then != null) {
-                                Spacer(Modifier.height(8.dp))
-                                ThenLine(then)
-                            }
+                }
+                // The card's glass goes on up behind the status bar: the card hangs from the top edge.
+                if (barTop > 0) drawRect(glass, Offset(0f, -barTop.toFloat()), Size(size.width, barTop.toFloat()))
+            }
+            .drawWithContent {
+                drawContent()
+                if (edge != null) {
+                    // The rim along the rounded bottom only: the top runs on behind the status bar.
+                    val corner = GlassTurnLayout.CORNER_DP.dp.toPx()
+                    val w = 1.dp.toPx()
+                    clipRect(top = size.height - corner * 1.5f) {
+                        drawRoundRect(
+                            edge, Offset(w / 2, -corner), Size(size.width - w, size.height + corner - w / 2),
+                            CornerRadius(corner - w / 2), style = Stroke(w),
+                        )
+                    }
+                }
+            }
+            .clip(shape)
+            .background(glass),
+    ) {
+        // Short of room with large text: leave out the "Then" line first, then the lanes (TurnCardFit).
+        val guiding = mode == TurnCardMode.GUIDING
+        val lanesWanted = guiding && hud != null &&
+            TurnCardLanes.shown(hud.lanes)
+        val fit = TurnCardFit.shown(
+            maxHeightDp = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY,
+            fontScale = LocalDensity.current.fontScale,
+            road = guiding && hud?.target?.isNotBlank() == true,
+            sub = guiding && !(walkNote ?: hud?.instruction?.landmark).isNullOrBlank(),
+            lanes = lanesWanted,
+            then = guiding && hud?.then != null,
+            notice = notice != null,
+            junction = guiding && junction != null,
+            gps = gps != null,
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                // What is shown may not fit: scroll rather than cut it.
+                .then(if (fit.scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
+                val chip: @Composable () -> Unit = {
+                    SatelliteChip(satellites, simulating, accuracyM, satellitesOpen, onSatellites)
+                }
+                when {
+                    mode.rerouting -> RerouteRow(mode, destination, announcement, chip)
+                    arrived || hud == null -> StartRow(arrived, destination, chip)
+                    else -> {
+                        TurnRow(hud, units, announcement, walkNote, fit.sub, chip)
+                        Countdown(hud)
+                        if (fit.lanes) {
+                            Spacer(Modifier.height(10.dp))
+                            CardLanes(hud)
+                        }
+                        val then = hud.then
+                        if (fit.then && then != null) {
+                            Spacer(Modifier.height(8.dp))
+                            ThenLine(then)
                         }
                     }
-                    if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
-                    if (gps != null) GpsRow(gps, opensPanel = !simulating && !satellitesOpen, onSatellites)
                 }
-                if (fit.junction && junction != null && hud != null) {
-                    JunctionPicture(
-                        junction, JunctionText.description(hud.verb, hud.target, hud.lanes, hud.lanesEstimated),
-                        Modifier.fillMaxWidth().height(TurnCardJunction.HEIGHT_DP.dp)
-                            .background(TurnCardInk.wellBase(LocalOrbitColors.current)).background(TurnCardInk.well),
-                    )
-                }
+                if (notice != null && fit.notice) NoticeRow(notice, noticeAnnounced)
+                if (gps != null) GpsRow(gps, opensPanel = !simulating && !satellitesOpen, onSatellites)
+            }
+            if (fit.junction && junction != null && hud != null) {
+                JunctionPicture(
+                    junction, JunctionText.description(hud.verb, hud.target, hud.lanes, hud.lanesEstimated),
+                    Modifier.fillMaxWidth().height(TurnCardJunction.HEIGHT_DP.dp)
+                        .background(TurnCardInk.wellBase(c)).background(glassInk().well),
+                )
             }
         }
     }
@@ -309,6 +426,7 @@ fun GlassTurnCard(
  */
 @Composable
 private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote: String?, showSub: Boolean, chip: @Composable () -> Unit) {
+    val g = glassInk()
     val d = units.distance(hud.distanceToNext)
     // "After the HDFC Bank" (a landmark near the turn) or the walk note ("Steps in 80 m").
     val sub = walkNote ?: hud.instruction?.landmark
@@ -319,7 +437,7 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ManeuverIcon(
-            hud.maneuver, GlassInk.ink, GlassTurnLayout.ARROW_DP.dp, numbered = true,
+            hud.maneuver, g.ink, GlassTurnLayout.ARROW_DP.dp, numbered = true,
             modifier = Modifier.semantics {
                 liveRegion = LiveRegionMode.Polite
                 if (announcement != null) contentDescription = announcement
@@ -330,27 +448,27 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
             val big = cappedSp(GlassTurnLayout.DISTANCE_SP, GlassTurnLayout.DISTANCE_CAP)
             Row {
                 Text(
-                    d.value, color = GlassInk.ink, fontSize = big, fontWeight = FontWeight.ExtraBold, lineHeight = big, maxLines = 1,
+                    d.value, color = g.ink, fontSize = big, fontWeight = FontWeight.ExtraBold, lineHeight = big, maxLines = 1,
                     style = TightNumbers, modifier = Modifier.alignByBaseline(),
                 )
                 Text(
-                    d.unit, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                    d.unit, color = g.muted, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
                     maxLines = 1, modifier = Modifier.padding(start = 4.dp).alignByBaseline(),
                 )
             }
             lines.small?.let {
                 Spacer(Modifier.height(2.dp))
-                Text(it, color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
+                Text(it, color = g.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
             }
             lines.big?.let {
                 Text(
-                    it, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+                    it, color = g.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
                     lineHeight = cappedSp(GlassTurnLayout.ROAD_SP + 4f, FontScaleCap.HUD_WORDS), maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
             }
             // The landmark or walk note, as a small sub-line.
             if (showSub && !sub.isNullOrBlank()) {
-                Text(sub, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), maxLines = 2)
+                Text(sub, color = g.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), maxLines = 2)
             }
         }
     }
@@ -361,17 +479,18 @@ private fun TurnRow(hud: HudState, units: Units, announcement: String?, walkNote
 /** "Starting…" before the first maneuver (or "You have arrived"), with where to. */
 @Composable
 private fun StartRow(arrived: Boolean, destination: String?, chip: @Composable () -> Unit) {
+    val g = glassInk()
     Row(verticalAlignment = Alignment.Top) {
     Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        ManeuverIcon(Maneuver("arrive"), GlassInk.ink, GlassTurnLayout.REROUTE_GLYPH_DP.dp)
+        ManeuverIcon(Maneuver("arrive"), g.ink, GlassTurnLayout.REROUTE_GLYPH_DP.dp)
         Spacer(Modifier.width(14.dp))
         Column {
             Text(
-                if (arrived) "You have arrived" else "Starting…", color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
+                if (arrived) "You have arrived" else "Starting…", color = g.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
                 fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (!destination.isNullOrBlank()) {
-                Text(destination, color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(destination, color = g.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -387,6 +506,7 @@ private fun StartRow(arrived: Boolean, destination: String?, chip: @Composable (
  */
 @Composable
 private fun RerouteRow(mode: TurnCardMode, destination: String?, announcement: String?, chip: @Composable () -> Unit) {
+    val g = glassInk()
     val sub = RerouteCardText.sub(destination)
     Row(verticalAlignment = Alignment.Top) {
     Row(
@@ -394,7 +514,7 @@ private fun RerouteRow(mode: TurnCardMode, destination: String?, announcement: S
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlyphIcon(
-            Glyph.UPDATE, TurnCardInk.route, GlassTurnLayout.REROUTE_GLYPH_DP.dp,
+            Glyph.UPDATE, g.route, GlassTurnLayout.REROUTE_GLYPH_DP.dp,
             modifier = Modifier.semantics {
                 liveRegion = LiveRegionMode.Polite
                 if (announcement != null) contentDescription = announcement
@@ -403,14 +523,14 @@ private fun RerouteRow(mode: TurnCardMode, destination: String?, announcement: S
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                RerouteCardText.line(mode), color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
+                RerouteCardText.line(mode), color = g.ink, fontSize = cappedSp(GlassTurnLayout.ROAD_SP, FontScaleCap.HUD_WORDS),
                 fontWeight = FontWeight.ExtraBold, lineHeight = cappedSp(GlassTurnLayout.ROAD_SP + 4f, FontScaleCap.HUD_WORDS),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (sub != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    sub, color = GlassInk.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+                    sub, color = g.muted, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -520,11 +640,12 @@ private fun Countdown(hud: HudState) {
     }
     if (startM > 0.0) {
         Spacer(Modifier.height(10.dp))
-        CountdownBar(fraction = { shown.floatValue })
+        val g = glassInk()
+        CountdownBar(fraction = { shown.floatValue }, track = g.barTrack, fill = g.barFill)
     }
 }
 
-/** The lanes across the card, the lane to take bright ([LaneStrip] on the dark card). */
+/** The lanes across the card, the lane to take on its chip ([LaneStrip] on the card, [LaneOnCard]). */
 @Composable
 private fun CardLanes(hud: HudState) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -539,11 +660,12 @@ private fun CardLanes(hud: HudState) {
 /** "Then ↰ turn left": the maneuver right after this one, a small line. */
 @Composable
 private fun ThenLine(then: Maneuver) {
+    val g = glassInk()
     Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        ManeuverIcon(then, GlassInk.ink2, 22.dp)
+        ManeuverIcon(then, g.ink2, 22.dp)
         Spacer(Modifier.width(8.dp))
         Text(
-            TurnCardText.then(then.verb()), color = GlassInk.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS),
+            TurnCardText.then(then.verb()), color = g.ink2, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS),
             fontWeight = FontWeight.SemiBold, maxLines = 2,
         )
     }
@@ -552,18 +674,19 @@ private fun ThenLine(then: Maneuver) {
 /** A service-area reminder, for a few seconds. The voice says it; TalkBack only when the voice is off. */
 @Composable
 private fun NoticeRow(notice: String, announced: Boolean) {
+    val g = glassInk()
     Spacer(Modifier.height(8.dp))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(GlassInk.pill)
+            .background(g.pill)
             .padding(horizontal = 8.dp, vertical = 5.dp)
             .semantics(mergeDescendants = true) { if (announced) liveRegion = LiveRegionMode.Polite },
     ) {
-        GlyphIcon(Glyph.SERVICES, GlassInk.ink, 18.dp)
+        GlyphIcon(Glyph.SERVICES, g.ink, 18.dp)
         Spacer(Modifier.width(6.dp))
-        Text(notice, color = GlassInk.ink, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(notice, color = g.ink, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -574,6 +697,7 @@ private fun NoticeRow(notice: String, announced: Boolean) {
  */
 @Composable
 private fun GpsRow(note: GpsNote.Note, opensPanel: Boolean, onSatellites: () -> Unit) {
+    val g = glassInk()
     Spacer(Modifier.height(8.dp))
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -588,24 +712,20 @@ private fun GpsRow(note: GpsNote.Note, opensPanel: Boolean, onSatellites: () -> 
                 contentDescription = GpsNote.description(note, opensPanel)
             },
     ) {
-        GlyphIcon(Glyph.SATELLITE, TurnCardInk.gps, 20.dp)
+        GlyphIcon(Glyph.SATELLITE, g.gps, 20.dp)
         Spacer(Modifier.width(8.dp))
-        Text(note.text, color = TurnCardInk.gps, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
+        Text(note.text, color = g.gps, fontSize = cappedSp(GlassTurnLayout.SMALL_SP, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 2)
     }
 }
 
 /**
- * The status bar over the turn card, kept apart from Compose so it is unit-tested: while the card
- * hangs from the top edge its dark colour is behind the status bar, so the bar's icons are light,
- * by day too.
+ * The status bar's icons, kept apart from Compose so it is unit-tested. The turn card hangs from the
+ * top edge with its glass behind the status bar, and that glass follows the map: light by day, dark
+ * at night. So the icons follow the theme whether the card is under them or not.
  */
 object TurnCardBar {
-    /** The turn card is on screen under the status bar: guiding, not arrived, on the map, not shrunk into the mini window. */
-    fun underStatusBar(navigating: Boolean, arrived: Boolean, onMap: Boolean, inPip: Boolean): Boolean =
-        navigating && !arrived && onMap && !inPip
-
-    /** Dark status bar icons (the system's "light status bar"): over the day map only, never over the card. */
-    fun darkIcons(night: Boolean, cardUnderBar: Boolean): Boolean = !night && !cardUnderBar
+    /** Dark status bar icons (the system's "light status bar"): over the day map and the light day card; light ones at night. */
+    fun darkIcons(night: Boolean): Boolean = !night
 }
 
 /**
@@ -615,22 +735,23 @@ object TurnCardBar {
  */
 @Composable
 private fun SatelliteChip(satellites: () -> SatCount?, simulating: Boolean, accuracyM: Double?, open: Boolean, onClick: () -> Unit) {
+    val g = glassInk()
     val s = if (simulating) null else satellites()
     val desc = SatChipText.description(simulating, accuracyM, s, open)
     Row(
         Modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(50))
-            .background(if (open) GlassInk.chipOn else GlassInk.chip)
+            .background(if (open) g.chipOn else g.chip)
             .clickable(onClick = onClick, role = Role.Button)
             .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
             .semantics(mergeDescendants = true) { contentDescription = desc },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(Glyph.SATELLITE, GlassInk.chipOnInk, GlassTurnLayout.CHIP_GLYPH_DP.dp)
+        GlyphIcon(Glyph.SATELLITE, g.chipOnInk, GlassTurnLayout.CHIP_GLYPH_DP.dp)
         Spacer(Modifier.width(4.dp))
         Text(
-            SatChipText.count(s, simulating), color = GlassInk.chipOnInk, fontSize = cappedSp(GlassTurnLayout.CHIP_SP, FontScaleCap.HUD_WORDS),
+            SatChipText.count(s, simulating), color = g.chipOnInk, fontSize = cappedSp(GlassTurnLayout.CHIP_SP, FontScaleCap.HUD_WORDS),
             fontWeight = FontWeight.Bold, maxLines = 1, style = ChipNumbers,
         )
     }

@@ -1,5 +1,9 @@
 package org.orbitmaps.app.ui
 
+import androidx.compose.ui.graphics.Color
+import org.orbitmaps.app.ui.theme.Contrast
+import org.orbitmaps.app.ui.theme.DayColors
+import org.orbitmaps.app.ui.theme.NightColors
 import org.orbitmaps.app.ui.theme.saver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,16 +82,16 @@ class GlassTurnCardTest {
     }
 
     @Test
-    fun theStatusBarIconsAreLightWhileTheCardIsUnderThem() {
-        assertTrue(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = true, inPip = false))
-        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = true, onMap = true, inPip = false))
-        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = false, inPip = false))
-        assertFalse(TurnCardBar.underStatusBar(navigating = true, arrived = false, onMap = true, inPip = true))
-        assertFalse(TurnCardBar.underStatusBar(navigating = false, arrived = false, onMap = true, inPip = false))
-        // Dark icons only over the day map; over the dark card, light ones by day too.
-        assertTrue(TurnCardBar.darkIcons(night = false, cardUnderBar = false))
-        assertFalse(TurnCardBar.darkIcons(night = false, cardUnderBar = true))
-        assertFalse(TurnCardBar.darkIcons(night = true, cardUnderBar = false))
+    fun theStatusBarIconsFollowTheCardsGlass() {
+        // By day the card behind the status bar is light glass: dark icons, as over the day map.
+        assertTrue(TurnCardBar.darkIcons(night = false))
+        // At night the card is dark glass: light icons.
+        assertFalse(TurnCardBar.darkIcons(night = true))
+        // The card's glass is light by day and dark at night, so the icons stay readable over it.
+        val day = TurnCardInk.glass(DayColors)
+        val night = TurnCardInk.glass(NightColors)
+        assertTrue(Contrast.luminance(day.copy(alpha = 1f)) > 0.9)
+        assertTrue(Contrast.luminance(night.copy(alpha = 1f)) < 0.05)
     }
 
     // ---- The GPS line (no satellite chip) ---------------------------------------------------
@@ -178,40 +182,114 @@ class GlassTurnCardTest {
     }
 
     @Test
-    fun theCardUsesTheMapsNightRouteColour() {
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF8F86FF), TurnCardInk.route)
+    fun theCardUsesTheMapsRouteColourInEachTheme() {
+        assertEquals(Color(0xFF8F86FF), GlassInks.Night.route)
+        assertEquals(Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT), GlassInks.Night.route)
+        assertEquals(Color(0xFF4A3AFF), GlassInks.Day.route)
+        assertEquals(Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.DAY), GlassInks.Day.route)
+        assertEquals(GlassInks.Night, GlassInks.of(night = true))
+        assertEquals(GlassInks.Day, GlassInks.of(night = false))
+    }
+
+    @Test
+    fun theNightCardIsExactlyAsBefore() {
+        // Pinned: the day card must not move a single night colour.
+        val n = GlassInks.Night
+        assertEquals(Color.White, n.ink)
+        assertEquals(Color(0xFFCBD5E1), n.ink2)
+        assertEquals(Color(0xFF94A3B8), n.muted)
+        assertEquals(Color(0x29F97316), n.chip)
+        assertEquals(Color(0x47F97316), n.chipOn)
+        assertEquals(Color(0xFFFDBA74), n.chipOnInk)
+        assertEquals(Color(0x2494A3B8), n.pill)
+        assertEquals(Color(0x2EEAB308), n.simulated)
+        assertEquals(Color(0xFFFDE68A), n.simulatedInk)
+        assertEquals(Color(0x402563EB), n.glow)
+        assertEquals(Color(0x2994A3B8), n.line)
+        assertEquals(Color(0x7394A3B8), n.skyRing)
+        assertEquals(Color(0x3394A3B8), n.skyFaint)
+        assertEquals(Color(0xFFFBBF24), n.gps)
+        assertEquals(Color.White.copy(alpha = 0.05f), n.well)
+        assertEquals(Color(0xFF3C495C), n.road)
+        assertEquals(Color(0xFF0B1220), n.roadCasing)
+        assertEquals(Color.White, n.laneChip)
+        assertEquals(Color(NotificationTile.FILL), n.laneArrow)
+        assertEquals(Color(0x30FFFFFF), n.barTrack)
+        assertEquals(Color.White, n.barFill)
+        assertEquals(NightColors.turnText, n.barFill)
+        // The night glass: 78 % of the night glass tint, the saver's 97 % never thinned, the well's backing at 60 %.
+        assertEquals(0.78f, TurnCardInk.NIGHT_ALPHA)
+        assertEquals(NightColors.glass.copy(alpha = 0.78f), TurnCardInk.glass(NightColors))
+        assertEquals(NightColors.saver().glass, TurnCardInk.glass(NightColors.saver()))
+        assertEquals(0.6f, TurnCardInk.WELL_BASE_ALPHA)
+        assertEquals(NightColors.glass.copy(alpha = 0.6f), TurnCardInk.wellBase(NightColors))
+        // The lane to take at night: a white chip with the dark arrow.
+        assertEquals(Color.White, LaneOnCard.chip(NightColors))
+        assertEquals(Color(NotificationTile.FILL), LaneOnCard.arrow(NightColors))
     }
 
     @Test
     fun theCardIsFrostedGlassSoTheRoadsShowThrough() {
-        val night = org.orbitmaps.app.ui.theme.NightColors
+        val night = NightColors
         // Over the dark night map: the night glass's tint, dense enough that the route and roads
         // behind the arrow and the road name stay faint shapes, still not opaque.
-        val overNight = TurnCardInk.glass(night, mapNight = true)
+        val overNight = TurnCardInk.glass(night)
         assertEquals(night.glass.copy(alpha = TurnCardInk.NIGHT_ALPHA), overNight)
         assertTrue(overNight.alpha in 0.7f..0.85f)
         assertTrue(overNight.alpha > night.glass.alpha)
-        // Over the bright day map: the denser glass, still not opaque.
-        assertEquals(night.glassSolid, TurnCardInk.glass(night, mapNight = false))
-        assertTrue(TurnCardInk.glass(night, mapNight = false).alpha < 0.9f)
-        assertTrue(TurnCardInk.well.alpha < 0.1f)
+        assertTrue(GlassInks.Night.well.alpha < 0.1f)
+        // Over the bright day map: the day's light frosted glass, the trip bar's own fill, still not opaque.
+        val overDay = TurnCardInk.glass(DayColors)
+        assertEquals(DayColors.glassSolid, overDay)
+        assertTrue(overDay.alpha < 0.95f)
+        assertEquals(1f, overDay.red)
+        assertEquals(1f, overDay.green)
+        assertEquals(1f, overDay.blue)
+        assertTrue(GlassInks.Day.well.alpha < 0.1f)
     }
 
     @Test
-    fun batterySaverKeepsItsNearOpaqueGlassOverTheNightMap() {
-        val saver = org.orbitmaps.app.ui.theme.NightColors.saver()
-        assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha >= saver.glass.alpha)
-        assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha > TurnCardInk.NIGHT_ALPHA)
+    fun batterySaverGlassIsNeverThinner() {
+        val nightSaver = NightColors.saver()
+        assertTrue(TurnCardInk.glass(nightSaver).alpha >= nightSaver.glass.alpha)
+        assertTrue(TurnCardInk.glass(nightSaver).alpha > TurnCardInk.NIGHT_ALPHA)
+        // By day the saver uses the day colours' more opaque saver glass, never the thinner one.
+        val daySaver = DayColors.saver()
+        assertEquals(daySaver.glassSolid, TurnCardInk.glass(daySaver))
+        assertTrue(TurnCardInk.glass(daySaver).alpha > TurnCardInk.glass(DayColors).alpha)
+        assertTrue(TurnCardInk.glass(daySaver).alpha >= 0.95f)
+        assertTrue(TurnCardInk.wellBase(daySaver).alpha >= TurnCardInk.wellBase(DayColors).alpha)
     }
 
     @Test
     fun theJunctionPictureSitsOnNearlySolidGlassSoMapRoadsDoNotJoinTheDrawing() {
-        val night = org.orbitmaps.app.ui.theme.NightColors
-        fun seeThrough(card: Float) = (1 - card) * (1 - TurnCardInk.wellBase(night).alpha)
-        // How much of the map shows through behind the junction picture: at most a tenth at night, less by day.
-        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = true).alpha) <= 0.1f)
-        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = false).alpha) <= 0.07f)
-        // The same tint as the card, so the well still reads as part of the glass, a shade lighter.
-        assertEquals(night.glass.copy(alpha = 1f), TurnCardInk.wellBase(night).copy(alpha = 1f))
+        for (c in listOf(NightColors, DayColors)) {
+            fun seeThrough(card: Float) = (1 - card) * (1 - TurnCardInk.wellBase(c).alpha)
+            // How much of the map shows through behind the junction picture: at most a tenth at night, less by day.
+            assertTrue(seeThrough(TurnCardInk.glass(c).alpha) <= if (c.night) 0.1f else 0.05f)
+            // The same tint as the card, so the well still reads as part of the glass, a shade off it.
+            assertEquals(c.glass.copy(alpha = 1f), TurnCardInk.wellBase(c).copy(alpha = 1f))
+        }
+    }
+
+    @Test
+    fun theDayCardIsLightGlassWithDarkInksAndARouteIndigoLaneChip() {
+        val d = GlassInks.Day
+        // Dark slate inks, the day tokens' own text and muted.
+        assertEquals(DayColors.text, d.ink)
+        assertEquals(DayColors.muted, d.muted)
+        assertEquals(DayColors.text, d.barFill)
+        for (ink in listOf(d.ink, d.ink2, d.muted, d.chipOnInk, d.simulatedInk, d.gps)) assertTrue(Contrast.luminance(ink) < 0.2)
+        // The lane to take: an indigo chip with a white arrow, the route's hue a step deeper.
+        assertEquals(Color.White, LaneOnCard.arrow(DayColors))
+        assertEquals(d.laneChip, LaneOnCard.chip(DayColors))
+        assertTrue(d.laneChip.blue > d.laneChip.red && d.laneChip.blue > d.laneChip.green)
+        assertTrue(Contrast.luminance(d.laneChip) <= Contrast.luminance(d.route))
+        // The junction picture: grey roads under the indigo route; a darker casing like a map road.
+        assertTrue(Contrast.luminance(d.roadCasing) < Contrast.luminance(d.road))
+        assertEquals(d.road.red, d.road.blue, 0.1f)
+        // The rim and the shadow: soft, a few faint bands over a few dp.
+        assertTrue(TurnCardInk.SHADOW_STEPS * TurnCardInk.SHADOW_STEP_ALPHA <= 0.2f)
+        assertTrue(TurnCardInk.SHADOW_DP in 4..12)
     }
 }
