@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.uiautomator.By
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.orbitmaps.app.map.Borders
 import java.util.Locale
@@ -41,16 +42,25 @@ data class DriveLabelInk(
     val light: Double,
     /** Cells left out as a dark panel ([panelCells]). */
     val panelCells: Int = 0,
+    /** Luminance of the live style's background ([StyleTheme]); null when unread. */
+    val styleLight: Double? = null,
 ) {
     /** Share (0 to 1) of the open map that is label ink inside placed names. */
     val share: Double get() = if (open == 0) 0.0 else inNames.toDouble() / open
 
-    /** The day map is on screen (the drive's day theme check's limit), so the grey can be names. */
-    val dayMap: Boolean get() = light >= DAY_LIGHT
+    /**
+     * The day map is on screen, so the grey can be names: the live style is the day style (its
+     * background at least [DAY_LIGHT], the theme checks' light limit) and the screen no longer shows
+     * the night map (open map above [NIGHT_DARK], the theme checks' dark limit). The style says which
+     * map the app shows; the screen says whether it has been drawn yet (a slow renderer can keep the
+     * night map, grey all over, on screen well after the switch). The screen's mean alone does not
+     * tell: a day map over a lot of water (Amsterdam's canals on CI) reads 0.58, the night map 0.12 to 0.19.
+     */
+    val dayMap: Boolean get() = styleLight != null && styleLight >= DAY_LIGHT && light > NIGHT_DARK
 
     fun describe(): String = String.format(
-        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f; %d cells left out as dark panels",
-        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light, panelCells,
+        Locale.ROOT, "%.3f %% label ink inside placed names (%d cells); %.3f %% of the open map in the labels' grey anywhere; open map luminance %.2f; style background luminance %s; %d cells left out as dark panels",
+        share * 100, cells, if (open == 0) 0.0 else ink * 100.0 / open, light, styleLight?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "unread", panelCells,
     )
 
     companion object {
@@ -60,8 +70,11 @@ data class DriveLabelInk(
         /** Half the side of the square kept out around the car: NavHud's compass ring is 150 dp. */
         const val RING_HALF_DP = 85f
 
-        /** Mean luminance of the open map from which it counts as the day map (as for the theme checks). */
+        /** Style background luminance from which it is the day style (the theme checks' light limit). */
         const val DAY_LIGHT = 0.6
+
+        /** Open map luminance at or below which the night map is still on screen (the theme checks' dark limit). */
+        const val NIGHT_DARK = 0.3
 
         /** The cells with the most ink that are asked about (each is two queries on the main thread). */
         private const val MAX_CELLS = 400
@@ -135,10 +148,13 @@ data class DriveLabelInk(
             var inNames = 0
             var cells = 0
             var read = false
+            var styleLight: Double? = null
             Device.instrumentation.runOnMainSync {
                 val map = frames.map ?: return@runOnMainSync
                 val style = map.style ?: return@runOnMainSync
                 read = true
+                styleLight = (style.getLayer(StyleTheme.BACKGROUND) as? BackgroundLayer)
+                    ?.let { runCatching { StyleTheme.luminance(it.backgroundColorAsInt) }.getOrNull() }
                 val names = style.layers.filterIsInstance<SymbolLayer>()
                     .filter { it.visibility.value != "none" && !appLayer(it.id) }.map { it.id }.toTypedArray()
                 val own = style.layers.filter { appLayer(it.id) }.map { it.id }.toTypedArray()
@@ -154,7 +170,7 @@ data class DriveLabelInk(
                     cells++
                 }
             }
-            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open, panel.count { it }) else null
+            return if (read) DriveLabelInk(open, ink, inNames, cells, if (open == 0) 0.0 else lum / open, panel.count { it }, styleLight) else null
         }
 
         /**
@@ -376,7 +392,7 @@ object DriveLabels {
         report.check(
             "ui", "$what: the names drawn on screen", judged && i != null && i.dayMap && i.cells >= NAME_CELLS,
             i?.let { String.format(Locale.ROOT, "%d cells on a map of luminance %.2f", it.cells, it.light) } ?: "unread",
-            String.format(Locale.ROOT, "≥ %d cells with name ink, on the day map (luminance ≥ %.1f)", NAME_CELLS, DriveLabelInk.DAY_LIGHT),
+            String.format(Locale.ROOT, "≥ %d cells with name ink, on the day map (style background ≥ %.1f, screen above %.1f)", NAME_CELLS, DriveLabelInk.DAY_LIGHT, DriveLabelInk.NIGHT_DARK),
             "the labels' grey inside placed names, off the app's panels, the car's ring and the route (DriveLabelInk)" +
                 (i?.let { "; " + it.describe() } ?: "") + "; $frameNote",
         )
