@@ -94,14 +94,22 @@ object TurnCardInk {
     val fill = Color(NotificationTile.FILL)
 
     /**
-     * The card itself, also behind the status bar: frosted dark glass, so the roads under the card
-     * show through it. Over the night map the light glass ([OrbitColors.glass], 55 %): the map is dark,
-     * so the card's text keeps its contrast. Over the bright day map the denser glass
-     * ([OrbitColors.glassSolid], 85 %), the least that keeps the quietest text readable there
-     * (OrbitContrastTest). Battery saver's near-opaque glass replaces both. No blur: blurring a moving
-     * map means reading it back every frame, which costs battery; the tint alone does not.
+     * How dense the card's glass is over the night map. The light glass ([OrbitColors.glass], 55 %)
+     * let the bright route and roads run right behind the arrow and the road name; at 78 % they
+     * still show as faint shapes (where the road goes), but no longer compete with the text.
      */
-    fun glass(night: OrbitColors, mapNight: Boolean): Color = if (mapNight) night.glass else night.glassSolid
+    const val NIGHT_ALPHA = 0.78f
+
+    /**
+     * The card itself, also behind the status bar: frosted dark glass, so the roads under the card
+     * show through it faintly. Over the night map the light glass at [NIGHT_ALPHA]. Over the bright
+     * day map the denser glass ([OrbitColors.glassSolid], 85 %), the least that keeps the quietest
+     * text readable there (OrbitContrastTest). Battery saver's near-opaque glass is never thinned:
+     * the denser of the two wins. No blur: blurring a moving map means reading it back every frame,
+     * which costs battery; the tint alone does not.
+     */
+    fun glass(night: OrbitColors, mapNight: Boolean): Color =
+        if (mapNight) night.glass.copy(alpha = maxOf(night.glass.alpha, NIGHT_ALPHA)) else night.glassSolid
 
     /** The well the junction picture sits in: a faint light veil over the glass, a shade lighter than the card. */
     val well = Color.White.copy(alpha = 0.05f)

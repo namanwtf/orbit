@@ -129,6 +129,19 @@ class OrbitContrastTest {
         }
     }
 
+    @Test
+    fun turnCardGlassOverTheNightMapAndTheRouteKeepsItsText() {
+        val n = NightColors
+        val glass = org.orbitmaps.app.ui.TurnCardInk.glass(n, mapNight = true)
+        // The night map's own colours and the night route line, the brightest thing under the card.
+        val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
+        val backs = (mapColours(night = true) + route).map { Contrast.stack(listOf(it, glass)) }
+        for ((what, fg) in listOf("text" to n.text, "muted" to n.muted, "white" to white)) {
+            val r = backs.minOf { Contrast.of(fg, it) }
+            assertTrue("night $what on the turn card over the night map and route: $r", r >= Contrast.TEXT)
+        }
+    }
+
     private fun report(name: String, checks: List<Check>): List<String> {
         println("== $name")
         for (k in checks.sortedBy { it.ratio / it.min }.take(12)) {
