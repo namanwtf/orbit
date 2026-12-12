@@ -51,6 +51,7 @@ import org.orbitmaps.app.map.StopMarkers
 import org.orbitmaps.app.stops.AheadDetour
 import org.orbitmaps.app.stops.AheadStop
 import org.orbitmaps.app.ui.HighwayText
+import org.orbitmaps.app.ui.OverviewText
 import org.orbitmaps.app.geo.bearing
 import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.geo.inBbox
@@ -658,7 +659,8 @@ class ScenarioE2ETest {
             // has no marker to report): the route overview shows the whole route. Pinned ("Stay in overview")
             // so it does not go back to guidance on its own while Undo runs.
             s.clickUntil(By.desc("Route overview"), "Route overview") { Device.find(By.desc("Back to guidance"), 0) != null }
-            s.clickUntil(By.text("Stay in overview"), "Stay in overview") { Device.find(By.text("Stay in overview").checked(true), 0) != null }
+            // Pinned, the back button no longer says it returns by itself (the checked state is on the toggle's row, not its label).
+            s.clickUntil(By.text("Stay in overview"), "Stay in overview") { Device.find(By.desc(OverviewText.backDescription(null)), 0) != null }
             val marker = Device.waitFor(30_000, 500) { stopMarkersOnMap() == 1 }
             report.check("ui", "stop marker on the map", marker, stopMarkersOnMap(), "1", "the ${StopMarkers.SOURCE} source, in the route overview")
             s.need(By.desc("Undo: remove $SEED_NAME"), 5_000, "Undo, above the route overview")
