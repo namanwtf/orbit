@@ -59,8 +59,9 @@ class NavigationServiceManager(
 ) : ForegroundServiceManager {
     private var total = 0.0
 
+    // The notification's End stops the trip through the engine (NavigationEngine.requestStop), which ends
+    // the session through its gate (nav/SessionGate), never with Ferrostar's [stopNavigation] directly.
     override fun startService(stopNavigation: () -> Unit) {
-        stop = stopNavigation
         notice.value = null
         total = 0.0
         // A location-type foreground service needs the location permission. The
@@ -71,7 +72,6 @@ class NavigationServiceManager(
     }
 
     override fun stopService() {
-        stop = null
         notice.value = null
         context.stopService(Intent(context, NavigationService::class.java))
     }
@@ -134,9 +134,6 @@ class NavigationServiceManager(
         @Volatile
         var destinationName: String? = null
 
-        @Volatile
-        private var stop: (() -> Unit)? = null
-
         /**
          * The notice's lanes: the banner's when it has two or more, else the estimate at the split
          * the guidance has for the current step ([remainingSteps] Ferrostar steps left), else none.
@@ -149,11 +146,6 @@ class NavigationServiceManager(
             if (banner.size >= 2 || guidance == null) return NoticeLanes(banner, estimated = false)
             val strip = guidance.lanes(guidance.stepIndex(remainingSteps), banner)
             return if (strip != null && LaneEstimates.isEstimate(strip)) NoticeLanes(LaneEstimates.toLanes(strip), estimated = true) else NoticeLanes(banner, estimated = false)
-        }
-
-        /** Called by the notification's End action. */
-        fun requestStop() {
-            stop?.invoke()
         }
     }
 }
