@@ -1894,10 +1894,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         spoken: String?,
         failed: String?,
         reachedMore: Int = 0,
+        onDone: (() -> Unit)? = null,
+        onFailed: (() -> Unit)? = null,
     ) {
         val n = _nav.value
-        if (!n.active || n.arrived) return
-        val from = origin() ?: return
+        if (!n.active || n.arrived) {
+            onFailed?.invoke()
+            return
+        }
+        val from = origin() ?: run {
+            onFailed?.invoke()
+            return
+        }
         detourJob?.cancel()
         searching?.let { _message.value = it }
         // The same destination keeps the station entrance it was walked to.
@@ -1921,6 +1929,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!asked.active || asked.arrived) return@launch
             if (route == null) {
                 if (legEndTrip != null) endAfterLegEnd(stops, stops.firstOrNull()?.name ?: destination.name) else failed?.let { _message.value = it }
+                onFailed?.invoke()
                 return@launch
             }
             val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, stops.map { it.position }) }
@@ -1938,7 +1947,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (now.simulating) setSimulationSpeed(warp)
             changed?.let { _message.value = it }
             spoken?.let { engine.say(it, org.orbitmaps.app.nav.SoundSource.STOP_CHANGED) }
+            onDone?.invoke()
         }
+    }
+
+    /**
+     * "Add as stop" for the places in the highway sheet and on its card (stops/AheadStops): the
+     * detour is worked out on the phone only when one is tapped, and nothing is kept past the trip.
+     */
+    val aheadStops = org.orbitmaps.app.stops.AheadStops(
+        scope = viewModelScope,
+        now = { SystemClock.elapsedRealtime() },
+        trip = { aheadTrip() },
+        onDevice = { engine.mode == org.orbitmaps.app.routing.RoutingMode.ON_DEVICE },
+        route = { stops -> aheadRoute(stops) },
+        replan = { stops, searching, changed, spoken, failed, onDone, onFailed ->
+            val dest = _routing.value.destination
+            val n = _nav.value
+            if (dest == null) {
+                onFailed()
+            } else {
+                replanTrip(
+                    stops = stops,
+                    destination = dest,
+                    searching = searching,
+                    changed = changed,
+                    spoken = spoken,
+                    failed = failed,
+                    reachedMore = (legEndTrip ?: n.trip).done - n.trip.done,
+                    // The "Adding stop" line gives way to the confirmation with Undo.
+                    onDone = {
+                        if (changed == null && _message.value == searching) _message.value = null
+                        onDone()
+                    },
+                    onFailed = onFailed,
+                )
+            }
+        },
+        message = { _message.value = it },
+    )
+
+    /** The trip as it stands, for a place tapped on the road ahead; null when not guiding. */
+    private fun aheadTrip(): org.orbitmaps.app.stops.AheadTrip? {
+        val n = _nav.value
+        if (!n.active || n.arrived) return null
+        val info = n.route ?: return null
+        val hud = n.hud ?: return null
+        val trip = legEndTrip ?: n.trip
+        val at = org.orbitmaps.app.stops.AheadStop.stopsAlong(info.legs.endsM, trip.nextLeg, trip.remaining.size, info::toLineMetres) { i ->
+            org.orbitmaps.app.geo.projectOnLine(info.line, info.cum, trip.remaining[i].position).second
+        }
+        return org.orbitmaps.app.stops.AheadTrip(trip.remaining, at, _routing.value.destination, hud.travelled, hud.remainingS, hud.remainingM, info.line, info.cum)
+    }
+
+    /** Seconds and metres of the route from the car through [stops] to the destination, on the phone; null when there is none. */
+    private suspend fun aheadRoute(stops: List<Place>): Pair<Double, Double>? {
+        val r = _routing.value
+        val dest = r.destination ?: return null
+        val from = origin() ?: return null
+        val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+        val route = engine.routes(from, course, r.entrance ?: dest.position, stops.map { it.position }).firstOrNull() ?: return null
+        return route.steps.sumOf { it.duration } to route.distance
     }
 
     /** "Continue" on the arrival moment at a stop. */
@@ -2514,6 +2583,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             endTripForParking()
             endRouteOnline()
             detourJob?.cancel()
+            aheadStops.reset()
             categories.closeAlongRoute()
             engine.stop()
             _confirmEnd.value = false

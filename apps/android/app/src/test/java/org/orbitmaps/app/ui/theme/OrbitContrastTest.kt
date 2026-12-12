@@ -170,6 +170,45 @@ class OrbitContrastTest {
         assertEquals(failures.joinToString("\n"), 0, failures.size)
     }
 
+    /**
+     * "Details of the highway ahead" covers the drive screen: its surface is opaque, so the turn card's
+     * big white distance and the map behind it leave no trace, and its words, row tints and the
+     * "Add stop" chip keep their contrast on it, by day, by night and in battery saver.
+     */
+    @Test
+    fun highwaySheetIsSolidSoNothingReadsThrough() {
+        val failures = ArrayList<String>()
+        for ((name, c) in listOf("night" to NightColors, "day" to DayColors, "night saver" to NightColors.saver(), "day saver" to DayColors.saver())) {
+            val fill = org.orbitmaps.app.ui.highwaySheetFill(c)
+            assertEquals("$name sheet alpha", 1f, fill.alpha, 0f)
+            val map = mapColours(c.night)
+            for (behind in map + listOf(Color.White, c.turn, c.turnText)) {
+                assertEquals("$name: nothing shows through", fill, Contrast.stack(listOf(behind, fill)))
+            }
+            fun need(what: String, fg: Color, bg: Color, min: Double) {
+                val r = Contrast.of(fg, bg)
+                if (r + 1e-9 < min) failures += String.format(Locale.ROOT, "%s: %s %.2f < %.1f", name, what, r, min)
+            }
+            need("title text", c.text, fill, Contrast.TEXT)
+            need("muted note", c.muted, fill, Contrast.TEXT)
+            val station = Contrast.over(c.inset, fill)
+            need("station row text", c.text, station, Contrast.TEXT)
+            need("station row brand", c.muted, station, Contrast.TEXT)
+            for ((tint, tintName) in listOf(c.good to "service", c.accent to "toll")) {
+                val row = Contrast.over(tint.copy(alpha = 0.16f), fill)
+                need("text on $tintName row", c.text, row, Contrast.TEXT)
+                need("muted on $tintName row", c.muted, row, Contrast.TEXT)
+            }
+            // The "Add stop" chip: its words in text colour and its plus in accent ink, on an inset, on each row it sits on.
+            for (row in listOf(station, Contrast.over(c.good.copy(alpha = 0.16f), fill))) {
+                val chip = Contrast.over(c.inset, row)
+                need("Add stop chip words", c.text, chip, Contrast.TEXT)
+                need("Add stop chip plus", c.accentInk, chip, Contrast.GRAPHIC)
+            }
+        }
+        assertEquals(failures.joinToString("\n"), 0, failures.size)
+    }
+
     @Test
     fun contrastMathMatchesWcagReferenceValues() {
         assertEquals(21.0, Contrast.ratio(Color.Black, Color.White), 1e-6)
