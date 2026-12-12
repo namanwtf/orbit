@@ -43,14 +43,14 @@ data class TurnArrowInk(
         const val MIN_EDGE_CONTRAST = 3.0
 
         /** The glow at night: opacity, width and feather as shares of the route line's width. */
-        const val GLOW_NIGHT = 0.6f
-        const val GLOW_NIGHT_SHARE = 3.2
-        const val GLOW_NIGHT_BLUR = 1.9
+        const val GLOW_NIGHT = 0.85f
+        const val GLOW_NIGHT_SHARE = 3.6
+        const val GLOW_NIGHT_BLUR = 2.2
 
         /** The glow by day: subtle. */
-        const val GLOW_DAY = 0.28f
-        const val GLOW_DAY_SHARE = 2.4
-        const val GLOW_DAY_BLUR = 1.0
+        const val GLOW_DAY = 0.35f
+        const val GLOW_DAY_SHARE = 2.6
+        const val GLOW_DAY_BLUR = 1.1
 
         /** The sweep's halo is the route colour this share of the way to white. */
         const val FLARE_LIGHT = 0.3

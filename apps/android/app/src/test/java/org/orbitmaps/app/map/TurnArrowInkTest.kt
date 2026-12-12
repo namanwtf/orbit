@@ -62,8 +62,8 @@ class TurnArrowInkTest {
         assertTrue(night.glowOpacity > day.glowOpacity)
         assertTrue(night.glowShare > day.glowShare)
         assertTrue(night.glowBlurShare > day.glowBlurShare)
-        assertTrue(day.glowOpacity <= 0.3f)
-        assertTrue(night.glowOpacity in 0.4f..0.7f)
+        assertTrue(day.glowOpacity <= 0.35f)
+        assertTrue(night.glowOpacity in 0.6f..0.9f)
         // Round the whole arrow: wider than its edge.
         for (ink in listOf(day, night)) assertTrue(ink.glowShare > TurnArrowLayers.EDGE_SHARE)
     }

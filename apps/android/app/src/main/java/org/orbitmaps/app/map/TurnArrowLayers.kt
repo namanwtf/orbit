@@ -45,7 +45,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
  * with no edge between (one outline). All widths follow the route line's own over the zoom
  * ([ROUTE_W]).
  *
- * A faint copy of the ground and tunnel arrow ([XRAY_EDGE], [XRAY], [XRAY_HEAD]) goes over the
+ * A faint copy of the ground and tunnel arrow ([XRAY_EDGE], [XRAY], their tails, [XRAY_HEAD]) goes over the
  * 3D buildings and decks with the route's own see-through line, so a block in front of the turn
  * never hides it.
  *
@@ -94,8 +94,10 @@ object TurnArrowLayers {
     fun head(level: RouteLevel) = id(level, "head")
     fun headLit(level: RouteLevel) = id(level, "head-lit")
 
-    /** The faint copy over the 3D buildings and decks: the edge, the core, the head. */
+    /** The faint copy over the 3D buildings and decks: the edge, the core (each with its fading tail), the head. */
+    const val XRAY_EDGE_TAIL = "$SOURCE-xray-edge-tail"
     const val XRAY_EDGE = "$SOURCE-xray-edge"
+    const val XRAY_TAIL = "$SOURCE-xray-tail"
     const val XRAY = "$SOURCE-xray"
     const val XRAY_HEAD = "$SOURCE-xray-head"
 
@@ -296,7 +298,11 @@ object TurnArrowLayers {
             val under = """["in",["get","${TurnArrows.LEVEL}"],["literal",["${RouteLevel.GROUND.code}","${RouteLevel.TUNNEL.code}"]]]"""
             fun xray(kind: String) = Expression.Converter.convert("""["all",["==",["get","${TurnArrows.KIND}"],"$kind"],$under]""")
             val copies = listOf<Layer>(
+                line(XRAY_EDGE_TAIL, SOURCE, null, widths(EDGE_SHARE), XRAY_OPACITY, round = true)
+                    .withProperties(PropertyFactory.lineGradient(fadeIn(ink.edge))).withFilter(xray(tail)),
                 line(XRAY_EDGE, SOURCE, TurnArrowInk.hex(ink.edge), widths(EDGE_SHARE), XRAY_OPACITY, round = false).withFilter(xray(body)),
+                line(XRAY_TAIL, SOURCE, null, widths(BODY_SHARE), XRAY_OPACITY, round = true)
+                    .withProperties(PropertyFactory.lineGradient(fadeIn(ink.core))).withFilter(xray(tail)),
                 line(XRAY, SOURCE, TurnArrowInk.hex(ink.core), widths(BODY_SHARE), XRAY_OPACITY, round = false).withFilter(xray(body)),
                 headLayer(XRAY_HEAD, SOURCE, XRAY_HEAD_IMAGE, Expression.literal(XRAY_OPACITY)).withFilter(xray(TurnArrows.HEAD)),
             )
@@ -334,7 +340,9 @@ object TurnArrowLayers {
             (style.getLayer(core(level)) as? LineLayer)?.setProperties(PropertyFactory.lineColor(TurnArrowInk.hex(ink.core)))
             (style.getLayer(shine(level)) as? LineLayer)?.setProperties(PropertyFactory.lineGradient(band(ink.shine)))
         }
+        (style.getLayer(XRAY_EDGE_TAIL) as? LineLayer)?.setProperties(PropertyFactory.lineGradient(fadeIn(ink.edge)))
         (style.getLayer(XRAY_EDGE) as? LineLayer)?.setProperties(PropertyFactory.lineColor(TurnArrowInk.hex(ink.edge)))
+        (style.getLayer(XRAY_TAIL) as? LineLayer)?.setProperties(PropertyFactory.lineGradient(fadeIn(ink.core)))
         (style.getLayer(XRAY) as? LineLayer)?.setProperties(PropertyFactory.lineColor(TurnArrowInk.hex(ink.core)))
     }
 

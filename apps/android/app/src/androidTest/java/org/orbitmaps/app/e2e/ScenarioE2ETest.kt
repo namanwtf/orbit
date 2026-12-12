@@ -575,7 +575,7 @@ class ScenarioE2ETest {
                     fun sweepData(json: String) = Device.instrumentation.runOnMainSync {
                         s.frames?.map?.style?.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(TurnArrowLayers.SWEEP_SOURCE)?.setGeoJson(json)
                     }
-                    sweepData(org.orbitmaps.app.map.TurnArrowSweep.geoJson(plan, shape, 0.7, cut))
+                    sweepData(org.orbitmaps.app.map.TurnArrowSweep.geoJson(plan, shape, 0.75, cut))
                     Thread.sleep(800)
                     s.screenshot("turn-arrow-night-sweep", "The turn arrow's light sweep reaching its head (night theme)")
                     sweepData(TurnArrows.EMPTY)
@@ -1452,8 +1452,8 @@ class ScenarioE2ETest {
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
 
-        /** The turn arrow's pictures are taken this far before the turn. */
-        const val ARROW_AHEAD_M = 80.0
+        /** The turn arrow's pictures are taken this far before the turn: far enough back for the whole arrow, head and all, at the standing car's zoom. */
+        const val ARROW_AHEAD_M = 140.0
 
         /** The chip of the category pins check: the first in the row, and every pack answers it (road features). */
         val PIN_CHIP = org.orbitmaps.app.search.categories.SearchCategory.FUEL
