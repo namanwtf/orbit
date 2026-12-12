@@ -125,6 +125,9 @@ object SpeedPill {
         )
     }
 
+    /** The rim's width (dp): as thick as the old speed ring's green arc. */
+    const val ARC_STROKE_DP = 5f
+
     /** How full the arc round the speed disc is (the old speed ring's arc): 0 without a live fix. */
     fun arc(speed: Int?, limit: SpeedLimit?, units: Units): Float {
         if (speed == null) return 0f
@@ -184,7 +187,7 @@ fun DriveSpeedPill(
                     .size(SPEED_DISC_DP.dp * k)
                     .clip(CircleShape)
                     .background(if (over) c.dangerFill else c.inset)
-                    .drawBehind { speedArc(SpeedPill.arc(speed, limit, units), over, c.text, c.muted) }
+                    .drawBehind { speedArc(SpeedPill.arc(speed, limit, units), over, c.good, c.muted) }
                     .clearAndSetSemantics { contentDescription = SpeedPill.speedSpoken(speed, units.speedUnit, over) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -253,15 +256,15 @@ private fun OverRowItem(row: SpeedPill.OverRow) {
 
 /**
  * The rim of the speed disc: a faint track and an arc from the top, clockwise,
- * [fraction] of the way round, in a soft text ink (white on the red disc; green
- * is kept for the minutes left). One static drawing per fix, nothing animates.
+ * [fraction] of the way round, in green ([good]) as the old speed ring was
+ * (white on the red disc over the limit). One static drawing per fix, nothing animates.
  */
-private fun DrawScope.speedArc(fraction: Float, over: Boolean, ink: Color, muted: Color) {
-    val stroke = 3.dp.toPx()
+private fun DrawScope.speedArc(fraction: Float, over: Boolean, good: Color, muted: Color) {
+    val stroke = SpeedPill.ARC_STROKE_DP.dp.toPx()
     val inset = stroke / 2 + 1.dp.toPx()
     val topLeft = Offset(inset, inset)
     val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
     drawArc(if (over) Color.White.copy(alpha = 0.3f) else muted.copy(alpha = 0.25f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
     val sweep = 360f * fraction.coerceIn(0f, 1f)
-    if (sweep > 0f) drawArc(if (over) Color.White else ink.copy(alpha = 0.55f), -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+    if (sweep > 0f) drawArc(if (over) Color.White else good, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
 }

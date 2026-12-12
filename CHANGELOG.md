@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Navigation: the N on the compass ring around the car is red again, and the rim of the speed disc fills in green again, as thick as the old speed ring, so both look as they did before 1.1.55. Over the limit the disc still turns red with a white rim. (2026-12-12)
+
 ### Fixed
 - Region maps: Taiwan and Dadra and Nagar Haveli and Daman and Diu can get map updates again. The checks a map passes before it is published no longer fail on a small island without a road to the rest, or on a region made of separate pieces, and they still stop a map that is missing part of its region. (2026-12-12)
 - Tests: two checks that failed now and then are steady again. One of them found a real fault, now fixed: a change made just as the one before it was being saved (such as discarding a recording, or removing a place you had just added) could be left unsaved, so a discarded recording could be offered again the next time Orbit opened. (2026-12-12)
