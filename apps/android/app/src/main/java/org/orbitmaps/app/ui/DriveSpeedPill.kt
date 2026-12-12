@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.features.ZoneTracker
 import org.orbitmaps.app.format.Units
@@ -125,6 +125,9 @@ object SpeedPill {
         )
     }
 
+    /** The gap (dp) between the stacked parts of the upright pill: speed, limit sign, small text, over-limit rows. */
+    const val STACK_GAP_DP = 6f
+
     /** The rim's width (dp): as thick as the old speed ring's green arc. */
     const val ARC_STROKE_DP = 5f
 
@@ -141,8 +144,8 @@ object SpeedPill {
 }
 
 /**
- * The one speed pill, bottom-left above the trip bar: the current speed in a
- * disc (red with white digits over a signposted limit) whose rim fills with
+ * The one speed pill, bottom-left above the trip bar, upright (stacked top to
+ * bottom so the corner stays narrow): the current speed in a disc (red with white digits over a signposted limit) whose rim fills with
  * speed up to the limit as the old speed ring's arc did, the limit sign (dashed
  * for an estimate; shown a little larger for a few seconds after it changes)
  * and, when there is one, [secondary]. Each part is its own TalkBack item, as
@@ -174,14 +177,14 @@ fun DriveSpeedPill(
     val cueScale by animateFloatAsState(if (limitCue && !still) 1.08f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
     val speed = if (live) units.speed(speedMps) else null
-    // A full pill while it is one row; a softer corner once the over-limit rows have grown under it.
-    Frosted(modifier, RoundedCornerShape(if (overRows != null) 34.dp else 50.dp)) {
-      Column {
-        Row(
-            Modifier.padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    // An upright capsule: the speed on top, the limit sign under it, then the small text, so the
+    // corner is narrow and leaves the map beside it free. Over the limit the rows grow at the bottom.
+    Frosted(modifier, RoundedCornerShape(percent = 50)) {
+      Column(
+        Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = if (secondary != null || overRows != null) 14.dp else 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(SpeedPill.STACK_GAP_DP.dp),
+      ) {
             Box(
                 Modifier
                     .size(SPEED_DISC_DP.dp * k)
@@ -206,20 +209,22 @@ fun DriveSpeedPill(
             if (secondary != null) {
                 Column(
                     Modifier
-                        .padding(start = 2.dp, end = 12.dp)
+                        .padding(horizontal = 6.dp)
                         .clearAndSetSemantics { contentDescription = secondary.spoken },
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         secondary.top, color = if (secondary.over) c.dangerInk else c.text, style = tabularFigures(),
                         fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1,
+                        textAlign = TextAlign.Center,
                     )
                     Text(
                         secondary.bottom, color = c.muted, style = tabularFigures(),
                         fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
-        }
         // Over the limit: the rows grow under the speed (one eased move, a snap with reduced motion; no loop).
         AnimatedVisibility(
             visible = overRows != null,
@@ -230,10 +235,10 @@ fun DriveSpeedPill(
             val rows = remember { arrayOfNulls<SpeedPill.OverRows>(1) }
             if (overRows != null) rows[0] = overRows
             rows[0]?.let { r ->
-                Row(
-                    Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp, top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.Top,
+                Column(
+                    Modifier.padding(horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(SpeedPill.STACK_GAP_DP.dp),
                 ) {
                     OverRowItem(r.average)
                     OverRowItem(r.remaining)
@@ -248,9 +253,9 @@ fun DriveSpeedPill(
 @Composable
 private fun OverRowItem(row: SpeedPill.OverRow) {
     val c = LocalOrbitColors.current
-    Column(Modifier.clearAndSetSemantics { contentDescription = row.spoken }) {
-        Text(row.value, color = c.text, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(row.label, color = c.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Column(Modifier.clearAndSetSemantics { contentDescription = row.spoken }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(row.value, color = c.text, style = tabularFigures(), fontSize = cappedSp(15f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+        Text(row.label, color = c.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
     }
 }
 

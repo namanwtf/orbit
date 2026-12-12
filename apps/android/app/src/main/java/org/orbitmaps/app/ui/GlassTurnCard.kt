@@ -53,6 +53,7 @@ import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.Maneuver
 import org.orbitmaps.app.ui.theme.LocalFrost
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
+import org.orbitmaps.app.ui.theme.OrbitColors
 import org.orbitmaps.app.ui.theme.LocalReduceMotion
 import org.orbitmaps.app.ui.theme.NightColors
 import org.orbitmaps.app.ui.theme.OrbitMotion
@@ -89,11 +90,17 @@ object GlassInk {
 
 /** The anchored turn card's own colours: one dark card by day and by night. */
 object TurnCardInk {
-    /** The card, opaque (the notification tile's dark, [NotificationTile.FILL]); also behind the status bar. */
+    /** The notification tile's opaque dark ([NotificationTile.FILL]): the arrow ink on a lane's white chip. */
     val fill = Color(NotificationTile.FILL)
 
-    /** The well the junction picture sits in: a shade lighter than the card. */
-    val well = Color(0xFF162033)
+    /**
+     * The card itself, also behind the status bar: the night frosted glass ([OrbitColors.glassSolid],
+     * battery saver's more opaque one included), so the roads under the card still show through it.
+     */
+    fun glass(night: OrbitColors): Color = night.glassSolid
+
+    /** The well the junction picture sits in: a faint light veil over the glass, a shade lighter than the card. */
+    val well = Color.White.copy(alpha = 0.05f)
 
     /** The route's colour on the dark card (the map's night indigo): the junction picture's way to take and the reroute glyph. */
     val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
@@ -206,13 +213,14 @@ fun GlassTurnCard(
     val barTop = WindowInsets.statusBars.getTop(LocalDensity.current)
     val shape = RoundedCornerShape(bottomStart = GlassTurnLayout.CORNER_DP.dp, bottomEnd = GlassTurnLayout.CORNER_DP.dp)
     DarkGlass {
+        val glass = TurnCardInk.glass(LocalOrbitColors.current)
         BoxWithConstraints(
             modifier
                 .fillMaxWidth()
-                // The card's colour goes on up behind the status bar: the card hangs from the top edge.
-                .drawBehind { if (barTop > 0) drawRect(TurnCardInk.fill, Offset(0f, -barTop.toFloat()), Size(size.width, barTop + 1f)) }
+                // The card's glass goes on up behind the status bar: the card hangs from the top edge.
+                .drawBehind { if (barTop > 0) drawRect(glass, Offset(0f, -barTop.toFloat()), Size(size.width, barTop.toFloat())) }
                 .clip(shape)
-                .background(TurnCardInk.fill),
+                .background(glass),
         ) {
             // Short of room with large text: leave out the "Then" line first, then the lanes (TurnCardFit).
             val guiding = mode == TurnCardMode.GUIDING
