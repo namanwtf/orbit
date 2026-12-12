@@ -130,10 +130,10 @@ object TurnArrowLayers {
     const val SHADOW_SHARE = 2.0
     const val SHADOW_BLUR_SHARE = 0.5
 
-    /** The sweep: its halo (in the ink's flare), its shine down the core, as shares of the route line's width. */
-    const val FLARE_SHARE = 2.8
-    const val FLARE_BLUR_SHARE = 1.5
-    const val FLARE_OPACITY = 0.9f
+    /** The sweep: its halo (in the ink's flare, blooming past the glow), its shine down the core, as shares of the route line's width. */
+    const val FLARE_SHARE = 4.2
+    const val FLARE_BLUR_SHARE = 2.4
+    const val FLARE_OPACITY = 1f
     const val SHINE_SHARE = 0.9
     const val SHINE_BLUR_SHARE = 0.35
 

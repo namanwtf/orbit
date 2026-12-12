@@ -66,6 +66,8 @@ class TurnArrowInkTest {
         assertTrue(night.glowOpacity in 0.6f..0.9f)
         // Round the whole arrow: wider than its edge.
         for (ink in listOf(day, night)) assertTrue(ink.glowShare > TurnArrowLayers.EDGE_SHARE)
+        // The sweep's halo blooms past the glow, so the light shows passing even on the night glow.
+        assertTrue(TurnArrowLayers.FLARE_SHARE > night.glowShare)
     }
 
     @Test

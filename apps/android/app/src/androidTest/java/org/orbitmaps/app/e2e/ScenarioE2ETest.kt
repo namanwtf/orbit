@@ -576,7 +576,7 @@ class ScenarioE2ETest {
                     report.note("turn arrow ($label): wanted on screen for the turn 50…200 m ahead, got ${where ?: "not drawn"}, maneuver $shown, ${ahead?.toInt()} m")
                 }
                 s.screenshot("turn-arrow-$label", "The turn arrow at the next turn, ${ahead?.toInt() ?: "?"} m ahead (${if (label == "night") "night" else "day"} theme)")
-                if (label == "night" && shape != null) {
+                if (shape != null) {
                     // One frame of its light sweep, as it runs when the arrow shows: the band near the head, the head lighting up.
                     val cut = TurnArrows.cut(plan, turn, hud?.travelled ?: from)
                     fun sweepData(json: String) = Device.instrumentation.runOnMainSync {
@@ -584,7 +584,7 @@ class ScenarioE2ETest {
                     }
                     sweepData(org.orbitmaps.app.map.TurnArrowSweep.geoJson(plan, shape, 0.75, cut))
                     Thread.sleep(800)
-                    s.screenshot("turn-arrow-night-sweep", "The turn arrow's light sweep reaching its head (night theme)")
+                    s.screenshot("turn-arrow-$label-sweep", "The turn arrow's light sweep reaching its head ($label theme)")
                     sweepData(TurnArrows.EMPTY)
                 }
             }
