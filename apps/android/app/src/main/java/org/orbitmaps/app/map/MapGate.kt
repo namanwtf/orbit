@@ -89,6 +89,9 @@ class MapGate {
         /** The route's one colour while navigating (map/RouteInk), after the trip's route changes travel mode. */
         const val ROUTE_INK = "route-ink"
         const val TRANSIT = "transit"
+
+        /** The route's ribbon on a flyover's deck (MapController.applyRibbon). */
+        const val RIBBON = "ribbon"
         fun source(id: String) = "source:$id"
     }
 }

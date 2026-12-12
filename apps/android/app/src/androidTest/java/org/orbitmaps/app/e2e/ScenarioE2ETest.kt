@@ -992,13 +992,13 @@ class ScenarioE2ETest {
 
     private fun bordersNoteIndia(): String = "\"${BorderView.INDIA.detail} Lines from Natural Earth's India point of view.\""
 
-    /** The camera on [p] at [zoom], north up and flat, as a person would pan and zoom there; then the map at rest. */
-    private fun placeCamera(p: LngLat, zoom: Double) {
+    /** The camera on [p] at [zoom], north up and flat unless [bearing] and [tilt] say otherwise, as a person would pan and zoom there; then the map at rest. */
+    private fun placeCamera(p: LngLat, zoom: Double, bearing: Double = 0.0, tilt: Double = 0.0) {
         val f = s.frames ?: throw StepFailed("no map view")
         if (!Device.waitFor(10_000, 100) { f.map != null }) throw StepFailed("the map was not handed over within 10 s")
         Device.instrumentation.runOnMainSync {
             f.map?.moveCamera(
-                CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(p.lat, p.lon)).zoom(zoom).bearing(0.0).tilt(0.0).build()),
+                CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(p.lat, p.lon)).zoom(zoom).bearing(bearing).tilt(tilt).build()),
             )
         }
         s.settle()
@@ -1037,6 +1037,217 @@ class ScenarioE2ETest {
             )
         }
         return result
+    }
+
+    // ---- 6. 3D: decks, underpasses and the city -----------------------------------------
+
+    /**
+     * The 3D map where it read flat or blocky: the tilted city, a flyover deck from the side, a
+     * drive that first passes at ground under Piet Heinkade's bridge and then rides it (the route
+     * on the deck, the car lifted with it), and one through the IJ-tunnel under that bridge. Each
+     * picture by day and by night, as this build draws it and then with the paint as it was
+     * before, set back on the same map ([Decks3d.oldPaint]).
+     */
+    @Test
+    fun map3dDecksAndCity() = scenario {
+        ensureRegion()
+        report.step("mock gps") {
+            val g = MockGps(Device.instrumentation.targetContext)
+            gps = g
+            val err = g.start(TestFix(Decks3d.FLYOVER_FROM, 90.0, 0.0))
+            report.check("app", "test GPS provider", err == null, err ?: "on", "on", "LocationManager test provider for \"gps\"")
+            if (err != null) throw StepFailed("GPS fixes cannot be fed: $err")
+        }
+        goTo(Decks3d.FLYOVER_LINK, Decks3d.FLYOVER_NAME)
+        openLink()
+        report.step("browse map") {
+            s.click(By.desc("Close place card"), "Close on the place card")
+            s.need(By.desc("Search places"), 10_000, "the search box on the map")
+        }
+        val city = BrowseView("city", "The city around the Dam, tilted (3D map on)") { t ->
+            placeCamera(Decks3d.CITY, Decks3d.CITY_ZOOM, Decks3d.CITY_BEARING, org.orbitmaps.app.map.Map3d.MAX_PITCH)
+            if (t != null) {
+                onMap { it.map?.cameraPosition?.tilt }?.let { report.metric("city_tilt_$t", it) }
+                val n = drawnSoon(org.orbitmaps.app.map.Buildings.EXTRUDED)
+                report.check("ui", "city by $t: the buildings stand up", n > 0, n, "> 0 building-3d features drawn")
+            }
+        }
+        val deck = BrowseView("deck", "Piet Heinkade's bridge from the south, tilted") { t ->
+            placeCamera(Decks3d.DECK, Decks3d.DECK_ZOOM, Decks3d.DECK_BEARING, org.orbitmaps.app.map.Map3d.MAX_PITCH)
+            if (t != null) {
+                val n = drawnSoon(org.orbitmaps.app.map.Buildings.DECK)
+                report.check("ui", "deck by $t: drawn", n > 0, n, "> 0 flyover-deck features drawn")
+                report.metric("deck_pillars_$t", drawn(org.orbitmaps.app.map.Buildings.PILLAR))
+                report.metric("deck_shadow_$t", drawn(org.orbitmaps.app.map.Buildings.DECK_SHADOW))
+            }
+        }
+        browseBeforeAfter(listOf(city, deck))
+
+        openLink()
+        val over = startGuidance(Decks3d.FLYOVER_FROM)
+        val bridge = report.step("the flyover on the route") {
+            over.levels.filter { it.bridge && it.level == org.orbitmaps.app.map.RouteLevel.RAISED && it.end - it.start >= Decks3d.MIN_BRIDGE_M }.maxByOrNull { it.end - it.start }
+                ?.also { report.metric("flyover_bridge", "${it.start.toInt()}-${it.end.toInt()} m of ${over.lineLength.toInt()} m") }
+                ?: throw StepFailed("no bridge of ${Decks3d.MIN_BRIDGE_M.toInt()} m or more on the route: " + over.levels.joinToString { "${it.level} ${it.start.toInt()}-${it.end.toInt()}${if (it.bridge) " bridge" else ""}" })
+        }
+        underDeck(over, "street", "the street under Piet Heinkade's bridge", Decks3d.UNDER_STREET, bridge.start)
+        report.step("over the flyover") {
+            holdAt(over, (bridge.start + bridge.end) / 2)
+            beforeAfter("flyover", "Driving over Piet Heinkade's bridge, the car held mid-deck", " (the car's lift is this build's)") { t ->
+                val n = drawnSoon(org.orbitmaps.app.map.RouteRibbon.LAYER)
+                report.check("ui", "flyover by $t: the route rides on the deck (its ribbon drawn)", n > 0, n, "> 0 ribbon features drawn")
+            }
+        }
+        endNavigation()
+
+        goTo(Decks3d.UNDER_LINK, Decks3d.UNDER_NAME)
+        report.step("to the underpass drive's start") { gps!!.follow(listOf(TestFix(Decks3d.UNDER_FROM, 45.0, 0.0))) }
+        openLink()
+        val under = startGuidance(Decks3d.UNDER_FROM)
+        underDeck(under, "tunnel", "the IJ-tunnel under Piet Heinkade's bridge", Decks3d.UNDER_TUNNEL)
+        endNavigation()
+    }
+
+    /**
+     * The car held [Decks3d.BEFORE_DECK_M] before where [route] passes under a deck at [p] (within
+     * its first [before] metres), and the before/after pictures there as `under-[name]`.
+     */
+    private fun underDeck(route: org.orbitmaps.app.nav.RouteInfo, name: String, what: String, p: LngLat, before: Double = Double.POSITIVE_INFINITY) = report.step("under: $what") {
+        val (at, off) = Decks3d.along(route.line, route.cum, p, before)
+        if (off > 40) throw StepFailed("the route does not pass $what (${off.toInt()} m from it)")
+        val level = route.levels.firstOrNull { at >= it.start && at <= it.end }
+        report.metric("under_${name}_route_level", level?.let { "${it.level}${if (it.bridge) " bridge" else ""}" } ?: "unknown")
+        report.metric("under_${name}_at_m", at.toInt())
+        holdAt(route, at - Decks3d.BEFORE_DECK_M)
+        beforeAfter("under-$name", "The route through $what, the car ${Decks3d.BEFORE_DECK_M.toInt()} m before the deck") { t ->
+            val n = drawnSoon(org.orbitmaps.app.map.Buildings.DECK)
+            report.check("ui", "$what by $t: the deck drawn over the route", n > 0, n, "> 0 flyover-deck features drawn")
+            val plain = onMap { f -> f.map?.let(Decks3d::tunnelContinuous) }
+            report.check("ui", "$what by $t: the route in a tunnel is one continuous line", plain != false, plain ?: "no tunnel layer", "no dashes")
+        }
+    }
+
+    /** A browse-map view of the 3D scenario: [show] places the camera and, given "day" or "night", checks the map. */
+    private class BrowseView(val name: String, val what: String, val show: (String?) -> Unit)
+
+    /**
+     * The browse-map [views] as this build draws them, by day then by night, and only then with the
+     * old paint ([Decks3d.oldPaint]), by night then by day. A style load straight after the old paint
+     * was set back can draw the new style's extrusions black on the emulator (its first frames reuse
+     * what the old paint laid out), so this build's pictures all come first, from clean style loads;
+     * the scenario then opens the map anew (a fresh map and style) for the drives.
+     */
+    private fun browseBeforeAfter(views: List<BrowseView>) {
+        for (night in listOf(false, true)) {
+            val t = if (night) "night" else "day"
+            report.step("browse by $t: this build") {
+                theme(night)
+                for (v in views) {
+                    v.show(t)
+                    s.screenshot("${v.name}-$t-after", "${v.what}, by $t: this build")
+                }
+            }
+        }
+        for (night in listOf(true, false)) {
+            val t = if (night) "night" else "day"
+            report.step("browse by $t: the old paint") {
+                theme(night)
+                for (v in views) {
+                    v.show(null)
+                    val changed = onMap { f -> f.map?.let { Decks3d.oldPaint(it, night) } } ?: 0
+                    // The browse map at rest draws a new frame for the change: a nudge of the camera too
+                    // (a hundredth of a degree), so the picture cannot be the frame from before it.
+                    onMap { f -> f.map?.let { m -> m.moveCamera(CameraUpdateFactory.bearingTo(m.cameraPosition.bearing + 0.01)) } }
+                    s.settle()
+                    Thread.sleep(1_000)
+                    report.metric("old_paint_layers_${v.name}_$t", changed)
+                    s.screenshot("${v.name}-$t-before", "${v.what}, by $t: the paint as it was before, set back on the same map in the test")
+                }
+            }
+        }
+    }
+
+    /** The place the next [openLink] opens and [routeOptions] routes to. */
+    private fun goTo(geo: String, name: String) {
+        if (Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(geo) == null) throw StepFailed("no q=lat,lon in $geo")
+        link = geo
+        linkName = name
+    }
+
+    /** From the place card: route options from the fed GPS near [from], then Start (guidance on GPS) and the route it guides on. */
+    private fun startGuidance(from: LngLat): org.orbitmaps.app.nav.RouteInfo {
+        placeCard(screenshot = false)
+        routeOptions(screenshot = false, fixNear = from)
+        return report.step("start guidance") {
+            val m = model()
+            val chosen = m.routing.value.let { it.routes.getOrNull(it.selected) } ?: throw StepFailed("no route selected")
+            val first = chosen.line.first()
+            gps!!.follow(listOf(TestFix(first, if (chosen.line.size > 1) bearing(first, chosen.line[1]) else null, 0.0)))
+            Thread.sleep(2_000)
+            s.click(By.text("Start"), "Start (guidance on GPS)")
+            s.need(By.descStartsWith("In "), 45_000, "the turn card")
+            // The satellite panel a trip on GPS may open by itself: closed, so the map shows.
+            Device.find(By.desc("Close satellite positioning"), 5_000)?.click()
+            if (!Device.waitFor(10_000, 250) { m.nav.value.route != null }) throw StepFailed("no route in guidance")
+            m.nav.value.route!!
+        }
+    }
+
+    /** The car driven on fed fixes from where it is to [toM] metres along [route]'s line, then held there; the map at rest. */
+    private fun holdAt(route: org.orbitmaps.app.nav.RouteInfo, toM: Double) {
+        val from = model().nav.value.hud?.travelled ?: 0.0
+        val fixes = OffRoute.along(route.line, from, toM, Decks3d.DRIVE_MPS)
+        gps!!.follow(fixes)
+        Device.waitFor(fixes.size * 1_000L + 15_000, 500) { gps!!.remaining() == 0 }
+        Thread.sleep(3_000)
+        s.settle()
+        report.metric("held_at_m", String.format(Locale.ROOT, "%.0f (asked %.0f)", model().nav.value.hud?.travelled ?: Double.NaN, toM))
+    }
+
+    /**
+     * The drive map as it is by day, then by night: [check] (given "day" or "night"), this build's
+     * picture, then the old paint ([Decks3d.oldPaint]) and its picture; the day map again at the end
+     * (a style load puts this build's paint back; the drive camera redraws the map every frame).
+     */
+    private fun beforeAfter(name: String, what: String, beforeNote: String = "", check: (String) -> Unit) {
+        for (night in listOf(false, true)) {
+            theme(night)
+            val t = if (night) "night" else "day"
+            check(t)
+            s.screenshot("$name-$t-after", "$what, by $t: this build")
+            val changed = onMap { f -> f.map?.let { Decks3d.oldPaint(it, night) } } ?: 0
+            s.settle()
+            Thread.sleep(1_000)
+            report.metric("old_paint_layers_${name}_$t", changed)
+            s.screenshot("$name-$t-before", "$what, by $t: the paint as it was before, set back on the same map in the test$beforeNote")
+        }
+        theme(false)
+    }
+
+    /** The Theme setting on Night or Day, and the map restyled. */
+    private fun theme(night: Boolean) {
+        val want = if (night) ThemeMode.NIGHT else ThemeMode.DAY
+        val reload = app.settings.value.theme != want
+        app.settings.update { it.copy(theme = want) }
+        s.settle(styleChange = reload)
+    }
+
+    /** [read] on the main thread with the map frames, or null without a map. */
+    private fun <T> onMap(read: (MapFrames) -> T?): T? {
+        val f = s.frames ?: return null
+        var out: T? = null
+        Device.instrumentation.runOnMainSync { out = read(f) }
+        return out
+    }
+
+    /** Features of [template]'s layers drawn on screen now. */
+    private fun drawn(template: String): Int = onMap { f -> f.map?.let { Decks3d.rendered(it, f.view.width, f.view.height, template) } } ?: 0
+
+    /** [drawn], waiting up to 15 s for the first. */
+    private fun drawnSoon(template: String): Int {
+        var n = 0
+        Device.waitFor(15_000, 500) { drawn(template).also { n = it } > 0 }
+        return n
     }
 
     // ---- Shared steps -------------------------------------------------------------

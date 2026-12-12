@@ -224,35 +224,58 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Raised flyover decks** (`map/Buildings.DECK`, style layer
   `flyover-deck`): where the region pack has them (the `flyover_deck` tile
   layer, packs built since `infra/scripts/flyover_decks.py`; infra/README.md,
-  "Flyover decks"), each raised road bridge stands up as a slab: top at its
-  OSM `layer` × 5.5 m, 1.5 m thick, stepping down over its last 60 m where it
-  lands on the road, in the bridge casing's colour, its sides shaded by the
-  style's light. From zoom 15, rising from flat at 15 to full height at 16
-  like the buildings. MapLibre draws lines on the ground plane only, so the
-  road's own lines (casing, colour, names) cannot be lifted: the slab is drawn
-  after the bridges' ground lines, so where it stands in front of them it
-  covers them (and the ground route under the flyover), and everything after
-  it (the see-through route, the route's own bridges, every label, the puck)
-  is drawn over it. A route riding the flyover is therefore drawn over the
-  deck, but on the ground plane: in the tilted view it sits a little toward
-  the camera from the deck's top (about 4 px at zoom 16 and 50° tilt, 8 px
-  at 17, 16 px at 18 for a 5.5 m deck), on a route line about 15 px wide at
-  16. The decks are an extrusion, so they go with the 3D buildings: the
-  "3D map" switch while browsing, the "3D buildings" setting while
-  navigating, never in battery saver (a visibility flip on one more layer,
-  no reload); only the primary source's full layer set draws them. A static
-  layer: no transition and nothing that changes once the camera is still,
-  so an idle map draws no extra frame. Packs without the layer draw exactly
-  as before. Unit-tested on the JVM and in the web style tests; not yet seen
-  rendered (it needs a rebuilt pack).
+  "Flyover decks"), each raised road bridge stands up as a slab at a
+  believable height: its top 9 m up on a motorway, trunk or primary road and
+  7 m on a smaller one, 5.5 m more per OSM `layer` above 1 (Delhi's
+  Barapullah, level 2, at 14.5 m), 2.5 m thick, stepping down over its last
+  60 m where it lands on the road. From zoom 14 (one and a half times as
+  tall at 15, true height from 17, so it reads as raised even zoomed out),
+  a step lighter than the road by night and darker by day so its sides
+  catch the light, and 0.85 opaque so the route passing under it shows
+  through. Under it a soft shadow on the ground (`flyover-deck-shadow`, a
+  fill offset a little down and right on the screen like the buildings'
+  light) and, in packs built with pillars (`flyover_pillar`, version 2 of
+  the deck layer), posts every 30 m under bridges of 100 m or more
+  (`flyover-pillar`, from zoom 15). The heights come from one formula
+  (`style.ts`), mirrored for the app in `map/DeckHeight` and tested
+  against the exported styles. MapLibre draws lines on the ground plane
+  only, so the road's own lines cannot be lifted: the slab is drawn after
+  the bridges' ground lines and covers them. A route riding the flyover is
+  drawn on the deck as a ribbon of its own (`map/RouteRibbon`, below) and
+  the car rides up with it. The decks, their shadow and pillars are
+  extrusions or go with them, so they follow the 3D buildings: the "3D
+  map" switch while browsing, the "3D buildings" setting while navigating,
+  never in battery saver (a visibility flip, no reload); only the primary
+  source's full layer set draws them. Static layers: nothing changes once
+  the camera is still, so an idle map draws no extra frame. Packs without
+  the layer draw as before; packs without pillars draw the decks and
+  shadow. Unit-tested on the JVM and in the web style tests; seen on the CI
+  emulator (`map3dDecksAndCity`).
+- **The route on the deck** (`map/RouteRibbon`, layer `orbit-route-ribbon`):
+  while navigating with the 3D buildings, each bridge of the route that is
+  30 m or longer is matched, once, against the deck polygons in the tiles
+  loaded then (`querySourceFeatures` on the deck layer's source, when the
+  car is within 1.2 km, retried every 150 m up to 6 times), and where the
+  route runs on a deck it is drawn there as a thin extrusion in the
+  route's colour, its top 0.6 m above the deck's, the deck's height taken
+  from the same formula. The flat raised route under it fades from zoom
+  14.5 to 15.5 to a third, so the two never read as a double line; it is
+  still drawn, and at full strength where no deck was found. The follow
+  camera's focus moves up by the deck's height on the screen while the car
+  is on a deck (one more term in the padding the follow move already sets,
+  eased across the ramps, capped at 15 % of the view), so the car sits on
+  the deck top. No per-frame work: the lookup runs at most once per fix
+  while a bridge is due, the ribbon's source is set once per bridge found.
+  Off with the 3D buildings and in battery saver, like the decks.
 - **Route over and under flyovers** (`map/RouteLevels`, `OrbitStyle`
   runtime layers): the route is drawn on three levels, so the tilted drive
   map shows what passes over what. Where the route passes under a flyover it
   does not take, the bridge's deck and shadow are drawn over it; where it
   rides a flyover it is drawn over every deck, with a soft blurred shadow of
   its own (switched with the bridge shadow, off in battery saver); in a
-  tunnel (an underpass tagged as one) it is a dashed, see-through line under
-  the roads that cross over it. The split comes from the same on-device
+  tunnel (an underpass tagged as one) it is one continuous line, dimmed to
+  0.55, under the roads that cross over it (it was dashed, which on the tilted
+  map read as a zebra crossing). The split comes from the same on-device
   `trace_attributes` call that already reads the lane counts (two more edge
   attributes, `edge.bridge` and `edge.tunnel`: no extra request, no pack
   rebuild), once per route and reroute; it is used only when the trace's
@@ -827,19 +850,19 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 78 |
-  | Inside a region | 76 (82 with the world base) |
-  | Online map, outside regions, with the world base | 84 |
-  | Region edge + online map + world base | 104 |
-  | Border of two downloaded regions + world base | 104 |
-  | Busiest possible view (full + two light sets + world base) | 126 |
-  | A full set per source, for comparison | 133 for two sources |
+  | Before (one source) | 81 |
+  | Inside a region | 79 (85 with the world base) |
+  | Online map, outside regions, with the world base | 87 |
+  | Region edge + online map + world base | 107 |
+  | Border of two downloaded regions + world base | 107 |
+  | Busiest possible view (full + two light sets + world base) | 129 |
+  | A full set per source, for comparison | 139 for two sources |
 
   (The full set has both building layers, one of them hidden, the flyover
-  decks and the bridge shadow, and the four country-border layers, of which
+  decks with their shadow and pillars and the bridge shadow, and the four country-border layers, of which
   one view shows one or two; a hidden layer is not laid out or drawn. Inside
   a region its own set leaves out the two border layers only the world base
-  draws. Of the 78, 23 are the
+  draws. Of the 81, 23 are the
   runtime layers: the route on its three levels and its see-through copy,
   the alternatives, the destination and the puck; a level with no part of
   the route on it draws nothing.)

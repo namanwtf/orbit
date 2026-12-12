@@ -317,7 +317,9 @@ class FollowGlide(
         val cam = PoseSmoother.norm(cameraBearing(t, road ?: p) + offCam)
         val prev = last
         if (prev != null && same(prev, lon, lat, cam, p)) return null
-        val f = Frame(CameraPose(LngLat(lon, lat), cam, zoom, pitch), p)
+        // On the line: the car's distance along it (a flyover's deck lifts the car there).
+        val on = if (t.onLine) along ?: Double.NaN else Double.NaN
+        val f = Frame(CameraPose(LngLat(lon, lat), cam, zoom, pitch, on), p)
         last = f
         return f
     }
