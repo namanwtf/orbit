@@ -223,47 +223,66 @@ data class DriveLabelInk(
  * Which reads of the map's street names the drive's labels check keeps, and
  * which one it judges ([DriveLabels]). Pure (DriveLabelsTest).
  *
- * MapLibre answers a query for the frame it last drew, and on the CI emulator
- * a query made while a frame is being drawn waits for that frame: a read of
- * every symbol layer can span one or more frames. A read is therefore never
+ * MapLibre answers a query on its render thread between two frames: on the CI
+ * emulator a query made while a frame is being drawn waits for that frame. A
+ * read therefore cannot tell exactly which frame it saw, only a range: at
+ * least [low] (the frames finished when it began, one more when a frame was
+ * already under way then: the read waits for that one), at most [high] (the
+ * frames finished once it is done). Two reads are of different frames when
+ * the later one's [low] is past the earlier one's [high]. A read is never
  * dropped because a frame finished during it (the first version of this check
- * dropped every one: 0 reads in 77 and 96 frames). It is tagged with the
- * frames finished before and after it, and a pair of reads is two reads with
- * a frame finished between them.
+ * dropped every one: 0 reads in 77 and 96 frames).
+ *
+ * Each read is judged against the latest earlier read surely of an older
+ * frame, not only the one before it: on the CI emulator, frames 10 to 20 s
+ * apart, reads one frame apart then pair up every frame instead of every
+ * other (PR #280's and #289's runs: 2 and 1 read in 60 s, each read of every
+ * symbol layer spanning two or three frames, with a frame newer than its end
+ * awaited before the next).
  */
 class FramePairs {
-    private var before: Set<String>? = null
-    private var beforeDoneMs = 0L
-    private var beforeFrames = 0
+    private class Read(val startMs: Long, val low: Int, val names: Set<String>, val doneMs: Long, val high: Int)
+
+    /** The latest reads, oldest first. */
+    private val history = ArrayDeque<Read>()
 
     /** Reads taken so far. */
     var reads = 0
         private set
 
-    /** Whether to read now, with [framesNow] frames finished: the first read, or a frame newer than the last read's. */
-    fun wantsRead(framesNow: Int): Boolean = before == null || framesNow > beforeFrames
+    /** What a read found: [kept] of its street names the earlier read had (null: no earlier read to compare with), and whether it is judged. */
+    data class Outcome(val kept: Int?, val settled: Boolean)
 
     /**
-     * A read that started at [startMs] with [startFrames] frames finished,
-     * found [names] placed, and ended at [doneMs] with [doneFrames] finished.
-     * Returns how many of its names the earlier read had when it is the later
-     * read of a settled pair ([DriveLabels.settled]: judge it), else null.
+     * Whether to read at [nowMs], when a read would be of frame [low] or newer: the first read, or
+     * one surely of a newer frame than the latest read and [DriveLabels.FADE_MS] after it ended, so
+     * that the two can pair up. On the CI emulator that wait is free: the read waits for the frame
+     * under way anyway.
      */
-    fun read(startMs: Long, startFrames: Int, names: Set<String>, doneMs: Long, doneFrames: Int): Int? {
-        reads++
-        val b = before
-        if (DriveLabels.settled(b, beforeDoneMs, beforeFrames, names, startMs, startFrames)) return b!!.count { it in names }
-        // On a fast phone, keep the earlier read until a later one is FADE_MS on.
-        if (b == null || startMs - beforeDoneMs >= DriveLabels.FADE_MS) {
-            before = names
-            beforeDoneMs = doneMs
-            beforeFrames = doneFrames
-        }
-        return null
+    fun wantsRead(low: Int, nowMs: Long): Boolean {
+        val last = history.lastOrNull() ?: return true
+        return low > last.low && nowMs - last.doneMs >= DriveLabels.FADE_MS
     }
 
-    /** How many of [names] the latest kept read had placed. */
-    fun kept(names: Set<String>): Int = before?.count { it in names } ?: 0
+    /**
+     * A read that started at [startMs], of frame [low] or newer, found [names]
+     * placed, and ended at [doneMs] with [high] frames finished.
+     */
+    fun read(startMs: Long, low: Int, names: Set<String>, doneMs: Long, high: Int): Outcome {
+        reads++
+        val before = history.lastOrNull { DriveLabels.apart(it.doneMs, it.high, startMs, low) }
+        history.addLast(Read(startMs, low, names, doneMs, high))
+        while (history.size > KEEP) history.removeFirst()
+        return Outcome(
+            before?.names?.count { it in names },
+            before != null && DriveLabels.settled(before.names, before.doneMs, before.high, names, startMs, low),
+        )
+    }
+
+    private companion object {
+        /** Enough for a fast phone's reads at the check's 250 ms polls to reach one [DriveLabels.FADE_MS] back. */
+        const val KEEP = 16
+    }
 }
 
 /**
@@ -316,15 +335,33 @@ object DriveLabels {
     /** The navigation screen's button that brings the follow camera back. */
     const val RECENTER = "Re-center on your position"
 
+    /** With no frame finished for this long and none under way, the check asks MapLibre for one: a still map with a still car draws none. */
+    const val REPAINT_QUIET_MS = 2_000L
+
     /**
-     * A read of the map that started at [nowStartMs], with [nowFrames] frames finished by then
-     * and [now] street names placed, shows names faded in on laid-out tiles: an earlier read
-     * that ended at [beforeDoneMs] (at least [FADE_MS] before), with [beforeFrames] frames
-     * finished by then (fewer: a newer frame is read now), had [STREET_NAMES_KEPT] or more of the
-     * same names placed ([before]; null: no earlier read).
+     * Two reads are of different frames, the later one after the names of the earlier one faded in:
+     * the earlier read ended at [beforeDoneMs] with [beforeFrames] frames finished (the newest frame
+     * it can have seen), the later one started at [nowStartMs] (at least [FADE_MS] after) and is of
+     * frame [nowFrames] or newer ([FramePairs]), more than [beforeFrames].
+     */
+    fun apart(beforeDoneMs: Long, beforeFrames: Int, nowStartMs: Long, nowFrames: Int): Boolean =
+        nowFrames > beforeFrames && nowStartMs - beforeDoneMs >= FADE_MS
+
+    /**
+     * A read of the map that started at [nowStartMs], of frame [nowFrames] or newer, with [now]
+     * street names placed, shows names faded in on laid-out tiles: an earlier read of an older
+     * frame ([apart]: it ended at [beforeDoneMs] with [beforeFrames] frames finished) had
+     * [STREET_NAMES_KEPT] or more of the same names placed ([before]; null: no earlier read).
      */
     fun settled(before: Set<String>?, beforeDoneMs: Long, beforeFrames: Int, now: Set<String>, nowStartMs: Long, nowFrames: Int): Boolean =
-        before != null && nowFrames > beforeFrames && nowStartMs - beforeDoneMs >= FADE_MS && before.count { it in now } >= STREET_NAMES_KEPT
+        before != null && apart(beforeDoneMs, beforeFrames, nowStartMs, nowFrames) && before.count { it in now } >= STREET_NAMES_KEPT
+
+    /**
+     * The frame a read made now is of, at least: the frames finished, one more when a frame is
+     * under way (the read waits for it, [FramePairs]). [finished] and [underWay] are read at the
+     * same moment on the main thread, after it has passed on MapLibre's frame callbacks.
+     */
+    fun lowFrame(finished: Int, underWay: Boolean): Int = if (underWay) finished + 1 else finished
 
     fun check(report: E2eReport, frames: MapFrames, what: String) {
         var labels: LabelsDrawn? = null
@@ -332,10 +369,15 @@ object DriveLabels {
         var zoom = Double.NaN
         fun names(l: LabelsDrawn) = l.byLayer.filter { !DriveLabelInk.appLayer(it.first) }.sumOf { it.second }
         fun readZoom() = Device.instrumentation.runOnMainSync { frames.map?.let { zoom = it.cameraPosition.zoom } }
-        // Frames finished, once the main thread has passed on MapLibre's frame callbacks.
+        // Frames finished, and whether one is under way, once the main thread has passed on MapLibre's frame callbacks.
+        var underWay = false
         fun finished(): Int {
-            Device.instrumentation.runOnMainSync {}
-            return frames.frames.get()
+            var n = 0
+            Device.instrumentation.runOnMainSync {
+                n = frames.frames.get()
+                underWay = frames.frameUnderWay()
+            }
+            return n
         }
 
         val held = holdStill(frames)
@@ -345,37 +387,55 @@ object DriveLabels {
         val pairs = FramePairs()
         var judgedAt = -1L
         var kept = 0
-        // Per read: when it started, the frames finished by then, its street names placed and how many the kept read before had.
+        var repaints = 0
+        // Per read: when it started, the frame it is of at least, its street names placed, how many the earlier read had, how long it took.
         val reads = ArrayList<String>()
         Device.waitFor(LIMIT_MS, 250) {
-            val startFrames = finished()
-            if (!pairs.wantsRead(startFrames)) return@waitFor false
+            val finishedNow = finished()
+            val low = lowFrame(finishedNow, underWay)
+            if (!pairs.wantsRead(low, SystemClock.uptimeMillis())) {
+                if (!underWay && frames.quietMs() >= REPAINT_QUIET_MS) {
+                    Device.instrumentation.runOnMainSync { frames.map?.triggerRepaint() }
+                    repaints++
+                }
+                return@waitFor false
+            }
             val startMs = SystemClock.uptimeMillis()
-            val l = LabelsDrawn.read(frames) ?: return@waitFor false
-            labels = l
-            reads += String.format(Locale.ROOT, "%+.1f s, frame %d: %d street name(s), %d kept", (startMs - began) / 1000.0, startFrames - framesBefore, l.streetNames.size, pairs.kept(l.streetNames))
-            val k = pairs.read(startMs, startFrames, l.streetNames, SystemClock.uptimeMillis(), finished()) ?: return@waitFor false
+            val names = LabelsDrawn.streetNames(frames) ?: return@waitFor false
+            val doneMs = SystemClock.uptimeMillis()
+            val r = pairs.read(startMs, low, names, doneMs, finished())
+            reads += String.format(
+                Locale.ROOT, "%+.1f s, frame %d: %d street name(s), %s kept, %.1f s",
+                (startMs - began) / 1000.0, low - framesBefore, names.size, r.kept?.toString() ?: "none", (doneMs - startMs) / 1000.0,
+            )
+            if (!r.settled) return@waitFor false
+            kept = r.kept ?: 0
+            judgedAt = SystemClock.uptimeMillis() - began
+            // The ink first, the closest to the judged frame; then every symbol layer for the names count.
             readZoom()
             ink = DriveLabelInk.now(frames)
-            kept = k
-            judgedAt = SystemClock.uptimeMillis() - began
+            labels = LabelsDrawn.read(frames)
             true
         }
         val judged = judgedAt >= 0
         // No settled pair within the limit: the check fails; the frame on screen goes in the report.
         if (!judged) {
-            labels = LabelsDrawn.read(frames) ?: labels
+            labels = LabelsDrawn.read(frames)
             readZoom()
             ink = DriveLabelInk.now(frames)
         }
         if (held) Device.find(By.desc(RECENTER), 2_000)?.click()
         val drawnFrames = finished() - framesBefore
         val frameNote = if (judged) {
-            String.format(Locale.ROOT, "judged on the frame read after %.1f s (read %d): %d of its street names placed in the frame read before too", judgedAt / 1000.0, pairs.reads, kept)
+            String.format(Locale.ROOT, "judged on the frame read after %.1f s (read %d): %d of its street names placed in an earlier frame read too", judgedAt / 1000.0, pairs.reads, kept)
         } else {
             String.format(Locale.ROOT, "failed: within %d s no frame read had %d street names placed in the frame read before too (%d frame(s) drawn, %d read); the values are the frame on screen at the end", LIMIT_MS / 1000, STREET_NAMES_KEPT, drawnFrames, pairs.reads)
         }
-        report.metric("${what}_label_frames", "$frameNote; $drawnFrames frame(s) drawn during the check; reads (started, relative to the check): ${reads.takeLast(12).joinToString("; ").ifEmpty { "none" }}")
+        report.metric(
+            "${what}_label_frames",
+            "$frameNote; $drawnFrames frame(s) drawn during the check, $repaints repaint(s) asked for; reads (started, relative to the check): ${reads.takeLast(12).joinToString("; ").ifEmpty { "none" }}" +
+                if (judged) "; names counted in every symbol layer right after" else "",
+        )
         val l = labels
         val chevrons = l?.byLayer?.filter { it.first.contains("chevrons") }?.sumOf { it.second } ?: 0
         report.metric("${what}_zoom", String.format(Locale.ROOT, "%.2f", zoom))
