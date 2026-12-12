@@ -626,6 +626,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         LaunchedEffect(c, nav.active, nav.route) { c?.setTrail(if (nav.active) nav.route else null) }
         LaunchedEffect(c, nav.active, nav.hud) { nav.hud?.let { h -> if (nav.active) c?.trailFix(nav.route?.line, h.travelled) } }
         LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
+        // The turn arrow on the route at the next turn (map/TurnArrows): looked up per fix, new map data
+        // only when the next turn changes; a new arrow grows once (at once with reduced motion or saver).
+        val arrowPlan = remember(nav.route) { nav.route?.let(org.orbitmaps.app.map.TurnArrowRoute::of) }
+        val arrowAt = nav.hud?.takeIf { nav.active && !nav.arrived }?.let { h -> arrowPlan?.target(h.travelled) } ?: -1
+        val arrowDrawer = remember(c) { c?.let { org.orbitmaps.app.map.TurnArrowDrawer(it) } }
+        LaunchedEffect(arrowDrawer, arrowPlan, arrowAt) { arrowDrawer?.show(arrowPlan, arrowAt, animate = !still && !saver) }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             // Wait one frame, then for the sheet to come to rest at its height, so the route is fitted

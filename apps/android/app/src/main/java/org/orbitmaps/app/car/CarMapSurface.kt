@@ -17,6 +17,8 @@ import org.maplibre.android.maps.MapView
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.TurnArrowDrawer
+import org.orbitmaps.app.map.TurnArrowPlan
 import org.orbitmaps.app.map.MapGate
 import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.map.MapTheme
@@ -36,6 +38,9 @@ data class CarScene(
     val fit: List<LngLat>? = null,
     /** Bumped to re-run [fit]/[pose] when nothing else changed (the host's visible area moved). */
     val serial: Int = 0,
+    /** The trip's turn arrows (map/TurnArrows) and the maneuver whose arrow shows (-1: none). */
+    val arrowPlan: TurnArrowPlan? = null,
+    val arrowAt: Int = -1,
 )
 
 /** The style to draw: the phone's own (map/OrbitStyle, the downloaded regions, the bundled world map). */
@@ -56,6 +61,7 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
     private var presentation: Presentation? = null
     private var driver: MapViewLifecycle? = null
     private var controller: MapController? = null
+    private var arrows: TurnArrowDrawer? = null
     private var width = 0
     private var height = 0
     private var visible: Rect? = null
@@ -142,6 +148,7 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
             val c = MapController(shown.context, view, map, lifecycle.gate)
             c.setMaxFps(30)
             controller = c
+            arrows = TurnArrowDrawer(c)
             appliedStyle = null
             appliedScene = null
             appliedCamera = null
@@ -189,6 +196,8 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
         if (before == null || before.routes !== s.routes || before.selected != s.selected) c.setRoutes(s.routes, s.selected)
         if (before == null || before.destination != s.destination) c.setDestination(s.destination)
         if (before == null || before.puck != s.puck) c.setPuck(s.puck)
+        // Drawn at once on the car screen: new data only when the next turn changes.
+        if (before == null || before.arrowPlan !== s.arrowPlan || before.arrowAt != s.arrowAt) arrows?.place(s.arrowPlan, s.arrowAt)
         val insets = insets()
         val fit = s.fit
         val pose = s.pose
@@ -221,6 +230,7 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
     /** Stop and free the map, the presentation and the virtual display (the surface is going away, or the session ends). */
     fun release() {
         controller = null
+        arrows = null
         appliedStyle = null
         appliedScene = null
         appliedCamera = null
