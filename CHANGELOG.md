@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Changed
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
+- Navigation: the direction signboard on the map at a junction now looks like a real road sign: crisp at every screen size, softly rounded corners, a thin border line set in from the edge as on highway signs, a soft shadow, and the place names fully inside with even margins. Before, its border was thick and blurry and long names ran into it. (2026-12-12)
 
 ### Fixed
 - After tapping the compass while driving, the car now lies flat on the road with the compass ring around it. Before, it stood up to the screen, so on a tilted, turned map it looked parked on a slope. (2026-12-12)

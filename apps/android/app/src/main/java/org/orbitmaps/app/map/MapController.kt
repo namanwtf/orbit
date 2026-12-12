@@ -636,6 +636,8 @@ class MapController(
             if (styleKey != key) return@setStyle
             style = loaded
             applied = composed
+            // The signboards' stretchable panels (map/LaneLayers.install): the builder would drop their stretch zones.
+            runCatching { LaneLayers.install(loaded, context) }.onFailure { Log.w(TAG, "Signboard panels not added", it) }
             // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
             runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
             // Saved-place pins (map/SavedPins); their data follows below like the route extras'.
