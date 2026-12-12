@@ -23,6 +23,7 @@ import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.map.MapPuck
 import org.orbitmaps.app.map.TurnArrowRoute
+import org.orbitmaps.app.map.TurnArrows
 import org.orbitmaps.app.nav.NavigationServiceManager
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutePrep
@@ -257,8 +258,10 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
                 // The turn arrow at the next turn, as on the phone (map/TurnArrows).
                 val arrowPlan = routes.firstOrNull()?.let(TurnArrowRoute::of)
                 val left = f?.remainingM
-                val arrowAt = if (route != null && arrowPlan != null && left != null) arrowPlan.target(route.toLineMetres((route.length - left).coerceIn(0.0, route.length))) else -1
-                CarScene(routes, 0, routes.firstOrNull()?.line?.lastOrNull(), puck, pose, arrowPlan = arrowPlan, arrowAt = arrowAt) to true
+                val at = if (route != null && arrowPlan != null && left != null) route.toLineMetres((route.length - left).coerceIn(0.0, route.length)) else null
+                val arrowAt = if (at != null && arrowPlan != null) arrowPlan.target(at) else -1
+                val arrowFrom = if (at != null && arrowPlan != null) TurnArrows.cut(arrowPlan, arrowAt, at) else -1.0
+                CarScene(routes, 0, routes.firstOrNull()?.line?.lastOrNull(), puck, pose, arrowPlan = arrowPlan, arrowAt = arrowAt, arrowFrom = arrowFrom) to true
             }
             else -> CarScene(puck = puck, pose = if (follow && f != null) CarCamera.pose(f.position, null, f.speedMps, navigating = false, lastBearing = lastBearing) else null) to false
         }

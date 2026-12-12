@@ -54,6 +54,10 @@ import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.map.MapTrace
 import org.orbitmaps.app.map.MapWorldPaint
 import org.orbitmaps.app.map.MapWorlds
+import org.orbitmaps.app.map.RouteLevel
+import org.orbitmaps.app.map.TurnArrowLayers
+import org.orbitmaps.app.map.TurnArrowRoute
+import org.orbitmaps.app.map.TurnArrows
 import org.orbitmaps.app.nav.TravelMode
 import org.orbitmaps.app.packs.InstalledRegion
 import org.orbitmaps.app.packs.PackKind
@@ -457,6 +461,9 @@ class ScenarioE2ETest {
 
             report.step("standing on the trip") { standingOnTrip(m) }
 
+            // The turn arrow at a real turn ahead, by night and by day (not part of the numbered main drive).
+            report.step("turn arrow") { turnArrowShots(m) }
+
             // Guidance on GPS, as on a phone: the satellite chip opens the panel with its table.
             report.step("satellite panel") {
                 SatellitePanelCheck.run(report, "guidance on GPS") { n, caption -> s.screenshot(n, caption) }
@@ -501,6 +508,82 @@ class ScenarioE2ETest {
         } finally {
             Device.animations(false)
         }
+    }
+
+    /**
+     * The turn arrow (map/TurnArrows) at the next real turn on the route being guided: the car
+     * driven on fed fixes to [ARROW_AHEAD_M] before a turn (not the arrival) and held there, the
+     * map by night, then by day, each once the arrow is drawn on screen. Pictures for the eye;
+     * nothing fails when the route has no turn far enough ahead (noted instead).
+     */
+    private fun turnArrowShots(m: AppViewModel) {
+        val g = gps
+        val route = m.nav.value.route
+        val from = m.nav.value.hud?.travelled
+        if (g == null || route == null || from == null) {
+            report.note("turn arrow: no guidance on fed GPS to drive on (GPS ${g != null}, route ${route != null}, HUD ${from != null})")
+            return
+        }
+        val plan = TurnArrowRoute.of(route)
+        val turn = plan.maneuvers.indices.firstOrNull { i ->
+            val t = plan.maneuvers[i]
+            t.turn && t.along - ARROW_AHEAD_M >= from + 20 && TurnArrows.arrow(plan, i) != null
+        }
+        if (turn == null) {
+            report.note("turn arrow: no turn more than ${ARROW_AHEAD_M.toInt() + 20} m ahead on the route (${route.lineLength.toInt()} m long, at ${from.toInt()} m)")
+            return
+        }
+        val at = plan.maneuvers[turn].along
+        g.follow(OffRoute.along(route.line, from, at - ARROW_AHEAD_M, 10.0))
+        Device.waitFor(g.remaining() * 1_000L + 20_000, 500) { g.remaining() == 0 }
+        Device.waitFor(10_000, 250) { m.nav.value.hud?.let { at - it.travelled <= ARROW_AHEAD_M + 15 } == true }
+        try {
+            for ((theme, label) in listOf(ThemeMode.NIGHT to "night", ThemeMode.DAY to "day")) {
+                app.settings.update { it.copy(theme = theme) }
+                Thread.sleep(2_000)
+                val drawn = Device.waitFor(20_000, 500) { arrowOnScreen() != null }
+                Thread.sleep(1_500)
+                val hud = m.nav.value.hud
+                val ahead = hud?.let { at - it.travelled }
+                val shown = plan.target(hud?.travelled ?: from)
+                val where = arrowOnScreen()
+                report.metric(
+                    "turn_arrow_$label",
+                    String.format(
+                        Locale.ROOT, "maneuver %d %.0f m ahead (next step: %s %s in %.0f m), arrow for maneuver %d, head on screen at %s",
+                        turn, ahead ?: -1.0, hud?.maneuver?.type ?: "?", hud?.maneuver?.modifier ?: "", hud?.distanceToNext ?: -1.0, shown, where ?: "none",
+                    ),
+                )
+                if (!drawn || shown != turn || ahead == null || ahead !in 50.0..200.0) {
+                    report.note("turn arrow ($label): wanted on screen for the turn 50…200 m ahead, got ${where ?: "not drawn"}, maneuver $shown, ${ahead?.toInt()} m")
+                }
+                s.screenshot("turn-arrow-$label", "The turn arrow at the next turn, ${ahead?.toInt() ?: "?"} m ahead (${if (label == "night") "night" else "day"} theme)")
+            }
+        } finally {
+            app.settings.update { it.copy(theme = ThemeMode.DAY) }
+        }
+    }
+
+    /** Where the turn arrow's head is drawn on screen (rounded pixels), or null when no part of the arrow is rendered in view. */
+    private fun arrowOnScreen(): String? {
+        val f = s.frames ?: return null
+        var out: String? = null
+        Device.instrumentation.runOnMainSync {
+            val map = f.map ?: return@runOnMainSync
+            val style = map.style ?: return@runOnMainSync
+            val levels = listOf(RouteLevel.GROUND, RouteLevel.RAISED, RouteLevel.TUNNEL)
+            val ids = levels.flatMap { listOf(TurnArrowLayers.body(it), TurnArrowLayers.head(it)) }.filter { style.getLayer(it) != null }.toTypedArray()
+            if (ids.isEmpty()) return@runOnMainSync
+            val v = f.view
+            val rendered = map.queryRenderedFeatures(RectF(0f, 0f, v.width.toFloat(), v.height.toFloat()), *ids)
+            if (rendered.isEmpty()) return@runOnMainSync
+            val head = rendered.firstOrNull { it.getStringProperty(TurnArrows.KIND) == TurnArrows.HEAD }?.geometry() as? org.maplibre.geojson.Point
+            out = head?.let { p ->
+                val px = map.projection.toScreenLocation(LatLng(p.latitude(), p.longitude()))
+                "(${px.x.toInt()}, ${px.y.toInt()}) of ${v.width}×${v.height}"
+            } ?: "body only (${rendered.size} features)"
+        }
+        return out
     }
 
     // ---- 4. Map styles and borders ------------------------------------------------
@@ -1286,6 +1369,9 @@ class ScenarioE2ETest {
     private companion object {
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
         const val LOOK_ZOOM = 14.0
+
+        /** The turn arrow's pictures are taken this far before the turn. */
+        const val ARROW_AHEAD_M = 120.0
 
         /** The chip of the category pins check: the first in the row, and every pack answers it (road features). */
         val PIN_CHIP = org.orbitmaps.app.search.categories.SearchCategory.FUEL

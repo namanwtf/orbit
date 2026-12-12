@@ -8,7 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Added
-- Navigation: an arrow on the route at the next turn shows which way to go, following the road through the turn, round a roundabout or back through a U-turn. It is drawn in the route's own colour, brightening towards its head, sits on a flyover or under it as the route does, grows in once when a new turn comes up (at once with animations off or battery saver) and then stays still. Also on the car screen. (2026-12-12)
+- Navigation: an arrow on the route at the next turn shows which way to go, following the road through the turn, round a roundabout or back through a U-turn. It looks like the turn card's arrow laid on the road: wider than the route so it covers it, in a light tint of the route's colour with the route's own white rim (dark at night) and a soft shadow, rounded at every end, with a big rounded head and its tail fading in from the route. It sits on a flyover or under it as the route does, grows in once when a new turn comes up (at once with animations off or battery saver), then stays still, and the part you have driven over goes grey with the route. Also on the car screen. (2026-12-12)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

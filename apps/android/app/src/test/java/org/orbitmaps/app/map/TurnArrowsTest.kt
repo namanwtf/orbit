@@ -60,6 +60,10 @@ class TurnArrowsTest {
 
     private fun headAt(json: String) = point(head(json).getJSONObject("geometry").getJSONArray("coordinates"))
 
+    private fun coords(f: JSONObject): List<LngLat> = f.getJSONObject("geometry").getJSONArray("coordinates").let { c -> (0 until c.length()).map { point(c.getJSONArray(it)) } }
+
+    private fun length(f: JSONObject): Double = coords(f).zipWithNext { a, b -> haversine(a, b) }.sum()
+
     private fun headBearing(json: String) = head(json).getJSONObject("properties").getDouble(TurnArrows.BEARING)
 
     /** East 200 m, then north 200 m: a right-angle left turn at 200 m. */
@@ -113,18 +117,39 @@ class TurnArrowsTest {
         // The head is 20 m up the new road, pointing north.
         assertEquals(0.0, haversine(headAt(json), at(200.0, 20.0)), 0.5)
         assertEquals(0.0, abs(angleDelta(headBearing(json), 0.0)), 1.0)
-        // The body follows the route through the corner: its pieces include the corner.
-        val pieces = features(json).filter { kind(it) == TurnArrows.PIECE }
-        assertEquals(TurnArrows.PIECES, pieces.size)
-        val coords = pieces.flatMap { f -> f.getJSONObject("geometry").getJSONArray("coordinates").let { c -> (0 until c.length()).map { point(c.getJSONArray(it)) } } }
-        assertTrue(coords.any { haversine(it, at(200.0, 0.0)) < 0.5 })
-        // Shades from the tail to the head.
-        val shades = pieces.map { it.getJSONObject("properties").getDouble(TurnArrows.SHADE) }
-        assertEquals(shades.sorted(), shades)
-        assertTrue(shades.first() < 0.1 && shades.last() > 0.9)
-        // One stretch for the casing and glow, on the ground.
+        // One solid body on the ground through the corner, after a tail that fades in over the first 15%.
+        val tails = features(json).filter { kind(it) == TurnArrows.TAIL }
         val stretches = features(json).filter { kind(it) == TurnArrows.STRETCH }
+        assertEquals(listOf("g"), tails.map(::level))
         assertEquals(listOf("g"), stretches.map(::level))
+        assertEquals(7.5, length(tails.single()), 0.1)
+        assertEquals(42.5, length(stretches.single()), 0.1)
+        assertTrue(coords(stretches.single()).any { haversine(it, at(200.0, 0.0)) < 0.5 })
+        // The tail runs on into the body, and the body ends where the head's base is.
+        assertEquals(0.0, haversine(coords(tails.single()).last(), coords(stretches.single()).first()), 0.05)
+        assertEquals(0.0, haversine(coords(stretches.single()).last(), headAt(json)), 0.05)
+    }
+
+    @Test
+    fun theDrivenPartIsCutFromTheArrowInSteps() {
+        val p = plan(corner, turn(200.0))
+        val a = TurnArrows.arrow(p, 0)!!
+        // Before the car reaches it: whole.
+        assertEquals(170.0, TurnArrows.cut(p, 0, 100.0), 1e-9)
+        assertEquals(170.0, TurnArrows.cut(p, 0, Double.NaN), 1e-9)
+        assertEquals(-1.0, TurnArrows.cut(p, -1, 100.0), 1e-9)
+        // On it: cut at the car, in 2 m steps (new data a few times per turn, not per fix).
+        assertEquals(184.0, TurnArrows.cut(p, 0, 185.3), 1e-9)
+        assertEquals(184.0, TurnArrows.cut(p, 0, 184.0), 1e-9)
+        assertEquals(172.0, TurnArrows.cut(p, 0, 173.9), 1e-9)
+        val past = TurnArrows.geoJson(p, a, from = 184.0)
+        assertTrue(features(past).none { kind(it) == TurnArrows.TAIL })
+        val body = features(past).single { kind(it) == TurnArrows.STRETCH }
+        assertEquals(0.0, haversine(coords(body).first(), at(184.0, 0.0)), 0.5)
+        assertEquals(0.0, haversine(headAt(past), at(200.0, 20.0)), 0.5)
+        // In the tail: the rest of the tail still fades in.
+        val inTail = TurnArrows.geoJson(p, a, from = 172.0)
+        assertEquals(5.5, length(features(inTail).single { kind(it) == TurnArrows.TAIL }), 0.1)
     }
 
     @Test
@@ -253,8 +278,8 @@ class TurnArrowsTest {
         val p = plan(corner, turn(200.0), levels = levels)
         val json = TurnArrows.geoJson(p, TurnArrows.arrow(p, 0)!!)
         assertEquals(listOf("g", "b"), features(json).filter { kind(it) == TurnArrows.STRETCH }.map(::level))
-        val pieces = features(json).filter { kind(it) == TurnArrows.PIECE }
-        assertTrue(pieces.any { level(it) == "g" } && pieces.any { level(it) == "b" })
+        // The tail, at the start, is on the ground.
+        assertEquals(listOf("g"), features(json).filter { kind(it) == TurnArrows.TAIL }.map(::level))
         // Its head is on the flyover with the route.
         assertEquals("b", level(head(json)))
         // Passing under a flyover: on the ground, under it.
@@ -291,7 +316,7 @@ class TurnArrowsTest {
     @Test
     fun noArrowIsAnEmptyCollection() {
         val p = plan(corner, turn(200.0))
-        assertEquals(TurnArrows.EMPTY, TurnArrows.geoJson(p, 100.0, 100.0))
+        assertEquals(TurnArrows.EMPTY, TurnArrows.geoJson(p, TurnArrow(100.0, 100.0, 0)))
         assertEquals(0, features(TurnArrows.EMPTY).size)
     }
 }

@@ -118,17 +118,16 @@ object TurnArrows {
     /** The head's bearing is read over this much of the route before the end. */
     const val HEAD_BASE_M = 6.0
 
-    /** Feature properties: kind ([STRETCH], [PIECE] or [HEAD]), level (RouteLevel.code), a piece's shade, the head's bearing. */
+    /** Feature properties: kind ([TAIL], [STRETCH] or [HEAD]), level (RouteLevel.code), the head's bearing. */
     const val KIND = "k"
     const val LEVEL = RouteLevels.LEVEL
-    const val SHADE = "t"
     const val BEARING = "r"
 
-    /** The arrow on one level: what its glow and casing follow. */
-    const val STRETCH = "s"
+    /** The arrow's tail on one level: it fades in along its length. */
+    const val TAIL = "f"
 
-    /** A piece of its body, in one shade. */
-    const val PIECE = "p"
+    /** The rest of its body on one level, solid. */
+    const val STRETCH = "s"
 
     /** Its head: a point. */
     const val HEAD = "h"
@@ -215,76 +214,73 @@ object TurnArrows {
         return levels.lastOrNull { it.start <= d }?.level ?: RouteLevel.RAISED
     }
 
-    /** The body is cut into about this many pieces along its length, each in its own shade... */
-    const val PIECES = 16
+    /** The tail fades in over this share of the arrow's length, from see-through to solid. */
+    const val TAIL_SHARE = 0.15
 
-    /** ...each at least this long, in metres. */
-    const val MIN_PIECE_M = 2.0
+    /** The cut where the car is on the arrow moves in steps of this many metres (a new cut, new data). */
+    const val CUT_STEP_M = 2.0
 
     /**
-     * The arrow from [start] to [upTo] metres along [plan]'s line as the arrow source's data:
-     *
-     *  - per level stretch, the line its glow and casing follow ([STRETCH]: flat ends, so the
-     *    stretches abut where the arrow passes from the ground onto a bridge);
-     *  - its body in [PIECES] short pieces ([PIECE], cut at the levels too), each with its place
-     *    along the arrow ([SHADE]: 0 at the tail, 1 at the head), which the body's colour is an
-     *    interpolation of (map/TurnArrowLayers, [TurnArrowInk]). Pieces rather than one line
-     *    gradient: a gradient spans one feature, and the arrow is several where it changes level;
-     *    pieces of one length sit on the same shades whatever level they are on;
-     *  - the head at [upTo] ([HEAD]), with the bearing of the route there and its level.
+     * Where the shown arrow for maneuver [target] of [plan] starts for the car [travelled] metres
+     * along the line: its own start until the car reaches it, then the car's place in steps of
+     * [CUT_STEP_M] (the part driven over goes, and the driven grey shows there as on the rest of
+     * the route). New data only on a new step, a few times per turn; -1.0 for no arrow.
      */
-    fun geoJson(plan: TurnArrowPlan, start: Double, upTo: Double): String {
-        if (plan.line.size < 2 || upTo - start <= 0.0) return EMPTY
-        val len = upTo - start
-        val sb = StringBuilder(1024 + PIECES * 200)
-        sb.append("""{"type":"FeatureCollection","features":[""")
+    fun cut(plan: TurnArrowPlan, target: Int, travelled: Double): Double {
+        val arrow = if (target >= 0) arrow(plan, target) ?: return -1.0 else return -1.0
+        if (!travelled.isFinite() || travelled <= arrow.start) return arrow.start
+        return minOf(Math.floor(travelled / CUT_STEP_M) * CUT_STEP_M, arrow.end).coerceAtLeast(arrow.start)
+    }
+
+    /**
+     * [arrow] grown up to [upTo] metres along [plan]'s line and cut at [from] (the car, [cut]) as
+     * the arrow source's data:
+     *
+     *  - its tail, the first [TAIL_SHARE] of the whole arrow ([TAIL], one per level it is on): the
+     *    layers fade it in along its length (a line gradient), so the arrow rises out of the route;
+     *  - the rest of its body, solid, one line per level ([STRETCH]): flat ends, so the stretches
+     *    and the tail abut with nothing drawn twice, and the body stops at the head's base;
+     *  - the head at [upTo] ([HEAD]), with the bearing of the route there and its level.
+     *
+     * Each part is drawn on its own level (map/TurnArrowLayers).
+     */
+    fun geoJson(plan: TurnArrowPlan, arrow: TurnArrow, upTo: Double = arrow.end, from: Double = arrow.start): String {
+        val a = from.coerceIn(arrow.start, arrow.end)
+        val b = upTo.coerceAtMost(arrow.end)
+        if (plan.line.size < 2 || b - arrow.start <= 0.0) return EMPTY
+        val fadeEnd = arrow.start + TAIL_SHARE * (arrow.end - arrow.start)
+        val sb = StringBuilder(2048)
+        sb.append("{\"type\":\"FeatureCollection\",\"features\":[")
         val levels = plan.levels.ifEmpty { RouteLevels.unknown(plan.length) }
         var n = 0
-        fun line(a: Double, b: Double, kind: String, level: RouteLevel, shade: Double?) {
-            if (n++ > 0) sb.append(',')
-            sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"").append(kind)
-            sb.append("\",\"$LEVEL\":\"").append(level.code).append('"')
-            if (shade != null) sb.append(",\"$SHADE\":").append((shade * 1000).roundToInt() / 1000.0)
-            sb.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
-            for ((i, p) in RouteLevels.clip(plan.line, plan.cum, a, b).withIndex()) {
-                if (i > 0) sb.append(',')
-                GeoJsonText.coord(sb, p)
-            }
-            sb.append("]}}")
-        }
-        for (r in levels) {
-            val a = maxOf(start, r.start)
-            val b = minOf(upTo, r.end)
-            if (b - a >= 0.05) line(a, b, STRETCH, r.level, null)
-        }
-        val count = pieceCount(len)
-        val step = len / count
-        for (k in 0 until count) {
-            val pa = start + k * step
-            val pb = if (k == count - 1) upTo else pa + step
-            val shade = (k + 0.5) / count
+        fun line(p: Double, q: Double, kind: String) {
             for (r in levels) {
-                val a = maxOf(pa, r.start)
-                val b = minOf(pb, r.end)
-                if (b - a >= 0.05) line(a, b, PIECE, r.level, shade)
+                val x = maxOf(p, r.start)
+                val y = minOf(q, r.end)
+                if (y - x < 0.05) continue
+                if (n++ > 0) sb.append(',')
+                sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"").append(kind)
+                sb.append("\",\"$LEVEL\":\"").append(r.level.code).append('"')
+                sb.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
+                for ((i, pt) in RouteLevels.clip(plan.line, plan.cum, x, y).withIndex()) {
+                    if (i > 0) sb.append(',')
+                    GeoJsonText.coord(sb, pt)
+                }
+                sb.append("]}}")
             }
         }
-        val tip = RouteLevels.clip(plan.line, plan.cum, upTo, upTo).last()
-        val heading = (headBearing(plan, start, upTo) * 10).roundToInt() / 10.0
+        line(a, minOf(fadeEnd, b), TAIL)
+        line(maxOf(a, fadeEnd), b, STRETCH)
+        val tip = RouteLevels.clip(plan.line, plan.cum, b, b).last()
+        val heading = (headBearing(plan, arrow.start, b) * 10).roundToInt() / 10.0
         if (n > 0) sb.append(',')
-        sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"$HEAD\",\"$LEVEL\":\"").append(levelAt(levels, upTo - 0.25).code)
+        sb.append("{\"type\":\"Feature\",\"properties\":{\"$KIND\":\"$HEAD\",\"$LEVEL\":\"").append(levelAt(levels, b - 0.25).code)
         sb.append("\",\"$BEARING\":").append(heading)
         sb.append("},\"geometry\":{\"type\":\"Point\",\"coordinates\":")
         GeoJsonText.coord(sb, tip)
         sb.append("}}]}")
         return sb.toString()
     }
-
-    /** How many body pieces an arrow (or a growing part of one) [len] metres long is cut into. */
-    fun pieceCount(len: Double): Int = (len / MIN_PIECE_M).toInt().coerceIn(1, PIECES)
-
-    /** The whole [arrow] as the arrow source's data. */
-    fun geoJson(plan: TurnArrowPlan, arrow: TurnArrow): String = geoJson(plan, arrow.start, arrow.end)
 
     /** How far the growing arrow has got at [t] (0…1) of the animation: fast at first, easing to rest. */
     fun grown(t: Double): Double {
@@ -299,7 +295,7 @@ object TurnArrows {
     fun frames(plan: TurnArrowPlan, arrow: TurnArrow, count: Int): List<String> {
         val n = count.coerceAtLeast(1)
         val len = arrow.end - arrow.start
-        return List(n) { i -> geoJson(plan, arrow.start, if (i == n - 1) arrow.end else arrow.start + len * grown((i + 1).toDouble() / n)) }
+        return List(n) { i -> geoJson(plan, arrow, if (i == n - 1) arrow.end else arrow.start + len * grown((i + 1).toDouble() / n)) }
     }
 
     /** How many frames an animation of [durationMs] takes at [fps] frames a second (at least one). */

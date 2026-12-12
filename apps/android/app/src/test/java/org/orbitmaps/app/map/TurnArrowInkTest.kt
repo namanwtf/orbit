@@ -4,9 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The turn arrow's colours ([TurnArrowInk]): the route's own ink, brighter, on every style. */
+/** The turn arrow's colours ([TurnArrowInk]) and proportions ([TurnArrowLayers]): the route's own, on every style. */
 class TurnArrowInkTest {
-    /** Each style with the themes it is drawn in, as RouteInkTest. */
+    /** Each style and world with the themes it is drawn in, as RouteInkTest. */
     private val drawn: List<Pair<MapLook, MapTheme>> = MapLooks.ALL.flatMap { look ->
         if (look.auto) listOf(look to MapTheme.DAY, look to MapTheme.NIGHT) else listOf(look to look.base)
     }
@@ -14,33 +14,40 @@ class TurnArrowInkTest {
     private fun lum(rgb: Int) = TurnArrowInk.luminance(rgb)
 
     @Test
-    fun theTailIsTheRouteColourAndTheHeadAPaleTintOfIt() {
+    fun theFillIsALightTintOfTheRouteColour() {
+        // By day the indigo goes to a soft periwinkle, near the night route colour.
         val day = TurnArrowInk.of(RouteInk.DAY, MapTheme.DAY)
-        assertEquals(RouteInk.DAY, day.tail)
-        assertEquals(RouteInk.DAY, day.glow)
-        // Indigo brightened most of the way to white: a pale lavender, still bluish.
-        val h = day.head
-        assertTrue(Integer.toHexString(h), (h and 0xFF) >= (h shr 16 and 0xFF) && lum(h) > 0.8)
+        assertEquals("#897fff", TurnArrowInk.hex(day.fill))
+        assertTrue(RouteInk.deltaE(day.fill, RouteInk.NIGHT) < 6.0)
+        // At night the lighter indigo goes to a pale lavender.
         val night = TurnArrowInk.of(RouteInk.NIGHT, MapTheme.NIGHT)
-        assertEquals(RouteInk.NIGHT, night.tail)
-        assertTrue(lum(night.head) > 0.85)
+        assertEquals("#d8d5ff", TurnArrowInk.hex(night.fill))
+        // Both still the route's hue, bluish violet.
+        for (c in listOf(day.fill, night.fill)) assertTrue(TurnArrowInk.hex(c), (c and 0xFF) >= (c shr 16 and 0xFF) && (c and 0xFF) > (c shr 8 and 0xFF))
     }
 
     @Test
-    fun onEveryStyleTheHeadIsBrighterThanTheRouteAndStandsOffItsRim() {
+    fun onEveryStyleAndWorldTheFillIsClearOfTheRouteAndKeeps3To1OnItsRim() {
         for ((look, theme) in drawn) {
-            val fill = RouteInk.fill(look, theme)
-            val ink = TurnArrowInk.of(fill, theme)
-            val name = "${look.id}/${theme.id}"
-            assertTrue(name, lum(ink.head) > lum(ink.tail))
-            assertTrue("$name head on its rim", TurnArrowInk.contrast(ink.head, ink.casing) >= 10.0)
-            assertTrue("$name tail on its rim", TurnArrowInk.contrast(ink.tail, ink.casing) >= 2.5)
-            // The rim is darker than the route's own (white by day, near black at night), so the arrow separates from it.
-            val routeRim = RouteInk.driving(look, theme, motorised = true).casing
-            assertTrue("$name rim", lum(ink.casing) < lum(routeRim))
-            // And darker than the route line itself, which it lies on.
-            assertTrue("$name rim on the line", TurnArrowInk.contrast(fill, ink.casing) >= 2.5)
+            val route = RouteInk.fill(look, theme)
+            val ink = TurnArrowInk.of(route, theme)
+            val name = "${look.id}/${theme.id} ${TurnArrowInk.hex(ink.fill)}"
+            // Lighter than the route, and clearly another colour (CIE ΔE).
+            assertTrue(name, lum(ink.fill) > lum(route))
+            assertTrue("$name differs from the route", RouteInk.deltaE(ink.fill, route) >= 25.0)
+            // Its rim is the route's own, and the fill stands off it.
+            assertEquals(name, RouteInk.driving(look, theme, motorised = true).casing, ink.rim)
+            assertTrue("$name on its rim", TurnArrowInk.contrast(ink.fill, ink.rim) >= 3.0)
+            // The glow is in the route's colour.
+            assertEquals(name, route and 0xFFFFFF, ink.glow)
         }
+    }
+
+    @Test
+    fun theShadowIsTheChevronsSoftDarkEdge() {
+        val ink = TurnArrowInk.of(RouteInk.DAY, MapTheme.DAY)
+        assertEquals(0x000000, ink.shadow)
+        assertEquals(0x4d / 255f, ink.shadowOpacity, 1e-6f)
     }
 
     @Test
@@ -53,11 +60,33 @@ class TurnArrowInkTest {
     }
 
     @Test
-    fun aWalkingRouteKeepsItsOwnPlainColour() {
+    fun aWalkingRouteIsTintedTheSameWayAndStaysClearOfItsRim() {
         val plain = (org.orbitmaps.app.nav.SpeedRun.PLAIN and 0xFFFFFF).toInt()
-        val ink = TurnArrowInk.of(plain, MapTheme.DAY)
-        assertEquals(plain, ink.tail)
-        assertTrue(TurnArrowInk.contrast(ink.head, ink.casing) >= 10.0)
+        for (theme in listOf(MapTheme.DAY, MapTheme.NIGHT)) {
+            val ink = TurnArrowInk.of(plain, theme)
+            assertTrue(TurnArrowInk.contrast(ink.fill, ink.rim) >= 3.0)
+            assertTrue(lum(ink.fill) >= lum(plain))
+        }
+        // A colour already too light for a white rim is deepened instead.
+        val pale = TurnArrowInk.tint(0xC8C4FF, 0xFFFFFF, 0.35)
+        assertTrue(TurnArrowInk.contrast(pale, 0xFFFFFF) >= TurnArrowInk.MIN_RIM_CONTRAST)
+    }
+
+    @Test
+    fun theBodyCoversTheRouteAndTheHeadIsABigArrowhead() {
+        for (i in TurnArrowLayers.ZOOMS.indices) {
+            val route = TurnArrowLayers.ROUTE_W[i]
+            val body = TurnArrowLayers.bodyWidth(i)
+            assertTrue("zoom ${TurnArrowLayers.ZOOMS[i]}", body > route)
+            // Its rim is wider than the route's own rim (OrbitStyle.casingWidth: 6, 16, 38), so none of the route shows past it.
+            assertTrue(TurnArrowLayers.rimWidth(i) > doubleArrayOf(6.0, 16.0, 38.0)[i])
+            assertTrue(TurnArrowLayers.headWidth(i) >= 2 * body)
+        }
+        assertTrue(TurnArrowLayers.HEAD_WIDTH in 2.2..2.5)
+        assertTrue(TurnArrowLayers.HEAD_LENGTH in 1.4..1.8)
+        // About the maneuver glyph's head: some 36°-40° each side of its point.
+        val half = Math.toDegrees(Math.atan((TurnArrowLayers.HEAD_WIDTH / 2 - TurnArrowLayers.HEAD_ROUND) / (TurnArrowLayers.HEAD_LENGTH - 2 * TurnArrowLayers.HEAD_ROUND)))
+        assertTrue("$half", half in 34.0..42.0)
     }
 
     @Test
@@ -65,7 +94,7 @@ class TurnArrowInkTest {
         assertEquals(0x000000, TurnArrowInk.mix(0x000000, 0xFFFFFF, 0.0))
         assertEquals(0xFFFFFF, TurnArrowInk.mix(0x000000, 0xFFFFFF, 1.0))
         assertEquals(0x808080, TurnArrowInk.mix(0x000000, 0xFFFFFF, 0.5))
-        assertEquals("#05041a", TurnArrowInk.hex(TurnArrowInk.CASING_NIGHT))
+        assertEquals("#05041a", TurnArrowInk.hex(0x05041A))
         assertEquals(21.0, TurnArrowInk.contrast(0x000000, 0xFFFFFF), 0.01)
     }
 }

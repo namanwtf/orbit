@@ -41,6 +41,7 @@ data class CarScene(
     /** The trip's turn arrows (map/TurnArrows) and the maneuver whose arrow shows (-1: none). */
     val arrowPlan: TurnArrowPlan? = null,
     val arrowAt: Int = -1,
+    val arrowFrom: Double = -1.0,
 )
 
 /** The style to draw: the phone's own (map/OrbitStyle, the downloaded regions, the bundled world map). */
@@ -197,7 +198,9 @@ class CarMapSurface(private val car: CarContext) : SurfaceCallback {
         if (before == null || before.destination != s.destination) c.setDestination(s.destination)
         if (before == null || before.puck != s.puck) c.setPuck(s.puck)
         // Drawn at once on the car screen: new data only when the next turn changes.
-        if (before == null || before.arrowPlan !== s.arrowPlan || before.arrowAt != s.arrowAt) arrows?.place(s.arrowPlan, s.arrowAt)
+        if (before == null || before.arrowPlan !== s.arrowPlan || before.arrowAt != s.arrowAt || before.arrowFrom != s.arrowFrom) {
+            arrows?.place(s.arrowPlan, s.arrowAt, s.arrowFrom)
+        }
         val insets = insets()
         val fit = s.fit
         val pose = s.pose

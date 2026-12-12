@@ -56,10 +56,12 @@ data class RouteInk(val fill: Int?, val casing: Int) {
 
         /** The route's colours while navigating on [look] in [theme]; [motorised] false keeps a walking or cycling route's own colour. */
         fun driving(look: MapLook, theme: MapTheme, motorised: Boolean): RouteInk {
-            val night = theme == MapTheme.NIGHT
-            val casing = if (night) OrbitStyle.routeCasing(MapTheme.NIGHT).removePrefix("#").toInt(16) else CASING_DAY
-            return RouteInk(if (motorised) fill(look, theme) else null, casing)
+            return RouteInk(if (motorised) fill(look, theme) else null, casing(theme))
         }
+
+        /** The route's rim while navigating in [theme]: white by day, the night route casing at night. */
+        fun casing(theme: MapTheme): Int =
+            if (theme == MapTheme.NIGHT) OrbitStyle.routeCasing(MapTheme.NIGHT).removePrefix("#").toInt(16) else CASING_DAY
 
         /** The one route colour on [look] in [theme]. */
         fun fill(look: MapLook, theme: MapTheme): Int = OWN[look.id] ?: if (theme == MapTheme.NIGHT) NIGHT else DAY
