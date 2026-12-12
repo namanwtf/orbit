@@ -1,0 +1,3 @@
+- The red N on the compass ring and the green speed ring are back
+- Fixed: a change saved at the same moment as another could be lost, so a discarded recording could come back
+- Region map checks fixed for small islands and regions in separate pieces (Taiwan, Dadra and Nagar Haveli and Daman and Diu updated)
