@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Routes planned on your phone with a downloaded map: the route options show without waiting for the extra road details (lanes, bridges and tunnels, the estimated speed limit) of the other options. The first route has them at once, as before, and so does a new route after a wrong turn. Another option gets them when you pick it on the route sheet or on the map, or start a trip on it; until then its line is drawn on top of bridges and tunnels, and it is redrawn on the right levels a moment after you pick it. Less work for the phone when you keep the first route. (2026-12-12)
+
 ### Fixed
 - Region maps: Taiwan and Dadra and Nagar Haveli and Daman and Diu can get map updates again. The checks a map passes before it is published no longer fail on a small island without a road to the rest, or on a region made of separate pieces, and they still stop a map that is missing part of its region. (2026-12-12)
 - Tests: two checks that failed now and then are steady again. One of them found a real fault, now fixed: a change made just as the one before it was being saved (such as discarding a recording, or removing a place you had just added) could be left unsaved, so a discarded recording could be offered again the next time Orbit opened. (2026-12-12)

@@ -74,6 +74,10 @@ import java.time.Instant
  * Every step of a request (each region tried, each part across regions, each
  * lane lookup) first checks that the request is still wanted: a request that a
  * newer one replaced stops between them and frees the engine for the newer one.
+ *
+ * Of the routes of one region's answer only the first is traced before they are
+ * returned (its lanes, bridges and tunnels, roads for the estimated limit); an
+ * alternative is traced when it is chosen ([onDeviceExtras]).
  */
 class OfflineRouteProvider(
     private val router: OfflineRouter,
@@ -166,7 +170,7 @@ class OfflineRouteProvider(
                 }
                 throw OfflineRoutingException(farFromRoadMessage(far, units, online = false))
             }
-            RouteExtras.remember(routes, laneExtras(response, check) { router.traceAttributes(region, it, check) })
+            RouteExtras.remember(routes, onDeviceExtras(response, region, check))
             routes
         }
 
@@ -238,28 +242,51 @@ class OfflineRouteProvider(
         val choice = travel()
         // The lane view is for driving: no trace for bike and foot routes.
         if (trace == null || !choice.mode.motorised) return extras
-        return extras.map { e ->
-            val shape = e.geometry ?: return@map e
-            // A request no longer wanted makes no more trace calls.
-            check()
-            // Past Valhalla's trace limits (16,000 points, 200 km) the engine answers with an error, at once.
-            val answer = try {
-                trace(RouteExtras.traceRequest(shape, choice.costing))
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Exception) {
-                null
+        return extras.map { e -> traced(e, choice.costing, check, trace) }
+    }
+
+    /**
+     * The extras of an on-device answer in [region]: as [laneExtras], but only the first
+     * route (the one shown first, driven by default, and the only one of a reroute) is traced
+     * now. Each alternative's trace is left until it is chosen ([RouteExtras.complete]: the
+     * route sheet or the map, or a trip started on it), with this request's costing and the
+     * same region's tiles, so the routes show without waiting for traces nobody may need.
+     */
+    private fun onDeviceExtras(response: String, region: InstalledRegion, check: () -> Unit): List<RouteExtras> {
+        val extras = runCatching { RouteExtras.parse(response) }.getOrDefault(emptyList())
+        val choice = travel()
+        if (!choice.mode.motorised) return extras
+        return extras.mapIndexed { i, e ->
+            when {
+                i == 0 -> traced(e, choice.costing, check) { router.traceAttributes(region, it, check) }
+                e.geometry == null -> e
+                else -> e.tracedLater { wanted -> traced(e, choice.costing, wanted) { router.traceAttributes(region, it, wanted) } }
             }
-            // One answer, four readings: the lane counts, the bridges and tunnels the map draws the route over or
-            // under, the roads (class, built-up) the estimated speed limit is read from, and the lane counts at
-            // junctions the estimated lanes at a split are read from.
-            e.withTrace(
-                answer?.let { runCatching { RouteExtras.parseTrace(it) }.getOrNull() },
-                answer?.let { runCatching { RouteExtras.parseBrunnels(it) }.getOrNull() },
-                answer?.let { runCatching { RouteExtras.parseRoads(it) }.getOrNull() },
-                answer?.let { runCatching { RouteExtras.parseJunctions(it) }.getOrNull() },
-            )
         }
+    }
+
+    /** [e] with what one `trace_attributes` call over its shape says; [e] unchanged without a shape. */
+    private fun traced(e: RouteExtras, costing: String, check: () -> Unit, trace: (String) -> String?): RouteExtras {
+        val shape = e.geometry ?: return e
+        // A request no longer wanted makes no more trace calls.
+        check()
+        // Past Valhalla's trace limits (16,000 points, 200 km) the engine answers with an error, at once.
+        val answer = try {
+            trace(RouteExtras.traceRequest(shape, costing))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Exception) {
+            null
+        }
+        // One answer, four readings: the lane counts, the bridges and tunnels the map draws the route over or
+        // under, the roads (class, built-up) the estimated speed limit is read from, and the lane counts at
+        // junctions the estimated lanes at a split are read from.
+        return e.withTrace(
+            answer?.let { runCatching { RouteExtras.parseTrace(it) }.getOrNull() },
+            answer?.let { runCatching { RouteExtras.parseBrunnels(it) }.getOrNull() },
+            answer?.let { runCatching { RouteExtras.parseRoads(it) }.getOrNull() },
+            answer?.let { runCatching { RouteExtras.parseJunctions(it) }.getOrNull() },
+        )
     }
 
     companion object {

@@ -37,6 +37,12 @@ object RoutePrep {
     /** One route ([RouteInfo] plus the lazily built parts the map and the HUD read), off the main thread. */
     fun single(route: Route, index: Int, mode: TravelMode, stops: List<LngLat> = emptyList()): RouteInfo = RouteInfo(route, index, mode, stops).also(::warm)
 
+    /**
+     * [info] built again on the extras its route has now (its trace landed: an alternative traced
+     * once chosen), the map data drawn on them ready as in [prepare]. Blocking: off the main thread.
+     */
+    fun refreshed(info: RouteInfo): RouteInfo = info.withNewExtras().also(::warm)
+
     /** Builds the lazily built parts now, so the main thread only reads them. */
     private fun warm(info: RouteInfo) {
         info.levelsGeoJson

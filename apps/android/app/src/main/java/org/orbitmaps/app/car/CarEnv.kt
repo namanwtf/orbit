@@ -227,6 +227,8 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
 
     private suspend fun routeInfo(route: Route): RouteInfo {
         routeCache?.takeIf { it.first === route }?.let { return it.second }
+        // A trip on an alternative not traced yet (nav/ChosenRoute): its trace first, so the line has its bridges and tunnels.
+        withContext(Dispatchers.IO) { org.orbitmaps.app.lanes.RouteExtras.complete(route) }
         val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, org.orbitmaps.app.routing.TravelRouting.current.mode) }
         routeCache = route to info
         return info
