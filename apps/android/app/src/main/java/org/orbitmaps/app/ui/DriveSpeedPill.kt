@@ -144,7 +144,7 @@ object SpeedPill {
 }
 
 /**
- * The one speed pill, bottom-left above the trip bar, upright (stacked top to
+ * The one speed pill, top-left under the turn card and its panels, upright (stacked top to
  * bottom so the corner stays narrow): the current speed in a disc (red with white digits over a signposted limit) whose rim fills with
  * speed up to the limit as the old speed ring's arc did, the limit sign (dashed
  * for an estimate; shown a little larger for a few seconds after it changes)

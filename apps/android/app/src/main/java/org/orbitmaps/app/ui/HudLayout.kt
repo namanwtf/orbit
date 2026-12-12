@@ -27,48 +27,63 @@ data class HudFrame(
     /** Trip rail on the right edge; null when the screen is too short for it. */
     val rail: Slot?,
     /**
-     * Current speed circle (it grows downward when over the limit). Portrait: top-left, directly
-     * below the alert column's content (the panels sit above it); landscape: top of the free map
-     * area. Null when it does not fit.
+     * The speed pill, top-left. Portrait: directly below the alert column's content (or right under
+     * the turn card when the column is empty), so it follows the turn card, lanes, junction picture and
+     * panels as they grow and shrink; landscape: at the top of the free map area, beside the card
+     * column (past the car's ring when a short screen leaves no room above it, [SpeedCorner]). Its
+     * size is the shown size ([speedScale] applied). Null only when there is no pill.
      */
     val speed: Slot?,
-    /** The limit sign with the road name (and the next-limit callout), above the trip pill; null when it does not fit. */
-    val roadLimit: Slot?,
+    /** 1, or less when the room under the column is short: the pill compacts there, it is never left out. */
+    val speedScale: Float,
+    /** The hazard notes that fit with the speed pill (under it, else beside it), nearest first. */
+    val notes: List<Slot>,
     /** Map buttons (overview, re-center) left of the rail; null when they do not fit. */
     val buttons: Slot?,
     /**
-     * Column for alerts and panels (camera, satellites, junction, parking): in portrait only the
-     * part its content really covers (under the turn card, above the speed circle).
+     * Column for alerts and panels (satellites, parking): in portrait only the part its content
+     * really covers (under the turn card, above the speed pill).
      */
     val stack: Slot,
-    /** The part of the column pinned to the bottom (the highway card), above the limit pill; null when empty or in landscape. */
-    val stackLow: Slot?,
-    /** Everything the column may use (its measuring box); the speed circle sits inside it, below the content. */
+    /** Everything the column may use (its measuring box): it ends above the callout. */
     val stackBox: Slot,
+    /**
+     * The along-the-route callout (the highway card: next services, fuel, toll), bottom-left just above
+     * the trip pill, never over the follow car and its compass ring ([CalloutPlacement]); null when there
+     * is none or it waits for room (the speed pill and the hazard notes come first).
+     */
+    val callout: Slot?,
+    /** The follow car with its compass ring ([HudLayout.carKeepOut]), when given: the speed pill, the notes and the callout stay off it. */
+    val car: Slot?,
     /** The map area no panel covers: the overview camera fits the route into it. */
     val free: Slot,
+    /** Even compacted the pill did not fit under the column ([SpeedCorner.Placed.overflow]): it rose over the column's foot. */
+    val speedOverflow: Boolean = false,
 ) {
-    val slots: List<Slot> get() = listOfNotNull(turn, pill, attribution, rail, speed, roadLimit, buttons, stack, stackLow).filterNot { it.isEmpty }
+    /** Everything placed; the speed pill overlaps the alert column only when [speedOverflow]. */
+    val slots: List<Slot> get() = (listOfNotNull(turn, pill, attribution, rail, speed, buttons, stack, callout) + notes).filterNot { it.isEmpty }
 }
+
+/** A measured callout: its natural [width], and its height when given a width (it wraps when narrower). */
+class CalloutSize(val width: Float, val heightAt: (Float) -> Float)
 
 /**
  * Layout rules of the navigation HUD, kept as plain math so they can be unit
  * tested for every screen size without a device.
  *
- * Portrait: turn card on top, pill at the bottom, and between them the trip
- * rail on the right edge, map buttons left of the rail at the bottom, the
- * alert column (satellites, junction, camera, highway) right under the
- * turn card, the speed circle top-left directly below that column's
- * content, and the limit and road pill just above the trip pill. The column
- * is measured first (its content height is given to [frame]) and the speed
- * circle follows it; a panel pinned to the bottom (the highway card) stays
- * above the limit pill, below the circle.
+ * Portrait: turn card on top, trip pill at the bottom, and between them the
+ * trip rail on the right edge, map buttons left of the rail at the bottom,
+ * the alert column (satellites, parking) right under the turn card, and the
+ * speed pill top-left directly below that column's content, with the hazard
+ * notes under it. The column is measured first (its content height is given
+ * to [frame]) and the speed pill follows it. The bottom-left above the trip
+ * pill holds the along-the-route callout (the highway card), kept clear of
+ * the follow car and its compass ring.
  *
- * Landscape (wider than tall and at least 480 dp): turn card, alert column
- * and pill share a left column; the rail runs the full height on the right,
- * the speed circle sits at the top of the free map area and the limit and
- * road pill at its bottom, so neither covers the car, which drives in the
- * middle of the screen.
+ * Landscape (wider than tall and at least 480 dp): turn card, alert column,
+ * callout and trip pill share a left column; the rail runs the full height on
+ * the right and the speed pill sits at the top of the free map area, beside
+ * the card column, clear of the car, which drives in the middle of the screen.
  *
  * Every constant is in dp and multiplied by [dp] (the density in px per dp).
  */
@@ -83,6 +98,9 @@ class HudLayout(
     val minRail = 96f * dp
     val attributionHeight = 14f * dp
     private val pillToAttribution = 2f * dp
+
+    /** The gap between the speed pill and the notes under it, and between the notes. */
+    val noteGap = 6f * dp
 
     fun isLandscape(width: Float, height: Float): Boolean = width > height && width >= 480f * dp
 
@@ -118,11 +136,10 @@ class HudLayout(
     }
 
     /**
-     * Widest the limit and road pill may be: it shares the bottom row with the
-     * map buttons and the rail, so it stops short of them (a conservative
-     * figure that does not need the frame).
+     * Widest the speed pill's hazard notes (and the callout) may be: they stop short of the map
+     * buttons and the rail (a conservative figure that does not need the frame).
      */
-    fun roadLimitMaxWidth(width: Float, height: Float, buttonsWidth: Float): Float {
+    fun cornerMaxWidth(width: Float, height: Float, buttonsWidth: Float): Float {
         val buttons = if (buttonsWidth > 0.1f) buttonsWidth + gap else 0f
         val railRoom = if (rail) railWidth + gap else 0f
         val limit = if (isLandscape(width, height)) {
@@ -134,22 +151,28 @@ class HudLayout(
     }
 
     /**
-     * Tallest the speed circle may grow (it expands downward over the limit):
-     * from under the turn card down to the limit pill, or to the trip pill
-     * when there is none. This is the cap with an empty alert column; the
-     * column's own content (measured first) takes its share. Measured
-     * with the turn card's and the pill's real heights.
+     * The follow car with its compass ring, in HUD coordinates: the square [COMPASS_RING_DP] across
+     * (the ring holds the car sprite, at most [org.orbitmaps.app.nav.CarScale.MAX_DP]) round the spot
+     * the drive camera puts the car on. Worked out with the same rules as the camera
+     * ([org.orbitmaps.app.nav.CameraModel.headingUpFocalY] heading-up, else
+     * [org.orbitmaps.app.nav.CameraModel.focalY]; [org.orbitmaps.app.map.FollowFocus.px]) from the
+     * frame's [free] band, so it is exactly where the car is drawn. The map fills the window; the HUD
+     * sits inside the system bars ([insetTop] etc., px).
      */
-    fun speedMaxHeight(width: Float, height: Float, turnHeight: Float, pillHeight: Float, roadLimitHeight: Float): Float {
-        val hasLimit = roadLimitHeight > 0.1f
-        if (isLandscape(width, height)) {
-            val limitY = if (hasLimit) height - margin - roadLimitHeight - gap else height - margin
-            return (limitY - margin).coerceAtLeast(0f)
+    fun carKeepOut(free: Slot, width: Float, height: Float, insetTop: Float, insetBottom: Float, insetLeft: Float, insetRight: Float, headingUp: Boolean): Slot {
+        val mapH = insetTop + height + insetBottom
+        val mapW = insetLeft + width + insetRight
+        val top = (insetTop + free.y).toDouble()
+        val bottom = (insetTop + free.bottom).toDouble()
+        val focal = if (headingUp) {
+            org.orbitmaps.app.nav.CameraModel.headingUpFocalY(top, bottom, mapH.toDouble(), org.orbitmaps.app.nav.CameraModel.CAR_CLEAR_DP * dp)
+        } else {
+            org.orbitmaps.app.nav.CameraModel.focalY(top, bottom, mapH.toDouble())
         }
-        val turnH = turnHeight.coerceIn(0f, turnMaxHeight(width, height, pillHeight))
-        val pillY = height - attributionHeight - pillToAttribution - pillHeight
-        val limitY = if (hasLimit) pillY - gap - roadLimitHeight - gap else pillY - gap
-        return (limitY - (margin + turnH + gap)).coerceAtLeast(0f)
+        val carY = org.orbitmaps.app.map.FollowFocus.px(focal.toFloat(), mapH.toInt()) - insetTop
+        val carX = mapW / 2 - insetLeft
+        val half = COMPASS_RING_DP * dp / 2
+        return Slot(carX - half, carY - half, 2 * half, 2 * half)
     }
 
     fun frame(
@@ -157,17 +180,20 @@ class HudLayout(
         height: Float,
         turnHeight: Float,
         pillHeight: Float,
+        /** The speed pill's natural size (it is never measured smaller; [HudFrame.speedScale] shrinks it). */
         speedWidth: Float,
         speedHeight: Float,
         buttonsWidth: Float,
         buttonsHeight: Float,
-        roadLimitWidth: Float = 0f,
-        roadLimitHeight: Float = 0f,
         wideStack: Boolean = false,
         /** Portrait: height of the alert column's content at the top (0 when empty). */
         stackContentHeight: Float = 0f,
-        /** Portrait: height of the part of the column pinned to the bottom (0 when none). */
-        stackLowHeight: Float = 0f,
+        /** The hazard notes' measured sizes (width to height), nearest first. */
+        notes: List<Pair<Float, Float>> = emptyList(),
+        /** The along-the-route callout, when there is one. */
+        callout: CalloutSize? = null,
+        /** The follow car with its ring ([carKeepOut]); null leaves it out of the rules. */
+        car: Slot? = null,
     ): HudFrame {
         val landscape = isLandscape(width, height)
         val col = columnWidth(width, height)
@@ -175,106 +201,181 @@ class HudLayout(
         val turn = turnSlot(width, height, turnH)
         val attribution = Slot(margin, height - attributionHeight, col, attributionHeight)
         val pill = Slot(margin, attribution.y - pillToAttribution - pillHeight, col, pillHeight)
-        return if (landscape) {
-            landscapeFrame(width, height, col, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, roadLimitWidth, roadLimitHeight)
-        } else {
-            portraitFrame(width, turn, pill, attribution, speedWidth, speedHeight, buttonsWidth, buttonsHeight, roadLimitWidth, roadLimitHeight, wideStack, stackContentHeight, stackLowHeight)
-        }
-    }
-
-    private fun portraitFrame(
-        width: Float,
-        turn: Slot,
-        pill: Slot,
-        attribution: Slot,
-        speedW: Float,
-        speedH: Float,
-        buttonsW: Float,
-        buttonsH: Float,
-        roadLimitW: Float,
-        roadLimitH: Float,
-        wideStack: Boolean,
-        stackContentH: Float,
-        stackLowH: Float,
-    ): HudFrame {
         val top = turn.bottom + gap
         val bottom = pill.y - gap
         val midH = (bottom - top).coerceAtLeast(0f)
-        val rail = if (rail && midH >= minRail) Slot(width - margin - railWidth, top, railWidth, midH) else null
-        val rightEdge = rail?.let { it.x - gap } ?: (width - margin)
-        val buttons = if (buttonsH in 0.1f..midH && rightEdge - buttonsW >= margin) {
-            Slot(rightEdge - buttonsW, bottom - buttonsH, buttonsW, buttonsH)
+        val fullH = height - 2 * margin
+        val railSlot = if (landscape) {
+            if (rail && fullH >= minRail) Slot(width - margin - railWidth, margin, railWidth, fullH) else null
         } else {
-            null
+            if (rail && midH >= minRail) Slot(width - margin - railWidth, top, railWidth, midH) else null
+        }
+        val rightEdge = railSlot?.let { it.x - gap } ?: (width - margin)
+        val freeX = if (landscape) margin + col + gap else margin
+        val buttons = if (landscape) {
+            if (buttonsHeight in 0.1f..fullH && rightEdge - buttonsWidth >= freeX) Slot(rightEdge - buttonsWidth, height - margin - buttonsHeight, buttonsWidth, buttonsHeight) else null
+        } else {
+            if (buttonsHeight in 0.1f..midH && rightEdge - buttonsWidth >= margin) Slot(rightEdge - buttonsWidth, bottom - buttonsHeight, buttonsWidth, buttonsHeight) else null
         }
         val leftLimit = (buttons?.x ?: rightEdge) - gap
-        // The limit and road pill: bottom-left, just above the trip pill, left of the buttons.
-        val roadLimit = if (roadLimitH in 0.1f..midH && margin + roadLimitW <= leftLimit) {
-            Slot(margin, bottom - roadLimitH, roadLimitW, roadLimitH)
-        } else {
-            null
-        }
-        // The alert column runs from under the turn card down to the limit pill. The satellite
-        // panel is shown edge to edge under the turn card, over the rail and buttons for the few
-        // seconds it is open; otherwise the column stops left of them.
-        val boxBottom = roadLimit?.let { it.y - gap } ?: bottom
-        val stackW = if (wideStack) (width - 2 * margin).coerceAtLeast(0f) else (leftLimit - margin).coerceAtLeast(0f)
+
+        // The callout's column: bottom-left above the trip pill, left of the buttons (portrait), or the
+        // bottom of the left column (landscape). It never covers the car and its ring.
+        val calloutCol = if (landscape) Slot(margin, top, col, (pill.y - gap - top).coerceAtLeast(0f)) else Slot(margin, top, (leftLimit - margin).coerceAtLeast(0f), midH)
+        var calloutSlot = callout?.let { CalloutPlacement.place(calloutCol, it.width, it.heightAt, car, gap, CalloutPlacement.MIN_BESIDE_DP * dp) }
+        // With the satellite panel open the panel comes first: the callout waits unless the panel keeps its least room.
+        if (wideStack && !landscape && calloutSlot != null && calloutSlot.y - gap - top - (speedHeight * SpeedCorner.MIN_SCALE + gap) < PriorityFit.MIN_FILL_DP * dp) calloutSlot = null
+        val boxBottom = calloutSlot?.let { it.y - gap } ?: if (landscape) pill.y - gap else bottom
+
+        val stackW = if (landscape) col else if (wideStack) (width - 2 * margin).coerceAtLeast(0f) else (leftLimit - margin).coerceAtLeast(0f)
         val boxH = (boxBottom - top).coerceAtLeast(0f)
         val stackBox = Slot(margin, top, stackW, boxH)
-        val contentH = stackContentH.coerceIn(0f, boxH)
-        val lowH = stackLowH.coerceIn(0f, (boxH - contentH).coerceAtLeast(0f))
+        val contentH = if (landscape) boxH else stackContentHeight.coerceIn(0f, boxH)
         val stack = Slot(margin, top, stackW, contentH)
-        val stackLow = if (lowH > 0.1f) Slot(margin, boxBottom - lowH, stackW, lowH) else null
-        // The speed circle: top-left, directly below the column's content (or under the turn card
-        // when the column is empty). It must end above the bottom-pinned panel and the limit pill
-        // (and clear of the buttons when it reaches their height); on a screen too short for it, it waits.
-        val speedY = if (contentH > 0.1f) top + contentH + gap else top
-        val speedBottomLimit = stackLow?.let { it.y - gap } ?: boxBottom
-        val speedFits = speedH in 0.1f..midH && speedY + speedH <= speedBottomLimit && margin + speedW <= leftLimit &&
-            (buttons == null || speedY + speedH + gap <= buttons.y || margin + speedW + gap <= buttons.x)
-        val speed = if (speedFits) Slot(margin, speedY, speedW, speedH) else null
-        val free = Slot(margin, top, (rightEdge - margin).coerceAtLeast(0f), midH)
-        return HudFrame(false, turn, pill, attribution, rail, speed, roadLimit, buttons, stack, stackLow, stackBox, free)
-    }
 
-    private fun landscapeFrame(
-        width: Float,
-        height: Float,
-        col: Float,
-        turn: Slot,
-        pill: Slot,
-        attribution: Slot,
-        speedW: Float,
-        speedH: Float,
-        buttonsW: Float,
-        buttonsH: Float,
-        roadLimitW: Float,
-        roadLimitH: Float,
-    ): HudFrame {
-        val stackTop = turn.bottom + gap
-        val stack = Slot(margin, stackTop, col, (pill.y - gap - stackTop).coerceAtLeast(0f))
-        val fullH = height - 2 * margin
-        val rail = if (rail && fullH >= minRail) Slot(width - margin - railWidth, margin, railWidth, fullH) else null
-        val rightEdge = rail?.let { it.x - gap } ?: (width - margin)
-        val freeX = margin + col + gap
-        val buttons = if (buttonsH in 0.1f..fullH && rightEdge - buttonsW >= freeX) {
-            Slot(rightEdge - buttonsW, height - margin - buttonsH, buttonsW, buttonsH)
+        // The speed pill: top-left under the column's content (portrait), or at the top of the free map
+        // area (landscape); it may use the room down to the trip pill (the callout gives way to it).
+        val cornerX = freeX
+        val cornerY = if (landscape) margin else if (contentH > 0.1f) top + contentH + gap else top
+        val cornerBottom = if (landscape) height - margin else bottom
+        val cornerRight = if (landscape) rightEdge else leftLimit
+        val corner = if (speedWidth > 0.1f && speedHeight > 0.1f) {
+            SpeedCorner.place(cornerX, cornerY, speedWidth, speedHeight, notes, cornerBottom, cornerRight, listOfNotNull(car, buttons, railSlot), gap, noteGap, minY = if (landscape) margin else top)
         } else {
             null
         }
-        // The limit and road pill: bottom of the free map area, left of the buttons.
-        val roadLimit = if (roadLimitH in 0.1f..fullH && freeX + roadLimitW <= (buttons?.x?.minus(gap) ?: rightEdge)) {
-            Slot(freeX, height - margin - roadLimitH, roadLimitW, roadLimitH)
-        } else {
-            null
+        // The callout waits while the speed pill or a note needs its place.
+        val taken = listOfNotNull(corner?.pill) + (corner?.notes ?: emptyList())
+        if (calloutSlot != null && taken.any { it.overlaps(calloutSlot.grow(gap)) }) calloutSlot = null
+
+        val free = if (landscape) Slot(freeX, margin, (rightEdge - freeX).coerceAtLeast(0f), fullH) else Slot(margin, top, (rightEdge - margin).coerceAtLeast(0f), midH)
+        return HudFrame(landscape, turn, pill, attribution, railSlot, corner?.pill, corner?.scale ?: 1f, corner?.notes ?: emptyList(), buttons, stack, stackBox, calloutSlot, car, free, corner?.overflow == true)
+    }
+}
+
+/** [this] grown by [by] on every side. */
+fun Slot.grow(by: Float): Slot = Slot(x - by, y - by, w + 2 * by, h + 2 * by)
+
+/**
+ * Where the along-the-route callout (the highway card: services, fuel, toll ahead) goes, kept apart so
+ * it is unit-tested: at the bottom of its [col] (bottom-left, just above the trip pill), at its natural
+ * width, unless that covers the follow [car] with its compass ring. Then it narrows to end left of the
+ * ring (wrapping, so nothing it shows is lost) when that leaves it at least [minBeside]; otherwise it
+ * keeps its width and rises to sit above the ring. Null when neither fits in [col] (it waits for room).
+ */
+object CalloutPlacement {
+    /**
+     * The narrowest the callout is made beside the ring (dp): the fuel icon and the big distance (its unit
+     * wraps under it), the name cut short as it always could be (TalkBack reads it whole). A 360 dp phone
+     * leaves 85 dp there; narrower phones lift the callout above the ring instead.
+     */
+    const val MIN_BESIDE_DP = 80f
+
+    fun place(col: Slot, naturalWidth: Float, heightAt: (Float) -> Float, car: Slot?, gap: Float, minBeside: Float): Slot? {
+        if (col.isEmpty || naturalWidth <= 0.1f) return null
+        val w0 = naturalWidth.coerceAtMost(col.w)
+        val h0 = heightAt(w0)
+        if (h0 <= 0.1f) return null
+        val atBottom = Slot(col.x, col.bottom - h0, w0, h0)
+        val keep = car?.grow(gap)
+        if (keep == null || !atBottom.overlaps(keep)) return atBottom.takeIf { it.y >= col.y - 0.5f }
+        val beside = keep.x - col.x
+        if (beside >= minBeside) {
+            val w1 = minOf(w0, beside)
+            val h1 = heightAt(w1)
+            val s = Slot(col.x, col.bottom - h1, w1, h1)
+            if (s.y >= col.y - 0.5f && !s.overlaps(keep)) return s
         }
-        // The speed circle: top of the free map area, ending above the limit pill and clear of the buttons.
-        val speedBottomLimit = roadLimit?.let { it.y - gap } ?: (height - margin)
-        val speedFits = speedH in 0.1f..fullH && freeX + speedW <= rightEdge && margin + speedH <= speedBottomLimit &&
-            (buttons == null || margin + speedH + gap <= buttons.y || freeX + speedW + gap <= buttons.x)
-        val speed = if (speedFits) Slot(freeX, margin, speedW, speedH) else null
-        val free = Slot(freeX, margin, (rightEdge - freeX).coerceAtLeast(0f), fullH)
-        return HudFrame(true, turn, pill, attribution, rail, speed, roadLimit, buttons, stack, null, stack, free)
+        val lifted = Slot(col.x, keep.y - h0, w0, h0)
+        return lifted.takeIf { it.y >= col.y - 0.5f && it.bottom <= col.bottom + 0.5f }
+    }
+}
+
+/**
+ * The speed pill and its hazard notes, top-left, kept apart so it is unit-tested. The pill sits at
+ * ([x], [y]). When the room below it, down to [bottomLimit] or to an obstacle in its way (the follow
+ * car with its compass ring, the map buttons), is shorter than the pill, it compacts: it is scaled
+ * down, to [MIN_SCALE] at the least, keeping every part (a narrower pill may also clear an obstacle
+ * it would otherwise reach). Should even that not fit, it moves to the right of the obstacle that
+ * stops it when it fits there (in a short landscape, past the car's ring, still at the top); failing
+ * that ([Placed.overflow]: only with a tall panel open on a very short screen) it rises, not above
+ * [minY], to end at the limit, and if it is still too tall there it is drawn smaller than [MIN_SCALE]. The notes go under the pill, nearest first, each clear of the
+ * obstacles and above [bottomLimit]; those that do not fit there go beside the pill, top-aligned,
+ * when they fit left of [rightLimit] (not when it rose); the rest wait for room. The pill is never left out.
+ */
+object SpeedCorner {
+    /** The smallest the pill is drawn when the room is short (its digits are still over 19 sp). */
+    const val MIN_SCALE = 0.7f
+
+    data class Placed(val pill: Slot, val scale: Float, val notes: List<Slot>, val overflow: Boolean)
+
+    fun place(
+        x: Float,
+        y: Float,
+        pillW: Float,
+        pillH: Float,
+        notes: List<Pair<Float, Float>>,
+        bottomLimit: Float,
+        rightLimit: Float,
+        obstacles: List<Slot>,
+        gap: Float,
+        noteGap: Float,
+        minY: Float = y,
+    ): Placed {
+        val keep = obstacles.filterNot { it.isEmpty }.map { it.grow(gap) }
+        // The lowest a pill [w] wide at [px] may reach: the limit, or the first obstacle under it.
+        fun limitAt(px: Float, w: Float) = keep.filter { it.x < px + w && px < it.right && it.y > y }.fold(bottomLimit) { lim, o -> minOf(lim, o.y) }
+        fun fits(px: Float, s: Float) = px + pillW * s <= rightLimit + 0.5f && pillH * s <= limitAt(px, pillW * s) - y
+        // The largest scale in MIN_SCALE..1 that fits at [px], or null.
+        fun bestScale(px: Float): Float? {
+            if (fits(px, 1f)) return 1f
+            if (!fits(px, MIN_SCALE)) return null
+            var lo = MIN_SCALE
+            var hi = 1f
+            repeat(16) {
+                val mid = (lo + hi) / 2
+                if (fits(px, mid)) lo = mid else hi = mid
+            }
+            return lo
+        }
+        var px = x
+        var scale = bestScale(x)
+        if (scale == null) {
+            val past = keep.filter { it.x < x + pillW && x < it.right && it.y > y }.maxOfOrNull { it.right }
+            val there = past?.let { bestScale(it) }
+            if (past != null && there != null) {
+                px = past
+                scale = there
+            }
+        }
+        val overflow = scale == null
+        // Risen to minY and still too tall (a small phone at the largest text, over the limit): smaller still, whole.
+        val k = scale ?: minOf(MIN_SCALE, (limitAt(px, pillW * MIN_SCALE) - minY).coerceAtLeast(0f) / pillH)
+        val w = pillW * k
+        val h = pillH * k
+        val pill = Slot(px, if (overflow) maxOf(minY, limitAt(px, w) - h) else y, w, h)
+        val placed = ArrayList<Slot>()
+        fun fits(s: Slot) = s.bottom <= bottomLimit + 0.5f && s.right <= rightLimit + 0.5f && keep.none { it.overlaps(s) }
+        var i = 0
+        var ny = pill.bottom + noteGap
+        while (i < notes.size) {
+            val s = Slot(px, ny, notes[i].first, notes[i].second)
+            if (!fits(s)) break
+            placed += s
+            ny = s.bottom + noteGap
+            i++
+        }
+        // Beside the pill only when it sits where it should: a pill that rose is over the column's foot.
+        var by = pill.y
+        val bx = pill.right + noteGap
+        while (i < notes.size && !overflow) {
+            val s = Slot(bx, by, notes[i].first, notes[i].second)
+            if (!fits(s) || placed.any { it.overlaps(s) }) break
+            placed += s
+            by = s.bottom + noteGap
+            i++
+        }
+        return Placed(pill, k, placed, overflow)
     }
 }
 

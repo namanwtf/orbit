@@ -473,7 +473,7 @@ object DriveLabels {
             h = frames.view.height
         }
         if (w == 0 || h == 0) return false
-        // Left of the map buttons, below the turn card, above the speed pill.
+        // Left of the map buttons, below the turn card, right of the speed pill (top-left) and above the car.
         val x = at[0] + (w * 0.3).toInt()
         val y = at[1] + (h * 0.55).toInt()
         Device.ui.swipe(x, y, x, y + (h * 0.04).toInt(), 150)

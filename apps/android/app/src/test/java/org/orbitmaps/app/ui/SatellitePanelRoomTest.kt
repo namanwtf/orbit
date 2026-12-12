@@ -20,11 +20,9 @@ class SatellitePanelRoomTest {
     private val gap = 8
     private val min = PriorityFit.MIN_FILL_DP
 
-    // Pill, speed circle, limit pill with the next-limit callout above it, map buttons (HudLayoutTest).
+    // Trip pill, speed pill, map buttons (HudLayoutTest).
     private val pillH = 64f
     private val speed = 64f
-    private val roadLimitW = 190f
-    private val roadLimitH = 86f
 
     /** The satellite panel with its sky plot, table and foot (HudLayoutTest's 260 dp). */
     private val panel = 260
@@ -36,7 +34,7 @@ class SatellitePanelRoomTest {
 
     /** The alert column's box and the speed circle's reserve on a [w]x[h] portrait screen with a [turnH] turn card. */
     private fun column(w: Float, h: Float, turnH: Float): Pair<Int, Int> {
-        val f = layout.frame(w, h, turnH, pillH, speed, speed, 48f, 106f, roadLimitW, roadLimitH, wideStack = true)
+        val f = layout.frame(w, h, turnH, pillH, speed, speed, 48f, 106f, wideStack = true)
         return f.stackBox.h.toInt() to (speed + layout.gap).toInt()
     }
 
@@ -65,12 +63,11 @@ class SatellitePanelRoomTest {
 
     @Test
     fun overTheLimitTheExpandedSpeedMeterNoLongerPushesThePanelOut() {
-        // A 393x780 dp phone (inside the bars), a turn card with a "Then" pill, riding over an estimated
-        // limit: the red speed meter with its average-speed and distance rows (148 dp, as on the emulator)
-        // is the room kept below the column.
-        val f = layout.frame(393f, 780f, 188f, pillH, 76f, 148f, 48f, 106f, roadLimitW, roadLimitH, wideStack = true)
+        // A 393x780 dp phone (inside the bars), a turn card with a "Then" pill, riding over the limit: the
+        // upright speed pill with its average-speed and distance rows (about 265 dp) is the room kept below the column.
+        val f = layout.frame(393f, 780f, 188f, pillH, 76f, 265f, 48f, 106f, wideStack = true)
         val box = f.stackBox.h.toInt()
-        val reserve = 148 + layout.gap.toInt()
+        val reserve = 265 + layout.gap.toInt()
         assertTrue("room $box - $reserve dp is less than the panel", box - reserve < panel)
         assertFalse(PriorityFit.pick(listOf(panel), listOf(sat), box - reserve, gap).contains(0))
         val shown = plan(emptyMap(), box, reserve)
@@ -89,7 +86,7 @@ class SatellitePanelRoomTest {
     @Test
     fun landscapeTripStillOpensThePanel() {
         // Landscape 866x411: the column under the turn card in the left column is short; no speed reserve there.
-        val f = layout.frame(866f, 411f, 132f, pillH, speed, speed, 48f, 106f, roadLimitW, roadLimitH)
+        val f = layout.frame(866f, 411f, 132f, pillH, speed, speed, 48f, 106f)
         assertTrue(f.landscape)
         val box = f.stackBox.h.toInt()
         assertTrue("landscape column $box dp is shorter than the panel", box < panel)

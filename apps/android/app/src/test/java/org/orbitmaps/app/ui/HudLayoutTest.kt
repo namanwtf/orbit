@@ -15,17 +15,18 @@ import org.junit.Test
 class HudLayoutTest {
     private val layout = HudLayout(1f)
 
-    // Measured sizes of the real composables (dp): pill, speed circle (and its over-limit pill with
-    // the average speed and distance-left rows), the limit and road pill, two map buttons.
+    // Measured sizes of the real composables (dp): trip pill, the upright speed pill (and over the limit,
+    // with the average speed and distance-left rows), two map buttons.
     private val pillH = 64f
-    private val speedW = 64f
-    private val speedH = 64f
+    private val speedW = 72f
+    private val speedH = 173f
     private val overSpeedW = 76f
-    private val overSpeedH = 170f
-    private val roadLimitW = 190f
-    private val roadLimitH = 44f
+    private val overSpeedH = 265f
     private val buttonsW = 48f
     private val buttonsH = 106f
+
+    /** The highway card: 200 dp at its natural width, taller when narrowed (its name and icons wrap). */
+    private val callout = CalloutSize(200f) { w -> if (w >= 150f) 92f else 92f + (150f - w) }
 
     /** Usable area after status and navigation bars, portrait and landscape. */
     private val screens = listOf(
@@ -42,49 +43,69 @@ class HudLayoutTest {
     /** Turn card heights: plain, with a lane strip, with lanes and a "Then" row, and absurdly tall. */
     private val turnHeights = listOf(80f, 132f, 170f, 600f)
 
+    /** The follow car with its ring, as the camera puts it: 24 dp status bar above, 48 dp navigation bar below (or beside). */
+    private fun car(w: Float, h: Float, turnH: Float, headingUp: Boolean = true): Slot {
+        val base = layout.frame(w, h, turnH, pillH, 0f, 0f, buttonsW, buttonsH)
+        return if (layout.isLandscape(w, h)) {
+            layout.carKeepOut(base.free, w, h, 24f, 0f, 0f, 48f, headingUp)
+        } else {
+            layout.carKeepOut(base.free, w, h, 24f, 48f, 0f, 0f, headingUp)
+        }
+    }
+
     private fun frame(
         w: Float,
         h: Float,
         turnH: Float,
         speed: Boolean = true,
         buttons: Boolean = true,
-        roadLimit: Boolean = true,
         expanded: Boolean = false,
         stackContent: Float = 0f,
-        stackLow: Float = 0f,
+        withCallout: Boolean = false,
+        withCar: Boolean = false,
+        notes: List<Pair<Float, Float>> = emptyList(),
     ) = layout.frame(
         w, h, turnH, pillH,
         if (!speed) 0f else if (expanded) overSpeedW else speedW, if (!speed) 0f else if (expanded) overSpeedH else speedH,
         if (buttons) buttonsW else 0f, if (buttons) buttonsH else 0f,
-        if (roadLimit) roadLimitW else 0f, if (roadLimit) roadLimitH else 0f,
-        stackContentHeight = stackContent, stackLowHeight = stackLow,
+        stackContentHeight = stackContent,
+        notes = notes,
+        callout = if (withCallout) callout else null,
+        car = if (withCar) car(w, h, turnH) else null,
     )
+
+    private fun assertApart(f: HudFrame, what: String) {
+        val slots = f.slots
+        val (w, h) = what.substringBefore(' ').substringBefore(',').split('x').map { it.toFloat() }
+        for (s in slots) assertTrue("$s off a $what screen", s.inside(w, h))
+        for (i in slots.indices) for (j in i + 1 until slots.size) {
+            // Only a pill that could not fit even compacted rises over the column's foot.
+            if (f.speedOverflow && setOf(slots[i], slots[j]) == setOf(f.speed, f.stack)) continue
+            assertFalse("${slots[i]} overlaps ${slots[j]} on $what", slots[i].overlaps(slots[j]))
+        }
+        // Nothing of the speed corner or the callout covers the car and its ring.
+        f.car?.let { car -> for (s in listOfNotNull(f.speed, f.callout) + f.notes) assertFalse("$s covers the car $car on $what", s.overlaps(car)) }
+    }
 
     @Test
     fun zonePanelAndOverviewSheetFitWithoutOverlap() {
-        // In an average-speed zone the speed slot holds the zone panel (at most 190 dp wide, about
-        // 90 dp tall); in the overview the pill's place holds the taller overview sheet.
-        for ((w, h) in screens) for ((pill, speedSlotW, speedSlotH) in listOf(Triple(64f, 190f, 90f), Triple(210f, 64f, 160f))) {
-            val f = layout.frame(w, h, 132f, pill, speedSlotW, speedSlotH, buttonsW, buttonsH, roadLimitW, roadLimitH)
-            val slots = f.slots
-            for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))
-            for (i in slots.indices) for (j in i + 1 until slots.size) {
-                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h", slots[i].overlaps(slots[j]))
-            }
-            // Driving through a zone on any phone from 360 dp wide: the panel is on screen.
-            if (pill == 64f && minOf(w, h) >= 360f) assertNotNull("zone panel on ${w}x$h", f.speed)
+        // In an average-speed zone the pill's small text holds the zone; in the overview the trip pill's
+        // place holds the taller overview sheet.
+        for ((w, h) in screens) for ((pill, speedSlotW, speedSlotH) in listOf(Triple(64f, 76f, 190f), Triple(210f, 72f, 173f))) {
+            val f = layout.frame(w, h, 132f, pill, speedSlotW, speedSlotH, buttonsW, buttonsH, car = car(w, h, 132f))
+            assertApart(f, "${w}x$h")
+            assertNotNull("speed pill on ${w}x$h", f.speed)
         }
     }
 
     @Test
     fun nothingOverlapsAndEverythingIsOnScreen() {
-        for ((w, h) in screens) for (t in turnHeights) for (speed in listOf(true, false)) for (buttons in listOf(true, false)) for (roadLimit in listOf(true, false)) for (expanded in listOf(true, false)) for (content in listOf(0f, 36f, 150f, 300f)) for (low in listOf(0f, 90f)) {
-            val f = frame(w, h, t, speed, buttons, roadLimit, expanded, content, low)
-            val slots = f.slots
-            for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))
-            for (i in slots.indices) for (j in i + 1 until slots.size) {
-                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h, turn $t, stack $content/$low", slots[i].overlaps(slots[j]))
-            }
+        val twoNotes = listOf(220f to 40f, 180f to 58f)
+        for ((w, h) in screens) for (t in turnHeights) for (speed in listOf(true, false)) for (buttons in listOf(true, false)) for (expanded in listOf(true, false)) for (content in listOf(0f, 36f, 150f, 300f)) for (withCallout in listOf(false, true)) for (withCar in listOf(false, true)) {
+            val f = frame(w, h, t, speed, buttons, expanded, content, withCallout, withCar, if (speed) twoNotes else emptyList())
+            assertApart(f, "${w}x$h, turn $t, stack $content, callout $withCallout, car $withCar")
+            // The speed pill is never left out, only compacted.
+            if (speed) assertNotNull("speed pill on ${w}x$h", f.speed)
             // The overview fits the route into the free area: no card or rail may cover it.
             for (s in listOfNotNull(f.turn, f.pill, f.rail)) assertFalse("free map area under $s", f.free.overlaps(s))
         }
@@ -107,20 +128,18 @@ class HudLayoutTest {
     @Test
     fun smallPhoneKeepsTheEssentials() {
         // 360x640 dp phone, 24 dp status bar and 48 dp navigation bar: 360x568 for the HUD.
-        val portrait = frame(360f, 568f, 170f)
+        val portrait = frame(360f, 568f, 170f, withCallout = true, withCar = true)
         assertFalse(portrait.landscape)
         assertNotNull("rail", portrait.rail)
         assertNotNull("speed", portrait.speed)
-        assertNotNull("road limit", portrait.roadLimit)
+        assertEquals("speed pill whole", 1f, portrait.speedScale, 0f)
         assertNotNull("buttons", portrait.buttons)
-        assertTrue("room for a chip above the speed circle", portrait.stackBox.h >= 40f + layout.gap + speedH)
         assertEquals(portrait.turn.bottom + layout.gap, portrait.stackBox.y, 0.01f)
 
-        val landscape = frame(640f, 336f, 170f)
+        val landscape = frame(640f, 336f, 170f, withCar = true)
         assertTrue(landscape.landscape)
         assertNotNull("rail", landscape.rail)
         assertNotNull("speed", landscape.speed)
-        assertNotNull("road limit", landscape.roadLimit)
         assertNotNull("buttons", landscape.buttons)
         // Landscape keeps the cards in a left column, leaving the right of the map free.
         assertTrue(landscape.turn.right < 640f / 2)
@@ -136,106 +155,96 @@ class HudLayoutTest {
     }
 
     @Test
-    fun landscapeSpeedCircleAndLimitPillStayClearOfTheCar() {
-        // The follow camera puts the car at 68 % of the height, horizontally centred.
-        for ((w, h) in screens) {
-            val f = frame(w, h, 132f)
+    fun landscapeSpeedPillSitsTopLeftOfTheMapBesideTheCardsAndClearOfTheCar() {
+        for ((w, h) in screens) for (expanded in listOf(false, true)) {
+            val f = frame(w, h, 132f, expanded = expanded, withCar = true, withCallout = true, notes = listOf(200f to 40f))
             if (!f.landscape) continue
-            val car = Slot(w / 2 - 32f, h * 0.68f - 32f, 64f, 64f)
-            f.speed?.let { assertFalse("speed circle covers the car on ${w}x$h", it.overlaps(car)) }
-            f.roadLimit?.let { assertFalse("limit pill covers the car on ${w}x$h", it.overlaps(car)) }
+            val speed = f.speed!!
+            // Beside the card column; on a short screen with no room above the ring, past the ring.
+            if (speed.x != f.free.x) assertEquals("past the ring on ${w}x$h", f.car!!.right + layout.gap, speed.x, 0.01f)
+            assertEquals("at the top on ${w}x$h", layout.margin, speed.y, 0.01f)
+            assertTrue(speed.x >= f.turn.right)
+            assertApart(f, "${w}x$h")
         }
     }
 
     @Test
-    fun stackSitsUnderTheTurnCardAndTheSpeedCircleBelowItsContent() {
-        // The resting signal pill (about 36 dp): the circle is just below it, near the top.
+    fun stackSitsUnderTheTurnCardAndTheSpeedPillBelowItsContent() {
+        // The resting signal pill (about 36 dp): the speed pill is just below it, near the top.
         val pillOnly = frame(393f, 803f, 132f, stackContent = 36f)
         val speed = pillOnly.speed!!
         assertEquals(layout.margin, speed.x, 0.01f)
         assertEquals(pillOnly.turn.bottom + layout.gap, pillOnly.stack.y, 0.01f)
         assertEquals(36f, pillOnly.stack.h, 0.01f)
         assertEquals(pillOnly.stack.bottom + layout.gap, speed.y, 0.01f)
-        // A big panel (satellites, 260 dp) open: the circle moves below it; the panel is first.
+        // A big panel (satellites, 260 dp) open: the pill moves below it; the panel is first.
         val panel = frame(393f, 803f, 132f, stackContent = 260f)
         assertEquals(pillOnly.stack.y, panel.stack.y, 0.01f)
         assertEquals(panel.stack.bottom + layout.gap, panel.speed!!.y, 0.01f)
         assertTrue(panel.speed.y > speed.y)
-        // Over the limit the circle grows downward, never upward: its top stays below the content.
+        // Over the limit the pill grows downward, never upward: its top stays below the content.
         val grown = frame(393f, 803f, 132f, expanded = true, stackContent = 36f)
         assertEquals(speed.y, grown.speed!!.y, 0.01f)
         assertTrue(grown.speed.bottom > speed.bottom)
-        // An empty column: the circle sits right under the turn card.
-        val none = frame(393f, 803f, 132f)
-        assertEquals(none.turn.bottom + layout.gap, none.speed!!.y, 0.01f)
-        assertEquals(0f, none.stack.h, 0.01f)
-    }
-
-    @Test
-    fun speedCircleStaysAboveTheBottomPinnedPanelAndTheLimitPill() {
-        for ((w, h) in screens) {
-            val f = frame(w, h, 132f, stackContent = 100f, stackLow = 90f)
-            if (f.landscape) {
-                assertNull("no bottom-pinned part in landscape", f.stackLow)
-                continue
-            }
-            val low = f.stackLow ?: continue
-            assertEquals("pinned panel sits just above the limit pill on ${w}x$h", f.roadLimit!!.y - layout.gap, low.bottom, 0.01f)
-            f.speed?.let {
-                assertTrue("speed circle over the pinned panel on ${w}x$h", it.bottom + layout.gap <= low.y + 0.01f)
-                assertTrue("speed circle above the stack content on ${w}x$h", it.y >= f.stack.bottom + layout.gap - 0.01f)
-            }
+        // An empty column: the pill sits right under the turn card (lanes, "Then", junction picture and all).
+        for (turn in listOf(80f, 132f, 170f, 290f)) {
+            val none = frame(393f, 803f, turn)
+            assertEquals(none.turn.bottom + layout.gap, none.speed!!.y, 0.01f)
+            assertEquals(0f, none.stack.h, 0.01f)
         }
     }
 
     @Test
-    fun speedCircleWaitsWhenTheColumnLeavesNoRoomForIt() {
-        val f = frame(360f, 568f, 132f, stackContent = 400f)
-        assertNull(f.speed)
+    fun theJunctionPictureMovesThePillDownAndItsGoingMovesItBack() {
+        // The turn card grows by the junction picture (TurnCardFit.JUNCTION_DP) and shrinks when it goes.
+        val plain = frame(411f, 843f, 170f, withCar = true)
+        val withPicture = layout.frame(411f, 843f, 170f + TurnCardFit.JUNCTION_DP, pillH, speedW, speedH, buttonsW, buttonsH, car = car(411f, 843f, 170f))
+        // The turn card may be that much taller only with the picture (turnMaxHeight): the cap here is above both.
+        assertTrue(layout.turnMaxHeight(411f, 843f, pillH, junction = true) >= 170f + TurnCardFit.JUNCTION_DP)
+        assertEquals(TurnCardFit.JUNCTION_DP, withPicture.speed!!.y - plain.speed!!.y, 0.5f)
+        assertEquals("still whole", 1f, withPicture.speedScale, 0f)
+        assertApart(withPicture, "411x843")
     }
 
     @Test
-    fun limitPillSitsBottomLeftJustAboveTheTripPill() {
-        val f = frame(393f, 803f, 132f)
-        val limit = f.roadLimit!!
-        assertEquals(layout.margin, limit.x, 0.01f)
-        assertEquals(f.pill.y - layout.gap, limit.bottom, 0.01f)
-        assertEquals(roadLimitW, limit.w, 0.01f)
-        // The alert column ends above it.
-        assertEquals(limit.y - layout.gap, f.stackBox.bottom, 0.01f)
-        // It stops short of the map buttons.
-        assertFalse(limit.overlaps(f.buttons!!))
+    fun theSpeedPillCompactsRatherThanLeaveWhenTheColumnIsTall() {
+        // 360x568: the box under a 132 dp card runs from 140 to 480 dp. A 120 dp column leaves 212 dp: the
+        // over-limit pill (265 dp) is drawn at 80 %, every part still there.
+        val f = frame(360f, 568f, 132f, expanded = true, stackContent = 120f)
+        val speed = f.speed!!
+        assertTrue("compacted", f.speedScale < 1f)
+        assertTrue(f.speedScale >= SpeedCorner.MIN_SCALE)
+        assertFalse(f.speedOverflow)
+        assertEquals(overSpeedH * f.speedScale, speed.h, 0.01f)
+        assertEquals(overSpeedW * f.speedScale, speed.w, 0.01f)
+        assertEquals(f.stack.bottom + layout.gap, speed.y, 0.01f)
+        assertTrue(speed.bottom <= f.pill.y - layout.gap + 0.01f)
+        // With even less room it stays (at the smallest size) and rises to end above the trip pill.
+        val tight = frame(360f, 568f, 132f, expanded = true, stackContent = 300f)
+        assertTrue(tight.speedOverflow)
+        assertEquals(SpeedCorner.MIN_SCALE, tight.speedScale, 0f)
+        assertEquals(tight.pill.y - layout.gap, tight.speed!!.bottom, 0.01f)
+        assertFalse(tight.speed.overlaps(tight.pill))
     }
 
     @Test
-    fun limitPillWidthLeavesRoomForTheButtonsAndTheRail() {
-        for ((w, h) in screens) {
-            val max = layout.roadLimitMaxWidth(w, h, buttonsW)
-            if (max < 1f) continue
-            val f = layout.frame(w, h, 132f, pillH, speedW, speedH, buttonsW, buttonsH, max, roadLimitH)
-            val limit = f.roadLimit
-            // A pill as wide as the layout allows never overlaps anything and stays on screen.
-            if (limit != null) {
-                for (other in listOfNotNull(f.buttons, f.rail, f.speed, f.turn, f.pill, f.stack, f.stackLow)) assertFalse("$limit overlaps $other on ${w}x$h", limit.overlaps(other))
-                assertTrue(limit.inside(w, h))
-            }
-            if (minOf(w, h) >= 360f) assertNotNull("limit pill on ${w}x$h", limit)
-        }
-    }
-
-    @Test
-    fun speedMaxHeightLeavesRoomForTheExpandedCircleOnCommonPhones() {
-        for ((w, h) in listOf(360f to 568f, 393f to 803f, 411f to 843f)) {
-            val max = layout.speedMaxHeight(w, h, 132f, pillH, roadLimitH)
-            assertTrue("room for the rows on ${w}x$h: $max", max >= overSpeedH)
-            // A circle as tall as the cap is placed and clear of the limit pill.
-            val f = layout.frame(w, h, 132f, pillH, overSpeedW, max, buttonsW, buttonsH, roadLimitW, roadLimitH)
-            assertNotNull("speed on ${w}x$h", f.speed)
-            assertFalse(f.speed!!.overlaps(f.roadLimit!!))
-        }
-        // On a small phone with a tall turn card the cap shrinks below the expanded size: the circle only turns red.
-        val tight = layout.speedMaxHeight(320f, 544f, 600f, pillH, roadLimitH)
-        assertTrue(tight < overSpeedH)
+    fun theNotesFollowThePillAndTheFurthestWait() {
+        val f = frame(393f, 803f, 132f, notes = listOf(240f to 40f, 200f to 40f), withCar = true)
+        val speed = f.speed!!
+        assertEquals(2, f.notes.size)
+        assertEquals(speed.bottom + layout.noteGap, f.notes[0].y, 0.01f)
+        assertEquals(layout.margin, f.notes[0].x, 0.01f)
+        assertEquals(f.notes[0].bottom + layout.noteGap, f.notes[1].y, 0.01f)
+        // A tall column puts the pill low: a note under it would cover the car's ring, so the notes go beside the pill.
+        val low = frame(393f, 803f, 132f, stackContent = 230f, notes = listOf(180f to 40f, 180f to 40f), withCar = true)
+        assertApart(low, "393x803")
+        assertEquals(2, low.notes.size)
+        for (n in low.notes) assertEquals(low.speed!!.right + layout.noteGap, n.x, 0.01f)
+        assertEquals(low.speed!!.y, low.notes[0].y, 0.01f)
+        // Too wide to go beside the pill as well: they wait (the pill stays).
+        val wide = frame(393f, 803f, 132f, stackContent = 230f, notes = listOf(240f to 40f), withCar = true)
+        assertEquals(0, wide.notes.size)
+        assertNotNull(wide.speed)
     }
 
     @Test
@@ -259,15 +268,12 @@ class HudLayoutTest {
     fun largeTextStillFitsWithoutOverlaps() {
         val bigPill = 150f // distance, time left on its own line, "Arrive …" wrapped
         val bigSpeedW = 76f * 1.3f
-        val bigSpeedH = 170f * 1.3f
+        val bigSpeedH = 265f * 1.3f
         val bigButtonsH = 2 * 48f + 10f
         for ((w, h) in screens) for (t in listOf(160f, 260f, 420f, 2_000f)) {
-            val f = layout.frame(w, h, t, bigPill, bigSpeedW, bigSpeedH, 48f, bigButtonsH, 190f * 1.3f, 60f, stackContentHeight = 120f, stackLowHeight = 60f)
-            val slots = f.slots
-            for (s in slots) assertTrue("$s off a ${w}x$h screen at 200 %", s.inside(w, h))
-            for (i in slots.indices) for (j in i + 1 until slots.size) {
-                assertFalse("${slots[i]} overlaps ${slots[j]} on ${w}x$h at 200 %, turn $t", slots[i].overlaps(slots[j]))
-            }
+            val f = layout.frame(w, h, t, bigPill, bigSpeedW, bigSpeedH, 48f, bigButtonsH, stackContentHeight = 120f, notes = listOf(260f to 70f), callout = CalloutSize(220f) { 150f }, car = car(w, h, t))
+            assertApart(f, "${w}x$h at 200 %, turn $t")
+            assertNotNull("speed pill at 200 % on ${w}x$h", f.speed)
             // The pill (time left, arrival) is never squeezed: it gets its measured height.
             assertEquals(bigPill, f.pill.h, 0.01f)
             // The turn card keeps at least the room of a plain card (distance and road) on a phone.

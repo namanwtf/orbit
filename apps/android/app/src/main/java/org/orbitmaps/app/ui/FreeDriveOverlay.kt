@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
@@ -182,7 +182,7 @@ fun FreeDriveHost(
     DriveOverSpeedGlow(alerts, batterySaver = frost.saver, reduceMotion = still)
     val lines = remember(drive.ahead, units) { FreeAheadText.lines(drive.ahead, units) }
 
-    // The notes above the speed pill (ui/DriveNotes): the camera within reach and the one further ahead,
+    // The notes under the speed pill (ui/DriveNotes): the camera within reach and the one further ahead,
     // and a limit change while an average-speed check holds the pill's small text.
     val notes = DriveNotes.ordered(
         cameraAlert?.let { DriveNotes.camera(it, units) },
@@ -190,15 +190,9 @@ fun FreeDriveHost(
         DriveNotes.limitChange(alerts.callout, inZone = alerts.zone != null, units),
     )
 
+    // The speed pill slides when the notes or room change; it snaps with reduced motion or battery saver.
+    val slideStill = still || frost.saver
     Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
-        // Top right: what the drive is (the road being driven is the pill at the bottom, as while navigating).
-        Frosted(Modifier.align(Alignment.TopEnd), RoundedCornerShape(18.dp)) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(Glyph.ROUTE, colors.accentInk, 18.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
         if (drive.shown == null) {
             AlertChip("Waiting for GPS…", Modifier.align(Alignment.Center))
         } else if (drive.gpsLost) {
@@ -211,32 +205,115 @@ fun FreeDriveHost(
             if (shown.compass) CompassButton(cameraBearing, DriveButtons.compassLabel(following, northUp), onCompass)
             if (shown.locate) HudButton(Glyph.LOCATE, "Re-center on your position") { onFollowing(true) }
         }
-        // Bottom: what is ahead, the notes and the speed pill, the road being driven centred (ui/RoadNamePill),
-        // and the Stop button.
-        Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (lines.isNotEmpty()) AheadPanel(lines)
-                NotesAbovePill(notes) {
-                    Box {
-                        val live = !drive.gpsLost
-                        val red = SpeedPill.redFill(alerts, live)
-                        DriveSpeedPill(
-                            drive.speedMps, units, limit, RoadSigns.speedSign(country),
-                            over = red, live = live,
-                            // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
-                            secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(drive.drivenM, drive.elapsedS), red),
-                            // Over the limit: the average speed and the distance left grow under it (no route here: a dash), as before.
-                            overRows = SpeedPill.overRows(red, alerts.zone, drive.drivenM, drive.elapsedS, null, units),
-                        )
-                        SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+        // Top-left the speed pill with its notes, as while navigating; top-right what the drive is; bottom-left what
+        // is ahead (kept off the car and its compass ring), the road being driven centred (ui/RoadNamePill), and Stop.
+        FreeDriveLayout(
+            focalY = focalY.floatValue,
+            chip = {
+                Frosted(Modifier, RoundedCornerShape(18.dp)) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlyphIcon(Glyph.ROUTE, colors.accentInk, 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+            },
+            speed = {
+                Box(Modifier.slideToPlace(slideStill)) {
+                    val live = !drive.gpsLost
+                    val red = SpeedPill.redFill(alerts, live)
+                    DriveSpeedPill(
+                        drive.speedMps, units, limit, RoadSigns.speedSign(country),
+                        over = red, live = live,
+                        // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
+                        secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(drive.drivenM, drive.elapsedS), red),
+                        // Over the limit: the average speed and the distance left grow under it (no route here: a dash), as before.
+                        overRows = SpeedPill.overRows(red, alerts.zone, drive.drivenM, drive.elapsedS, null, units),
+                    )
+                    SpeedAnnouncement(alerts.overSeq, SpeedText.overSpeed(limit, units))
+                }
+            },
+            notes = { for (n in notes) DriveNoteView(n, Modifier.slideToPlace(slideStill)) },
+            ahead = { if (lines.isNotEmpty()) AheadPanel(lines) },
+            road = { RoadNamePill(drive.road) },
+            stop = { StopButton(onClick = vm::stopFreeDrive) },
+        )
+    }
+}
+
+/**
+ * Free drive's own places (dp, inside the system bars and a 12 dp margin): the speed pill top-left with
+ * its notes under it ([SpeedCorner]), the "Free drive" chip top-right, Stop bottom-left with the road
+ * name centred above it, and what is ahead bottom-left above them, placed by [CalloutPlacement] so it
+ * never covers the car and its compass ring at [focalY]. The compass and re-center buttons (centre
+ * right) are left a column of their own.
+ */
+@Composable
+private fun FreeDriveLayout(
+    focalY: Float,
+    chip: @Composable () -> Unit,
+    speed: @Composable () -> Unit,
+    notes: @Composable () -> Unit,
+    ahead: @Composable () -> Unit,
+    road: @Composable () -> Unit,
+    stop: @Composable () -> Unit,
+) {
+    val bars = androidx.compose.foundation.layout.WindowInsets.systemBars
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    androidx.compose.ui.layout.Layout(contents = listOf(chip, speed, notes, ahead, road, stop), modifier = Modifier.fillMaxSize()) { m, c ->
+        val w = c.maxWidth
+        val h = c.maxHeight
+        val gap = 8.dp.toPx()
+        val pad = 12.dp.toPx()
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h)
+        val stopP = m[5].firstOrNull()?.measure(loose)
+        val roadP = m[4].firstOrNull()?.measure(loose)
+        val chipP = m[0].firstOrNull()?.measure(loose)
+        val stopY = h - (stopP?.height ?: 0)
+        val roadY = stopY - (if (roadP != null && roadP.height > 0) roadP.height + gap.toInt() else 0)
+        // The car at the follow camera's focal point, its ring round it, in this layout's terms (the map fills the window).
+        val mapH = bars.getTop(this) + h + 2 * pad + bars.getBottom(this)
+        val mapW = bars.getLeft(this, direction) + w + 2 * pad + bars.getRight(this, direction)
+        val carY = org.orbitmaps.app.map.FollowFocus.px(focalY, mapH.toInt()) - bars.getTop(this) - pad
+        val carX = mapW / 2f - bars.getLeft(this, direction) - pad
+        val half = COMPASS_RING_DP.dp.toPx() / 2
+        val car = Slot(carX - half, carY - half, 2 * half, 2 * half)
+        // What is ahead: bottom-left above the road name, at most 420 dp wide, off the car and its ring.
+        val aheadM = m[3].firstOrNull()
+        val aheadCol = Slot(0f, 0f, minOf(w.toFloat(), 420.dp.toPx()), (roadY - gap).coerceAtLeast(0f))
+        var aheadSlot = aheadM?.let { am ->
+            val natural = am.maxIntrinsicWidth(h)
+            if (natural <= 0) null else CalloutPlacement.place(aheadCol, natural.toFloat(), { am.maxIntrinsicHeight(it.toInt().coerceAtLeast(0)).toFloat() }, car, gap, CalloutPlacement.MIN_BESIDE_DP.dp.toPx())
+        }
+        // The speed pill and its notes, top-left; they stop short of the buttons' column on the right.
+        val buttonsRoom = (48.dp.toPx() + gap)
+        val speedP = m[1].firstOrNull()?.measure(androidx.compose.ui.unit.Constraints(maxWidth = w / 3, maxHeight = h))
+        val noteMax = (w - buttonsRoom).toInt().coerceIn(0, 300.dp.roundToPx())
+        val noteP = m[2].map { it.measure(androidx.compose.ui.unit.Constraints(maxWidth = noteMax, maxHeight = h)) }.filter { it.width > 0 && it.height > 0 }
+        val chipSlot = chipP?.let { Slot((w - it.width).toFloat(), 0f, it.width.toFloat(), it.height.toFloat()) }
+        val corner = speedP?.takeIf { it.width > 0 && it.height > 0 }?.let { sp ->
+            SpeedCorner.place(
+                0f, 0f, sp.width.toFloat(), sp.height.toFloat(), noteP.map { it.width.toFloat() to it.height.toFloat() },
+                bottomLimit = roadY - gap, rightLimit = w - buttonsRoom, obstacles = listOfNotNull(car, chipSlot), gap = gap, noteGap = 6.dp.toPx(),
+            )
+        }
+        // What is ahead waits while the speed pill or a note needs its place.
+        val taken = listOfNotNull(corner?.pill) + (corner?.notes ?: emptyList())
+        aheadSlot = aheadSlot?.takeIf { s -> taken.none { it.overlaps(s.grow(gap)) } }
+        val aheadP = aheadSlot?.let { s -> aheadM?.measure(androidx.compose.ui.unit.Constraints(maxWidth = s.w.toInt().coerceAtLeast(0), maxHeight = h)) }
+        layout(w, h) {
+            stopP?.place(0, stopY)
+            roadP?.place((w - roadP.width) / 2, roadY)
+            chipP?.place(w - chipP.width, 0)
+            aheadSlot?.let { s -> aheadP?.place(s.x.toInt(), (s.bottom - aheadP.height).toInt()) }
+            corner?.let { k ->
+                speedP?.placeWithLayer(k.pill.x.toInt(), k.pill.y.toInt()) {
+                    scaleX = k.scale
+                    scaleY = k.scale
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                }
+                k.notes.forEachIndexed { i, s -> noteP.getOrNull(i)?.place(s.x.toInt(), s.y.toInt()) }
             }
-            RoadNamePill(drive.road, Modifier.align(Alignment.CenterHorizontally))
-            StopButton(onClick = vm::stopFreeDrive)
         }
     }
 }
