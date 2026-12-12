@@ -1,5 +1,6 @@
 package org.orbitmaps.app.ui
 
+import org.orbitmaps.app.ui.theme.saver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -184,12 +185,33 @@ class GlassTurnCardTest {
     @Test
     fun theCardIsFrostedGlassSoTheRoadsShowThrough() {
         val night = org.orbitmaps.app.ui.theme.NightColors
-        // Over the dark night map: the light glass, clearly see-through.
-        assertEquals(night.glass, TurnCardInk.glass(night, mapNight = true))
-        assertTrue(TurnCardInk.glass(night, mapNight = true).alpha < 0.6f)
+        // Over the dark night map: the night glass's tint, dense enough that the route and roads
+        // behind the arrow and the road name stay faint shapes, still not opaque.
+        val overNight = TurnCardInk.glass(night, mapNight = true)
+        assertEquals(night.glass.copy(alpha = TurnCardInk.NIGHT_ALPHA), overNight)
+        assertTrue(overNight.alpha in 0.7f..0.85f)
+        assertTrue(overNight.alpha > night.glass.alpha)
         // Over the bright day map: the denser glass, still not opaque.
         assertEquals(night.glassSolid, TurnCardInk.glass(night, mapNight = false))
         assertTrue(TurnCardInk.glass(night, mapNight = false).alpha < 0.9f)
         assertTrue(TurnCardInk.well.alpha < 0.1f)
+    }
+
+    @Test
+    fun batterySaverKeepsItsNearOpaqueGlassOverTheNightMap() {
+        val saver = org.orbitmaps.app.ui.theme.NightColors.saver()
+        assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha >= saver.glass.alpha)
+        assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha > TurnCardInk.NIGHT_ALPHA)
+    }
+
+    @Test
+    fun theJunctionPictureSitsOnNearlySolidGlassSoMapRoadsDoNotJoinTheDrawing() {
+        val night = org.orbitmaps.app.ui.theme.NightColors
+        fun seeThrough(card: Float) = (1 - card) * (1 - TurnCardInk.wellBase(night).alpha)
+        // How much of the map shows through behind the junction picture: at most a tenth at night, less by day.
+        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = true).alpha) <= 0.1f)
+        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = false).alpha) <= 0.07f)
+        // The same tint as the card, so the well still reads as part of the glass, a shade lighter.
+        assertEquals(night.glass.copy(alpha = 1f), TurnCardInk.wellBase(night).copy(alpha = 1f))
     }
 }
