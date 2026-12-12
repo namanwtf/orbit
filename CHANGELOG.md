@@ -38,6 +38,7 @@ Dates are UTC.
 ### Fixed
 - Region maps: the nightly update of Delhi NCR no longer fails on its bus and metro timetables. Every update now keeps the published timetables as they are until an openly licensed feed is available. (2026-12-11)
 - Navigation: fixed a crash that could happen when a trip ended, or a new route or the next leg replaced it, at the moment a new position arrived. (2026-12-12)
+- Navigation: the app could stop responding when a trip ended while a position was being processed. Ending a trip, starting a new one or taking a new route no longer waits for that position; the trip ends right after it instead. This was seen once in an emulator test run, and its exact cause has not been proven. (2026-12-12)
 
 ## 1.1.54 — 2026-12-11
 
