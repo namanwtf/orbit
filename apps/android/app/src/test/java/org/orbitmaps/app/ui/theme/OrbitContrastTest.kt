@@ -114,6 +114,21 @@ class OrbitContrastTest {
         return out
     }
 
+    /**
+     * The turn card is dark glass over either map (TurnCardInk.glass): the light night glass over the
+     * night map is in [checks]; here the denser night glass over the bright day map, with the card's
+     * quietest text (night muted) and its body text.
+     */
+    @Test
+    fun turnCardGlassOverTheDayMapKeepsItsText() {
+        val n = NightColors
+        val backs = mapColours(night = false).map { Contrast.stack(listOf(it, n.glassSolid)) }
+        for ((what, fg) in listOf("text" to n.text, "muted" to n.muted, "white" to white)) {
+            val r = backs.minOf { Contrast.of(fg, it) }
+            assertTrue("night $what on the turn card over the day map: $r", r >= Contrast.TEXT)
+        }
+    }
+
     private fun report(name: String, checks: List<Check>): List<String> {
         println("== $name")
         for (k in checks.sortedBy { it.ratio / it.min }.take(12)) {

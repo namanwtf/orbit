@@ -180,4 +180,16 @@ class GlassTurnCardTest {
     fun theCardUsesTheMapsNightRouteColour() {
         assertEquals(androidx.compose.ui.graphics.Color(0xFF8F86FF), TurnCardInk.route)
     }
+
+    @Test
+    fun theCardIsFrostedGlassSoTheRoadsShowThrough() {
+        val night = org.orbitmaps.app.ui.theme.NightColors
+        // Over the dark night map: the light glass, clearly see-through.
+        assertEquals(night.glass, TurnCardInk.glass(night, mapNight = true))
+        assertTrue(TurnCardInk.glass(night, mapNight = true).alpha < 0.6f)
+        // Over the bright day map: the denser glass, still not opaque.
+        assertEquals(night.glassSolid, TurnCardInk.glass(night, mapNight = false))
+        assertTrue(TurnCardInk.glass(night, mapNight = false).alpha < 0.9f)
+        assertTrue(TurnCardInk.well.alpha < 0.1f)
+    }
 }
