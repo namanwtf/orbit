@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.58 — 2026-12-12
+
 ### Changed
 - Driving: the speed, limit sign and speed notes now sit top-left, just under the turn card and anything below it, and slide along when a junction picture or panel comes or goes. The bottom-left above the trip bar now holds what is coming up along the road (services, fuel, tolls), which narrows or moves up so it never covers your car or its compass ring. Free drive is laid out the same way. (2026-12-12)
 - Navigation by day: the turn card at the top is now light frosted glass with dark text, like the trip bar and the buttons, instead of a dark block over the bright map. The lanes, the junction picture, the satellite panel and the status bar icons follow it. At night it looks as before. (2026-12-12)

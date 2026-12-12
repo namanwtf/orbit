@@ -1,0 +1,5 @@
+- Day driving: the turn card is light frosted glass with dark text, like the rest of the drive screen.
+- The speed, limit sign and speed notes sit top-left under the turn card; places ahead sit bottom-left and never cover the car.
+- Junction signboards on the map look like crisp road signs, with all text inside.
+- After Re-center only one car shows; the car lies flat after tapping the compass.
+- Night turn card is less see-through.
