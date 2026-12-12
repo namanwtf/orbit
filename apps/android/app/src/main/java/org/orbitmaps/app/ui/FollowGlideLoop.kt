@@ -167,6 +167,8 @@ object SeedZoom {
  * [puckBearing] gets the car's bearing per frame; [cameraBearing] the bearing the camera
  * was put at (NaN while the glide does not drive it, a hand on the map included), so the car is
  * turned against the very camera it is drawn on.
+ * [carAtFocus] false: the camera is still on its way back to the car and the map car marks the
+ * position (map/FollowHandover), so the fixes end the driven part under that car, not the frames.
  */
 @Composable
 fun FollowGlideLoop(
@@ -177,6 +179,7 @@ fun FollowGlideLoop(
     maxFps: Int,
     puckBearing: MutableFloatState,
     cameraBearing: MutableFloatState,
+    carAtFocus: State<Boolean>,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = LocalView.current
@@ -230,8 +233,9 @@ fun FollowGlideLoop(
                             if (!c.followFrame(f.pose, focalY.value)) return@withFrameNanos false
                             lastSent = now
                             sentAt = now
-                            // The driven part ends under the car as drawn in this very frame.
-                            c.trailFrame(driver.glide.shownLine, driver.glide.shownAlong)
+                            // The driven part ends under the car as drawn in this very frame; under the map
+                            // car (moved by the fixes) while that one marks the position.
+                            if (carAtFocus.value) c.trailFrame(driver.glide.shownLine, driver.glide.shownAlong) else c.trailGlideOff()
                             puckBearing.floatValue = f.puckBearing.toFloat()
                             cameraBearing.floatValue = f.pose.bearing.toFloat()
                             true
