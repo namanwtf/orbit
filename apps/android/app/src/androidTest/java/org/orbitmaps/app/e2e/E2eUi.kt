@@ -34,6 +34,22 @@ class E2eUi(private val report: E2eReport, private val outDir: String, private v
         need(selector, 10_000, what).click()
     }
 
+    /**
+     * Taps [selector] until [took] says the app acted on the tap, at most [attempts] times.
+     * A tap lands on the node's centre as it was when read; on a slow test phone the route
+     * sheet can still be sliding when it is read, so the tap lands beside the target and is
+     * lost (the Walk tab stayed unselected and no route was ever asked for). The step still
+     * fails if the app never acts on it: [took] is the same state the step checks next.
+     */
+    fun clickUntil(selector: BySelector, what: String, attempts: Int = 3, waitMs: Long = 5_000, took: () -> Boolean) {
+        repeat(attempts) { n ->
+            if (n > 0) settle()
+            click(selector, what)
+            if (Device.waitFor(waitMs, 100) { took() }) return
+        }
+        throw StepFailed("tapped $attempts times, the app never acted on it: $what")
+    }
+
     /** Lets the UI and the map come to rest (camera animations, a style reload). */
     fun settle(styleChange: Boolean = false) {
         val f = frames

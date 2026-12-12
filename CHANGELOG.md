@@ -15,6 +15,9 @@ Dates are UTC.
 ### Changed
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
 
+### Fixed
+- The automated test drive's walking check no longer fails when a slow test phone drops the tap on the Walk tab: it taps again until Walk is chosen, and still fails if walking routes never come. (2026-12-12)
+
 ## 1.1.57 — 2026-12-12
 
 ### Changed
