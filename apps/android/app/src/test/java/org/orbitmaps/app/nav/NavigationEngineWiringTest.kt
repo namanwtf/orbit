@@ -83,14 +83,27 @@ class NavigationEngineWiringTest {
     fun everySessionEndsThroughItsGateAfterTheFixInProgress() {
         // Ferrostar's stopNavigation destroys the session without waiting for a fix it is processing
         // (the crash "NavigationSession object has already been destroyed"): only ever called through
-        // the core's gate (nav/SessionGate), which waits for that fix.
+        // the core's gate (nav/SessionGate), which runs it after that fix without making the caller wait.
         assertEquals(1, Regex("""\.stopNavigation\(\)""").findAll(engine).count())
-        assertTrue(body("private fun end(").contains("c.gate.close { c.stopNavigation() }"))
+        val end = body("private fun end(")
+        assertTrue(end.contains("c.gate.close { c.stopNavigation() }"))
+        // What the end does to the shared notification service and voice is done at once, before the
+        // session's own end, which may come a moment later (nav/SessionOutputs).
+        assertTrue(end.indexOf("c.outputs.detach()") in 0 until end.indexOf("c.gate.close {"))
+        assertTrue(end.indexOf("if (!c.gate.isOpen) return") in 0 until end.indexOf("c.outputs.detach()"))
+        // A trip being ended counts as over for a settings change, which is applied then, not held for later.
+        assertTrue(body("fun configure(").contains("running != null && running.gate.isOpen && running.state.value.tripState is"))
         // Each core follows the GPS through its own gate, with the app's step check inside it.
         val build = body("private fun buildCore(")
         assertTrue(build.contains("val fixes = GatedLocationProvider(provider, SessionGate()) { fix -> beforeFix(c, fix) }"))
         assertTrue(build.contains("locationProvider = fixes,"))
         assertFalse(engine.contains("locationProvider = provider,"))
+        // Each core reaches the notification service and the voice through its own outputs.
+        assertTrue(build.contains("val outputs = SessionOutputs(serviceManager, voice)"))
+        assertTrue(build.contains("foregroundServiceManager = outputs,"))
+        assertTrue(build.contains("c.spokenInstructionObserver = outputs.voice"))
+        assertFalse(engine.contains("foregroundServiceManager = serviceManager"))
+        assertFalse(engine.contains("spokenInstructionObserver = voice\n"))
         // A trip's end ends its session first; a new trip or leg ends the one it replaces before it changes
         // anything under it; so does the notification's End and a settings change after a trip completed.
         val stop = body("fun stop(")

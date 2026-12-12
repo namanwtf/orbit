@@ -23,12 +23,14 @@
 #   logcat-setup.txt               the device log from boot to the first test
 #   maplibre.txt, maplibre-<test>.txt  MapLibre's warnings and errors from that log (also in the job log)
 #   batterystats.txt, gfxinfo.txt  raw device state after the drive test
+#   hang-<test>-N.txt              only when a test went quiet: Orbit's thread stacks (see hang_watch)
 #
 # Extra `am instrument` arguments can be passed in E2E_ARGS (given to every
 # instrumentation), e.g.
 #   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
 # "none" runs the drive test only). Default: all five.
+# E2E_HANG_SECS: how long a test may go quiet before its hang dump (default 360, see hang_watch).
 # On the emulator's ANGLE renderer (-gpu swangle_indirect) the drive test gets
 # its one longer limit (-e navDayThemeLimitMs 120000, see E2eArgs.kt and the README).
 set -euo pipefail
@@ -44,6 +46,8 @@ SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
 SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
+HANG_SECS="${E2E_HANG_SECS:-360}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$out"
 
 log() { printf '[e2e] %s\n' "$*" >&2; }
@@ -71,14 +75,107 @@ maplibre_lines() {
   [[ -z "$styles" ]] || { log "style loads and theme checks in $(basename "$file"):"; printf '%s\n' "$styles" >&2; }
 }
 
-# instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE.
+# ---- A test that hangs shows why ----------------------------------------------------------------
+# A test that stops making progress, with nothing from its runner and no new line of its own in the
+# device log (tag OrbitE2E) for HANG_SECS (E2E_HANG_SECS, default 360 s: the drive, the longest
+# test, takes about 5 minutes in all and logs each check as it goes), gets a look at what Orbit is
+# doing, under "=== hang dump ===" in the job log: the Java stacks of Orbit's threads (debuggerd -j;
+# the main thread in full, then the threads in the app's or Ferrostar's code or on a lock, picked
+# by hang_threads.py; the whole dump in hang-<test>-N.txt), the top of the system's process list,
+# system_server's main thread and Orbit's last log lines. It only looks: the test is neither
+# stopped nor changed (a stack dump pauses the app's threads for a moment). At most two looks per
+# test, a quiet spell apart.
+
+# java_stacks PID OUTPUT_FILE: the Java stacks of all threads of PID (debuggerd -j), as the shell
+# user (enough when adbd runs as root), else through su (on the emulator's userdebug images), else
+# as the app (run-as, for the debuggable app); says which worked. Status 1 when none did.
+java_stacks() {
+  local pid="$1" dest="$2" how
+  for how in "" "su 0" "run-as $PKG"; do
+    # shellcheck disable=SC2086  # $how is a command prefix (words)
+    timeout 60 adb shell $how debuggerd -j "$pid" > "$dest" 2>&1 || true
+    if grep -qE '^"[^"]*"( daemon)? prio=[0-9]+ tid=' "$dest"; then
+      printf 'Java stacks of pid %s from: %sdebuggerd -j (all of them in %s)\n' "$pid" "${how:+$how }" "$(basename "$dest")"
+      return 0
+    fi
+  done
+  printf 'no Java stacks of pid %s (debuggerd -j as shell, su and run-as): %s\n' "$pid" "$(head -c 300 "$dest" | tr '\r\n' '  ')"
+  return 1
+}
+
+# hang_dump TEST N QUIET_SECONDS: the look described above, in the job log.
+hang_dump() {
+  local test="$1" n="$2" quiet="$3" pid sys file
+  {
+    echo "=== hang dump === $test: no output from the test for $quiet s (look $n of at most 2; the test goes on)"
+    echo "device: build $(adb shell getprop ro.build.type | tr -d '\r'), debuggable $(adb shell getprop ro.debuggable | tr -d '\r'), adb shell as $(adb shell id -un 2>/dev/null | tr -d '\r')"
+    pid="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+    if [[ -z "$pid" ]]; then
+      echo "Orbit ($PKG) is not running"
+    else
+      echo "--- Orbit ($PKG, pid $pid): its threads"
+      file="$out/hang-$test-$n.txt"
+      java_stacks "$pid" "$file" && python3 -I "$here/hang_threads.py" "$file"
+    fi
+    echo "--- the system's processes (dumpsys activity processes, the top 40 lines and Orbit's)"
+    timeout 30 adb shell dumpsys activity processes 2>/dev/null | tr -d '\r' > "$out/hang-$test-$n-processes.txt"
+    head -n 40 "$out/hang-$test-$n-processes.txt"
+    tail -n +41 "$out/hang-$test-$n-processes.txt" | grep -F "$PKG" | head -n 20
+    sys="$(adb shell pidof system_server 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+    if [[ -n "$sys" ]]; then
+      echo "--- system_server (pid $sys): its main thread"
+      java_stacks "$sys" "$out/hang-$test-$n-system_server.txt" && python3 -I "$here/hang_threads.py" --main-only "$out/hang-$test-$n-system_server.txt"
+    fi
+    if [[ -n "$pid" ]]; then
+      echo "--- Orbit's last 40 log lines"
+      timeout 30 adb logcat -d -t 40 --pid="$pid" 2>/dev/null | tr -d '\r'
+    fi
+    echo "=== end of hang dump ==="
+  } >&2
+}
+
+# hang_watch TEST OUTPUT_FILE: beside one instrumentation (instrument stops it when that ends):
+# every 30 s (E2E_HANG_POLL_SECS), has the runner written to OUTPUT_FILE, or a test logged a new line (tag OrbitE2E)?
+# After HANG_SECS without either, hang_dump; again after twice as long.
+hang_watch() {
+  set +e
+  local test="$1" file="$2" size=-1 lines=-1 now_size now_lines quiet_since=$SECONDS looks=0 nap=""
+  trap '[[ -n "$nap" ]] && kill "$nap" 2>/dev/null; exit 0' TERM
+  while :; do
+    sleep "${E2E_HANG_POLL_SECS:-30}" &
+    nap=$!
+    wait "$nap"
+    nap=""
+    now_size="$(wc -c < "$file" 2>/dev/null || echo 0)"
+    now_lines="$({ timeout 20 adb logcat -d -s OrbitE2E:V 2>/dev/null || true; } | wc -l)"
+    if [[ "$now_size" != "$size" || "$now_lines" != "$lines" ]]; then
+      size="$now_size"
+      lines="$now_lines"
+      quiet_since=$SECONDS
+    elif ((looks < 2 && SECONDS - quiet_since >= HANG_SECS * (looks + 1))); then
+      looks=$((looks + 1))
+      hang_dump "$test" "$looks" "$((SECONDS - quiet_since))"
+    fi
+  done
+}
+
+# instrument OUTPUT_FILE ARGS...: one `am instrument` run, shown in the job log and saved to OUTPUT_FILE,
+# with hang_watch beside it.
 instrument() {
-  local file="$1"
+  local file="$1" test watch
   shift
+  test="$(basename "$file" .txt)"
+  test="${test#instrumentation-}"
+  [[ "$test" == instrumentation ]] && test=drive
+  : > "$file"
+  hang_watch "$test" "$file" &
+  watch=$!
   set +e
   # shellcheck disable=SC2086  # E2E_ARGS is a list of -e pairs
   adb shell am instrument -w "$@" -e packsUrl "$PACKS_URL" -e outDir "$DEVICE_OUT" ${E2E_ARGS:-} \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" | tee "$file"
+  kill "$watch" 2>/dev/null
+  wait "$watch" 2>/dev/null
   set -e
 }
 
