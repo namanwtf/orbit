@@ -705,12 +705,17 @@ class ScenarioE2ETest {
         throw StepFailed("tapped 3 times, the app never acted on it: $what")
     }
 
-    /** Stop markers in the map's stop source now (map/StopMarkers), -1 without a map. */
+    /**
+     * Stops marked in the map's stop source now (map/StopMarkers), by their number; -1 without a map.
+     * The source gives a feature once for each drawn tile that holds it (a tile's buffer reaches into
+     * its neighbours), so one stop in the zoomed-out overview can come back several times.
+     */
     private fun stopMarkersOnMap(): Int {
         var n = -1
         Device.instrumentation.runOnMainSync {
             val style = s.frames?.map?.style ?: return@runOnMainSync
-            n = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(StopMarkers.SOURCE)?.querySourceFeatures(null)?.size ?: -1
+            val features = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(StopMarkers.SOURCE)?.querySourceFeatures(null) ?: return@runOnMainSync
+            n = features.map { f -> f.getNumberProperty("n")?.toInt() ?: f.geometry()?.toJson() }.toSet().size
         }
         return n
     }
