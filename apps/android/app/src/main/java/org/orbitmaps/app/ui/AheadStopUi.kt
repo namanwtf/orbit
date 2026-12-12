@@ -149,12 +149,13 @@ fun AheadStopChoice(
 }
 
 /**
- * "Stop added: …" with Undo, over the bottom of the drive screen for [AheadStop.UNDO_MS], or as long
- * as the phone's accessibility "Time to take action" setting asks for (WCAG 2.2.1, as Material's
- * snackbars do). Undo is a real 48 dp button; the line is a polite live region, so TalkBack reads it once.
+ * "Stop added: …" with Undo, for [AheadStop.UNDO_MS], or as long as the phone's accessibility "Time to
+ * take action" setting asks for (WCAG 2.2.1, as Material's snackbars do). It sits in the drive screen's
+ * bottom column, above the trip bar or the route overview, so the HUD makes room for it and nothing
+ * covers it. Undo is a real 48 dp button; the line is a polite live region, so TalkBack reads it once.
  */
 @Composable
-fun AheadUndoChip(undo: AheadUndo, onUndo: () -> Unit, onGone: (AheadUndo) -> Unit) {
+fun AheadUndoChip(undo: AheadUndo, onUndo: () -> Unit, onGone: (AheadUndo) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalOrbitColors.current
     val gone by rememberUpdatedState(onGone)
     val a11y = LocalAccessibilityManager.current
@@ -162,42 +163,40 @@ fun AheadUndoChip(undo: AheadUndo, onUndo: () -> Unit, onGone: (AheadUndo) -> Un
         delay(a11y?.calculateRecommendedTimeoutMillis(AheadStop.UNDO_MS, containsIcons = true, containsText = true, containsControls = true) ?: AheadStop.UNDO_MS)
         gone(undo)
     }
-    Box(Modifier.fillMaxSize().systemBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
-        val shape = RoundedCornerShape(OrbitRadii.pill)
-        Row(
+    val shape = RoundedCornerShape(OrbitRadii.pill)
+    Row(
+        modifier
+            .widthIn(max = 420.dp)
+            .clip(shape)
+            .background(c.panelSolid)
+            .border(1.dp, c.glassEdge, shape)
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(Glyph.CHECK, c.goodInk, 18.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            undo.text,
+            color = c.text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(
             Modifier
-                .widthIn(max = 420.dp)
-                .clip(shape)
-                .background(c.panelSolid)
-                .border(1.dp, c.glassEdge, shape)
-                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .minTouchSize()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onUndo)
+                .clearAndSetSemantics {
+                    contentDescription = "Undo: remove ${undo.place.name}"
+                }
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            GlyphIcon(Glyph.CHECK, c.goodInk, 18.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                undo.text,
-                color = c.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier
-                    .minTouchSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClick = onUndo)
-                    .clearAndSetSemantics {
-                        contentDescription = "Undo: remove ${undo.place.name}"
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Undo", color = c.accentInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
+            Text("Undo", color = c.accentInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

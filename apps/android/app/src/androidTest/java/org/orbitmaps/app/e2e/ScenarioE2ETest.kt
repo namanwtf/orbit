@@ -529,9 +529,11 @@ class ScenarioE2ETest {
      * The city test route has no motorway, so a stretch over the whole route and one petrol station
      * just off it (~1 km ahead, [SEED_OFFSET_M] to the right) are laid on whatever route is guided
      * (features/HighwaySeam, read only in debug builds), fed into the same HighwayAhead the motorway
-     * uses, in place of the pack's own stations (a charging point 950 m along this route would come first). Guidance runs on fed GPS that holds the car at the start of the route, so the place stays
+     * uses, in place of the pack's own stations (a charging point 950 m along this route would come
+     * first). Guidance runs on fed GPS that holds the car at the start of the route, so the place stays
      * ahead however slowly the emulator draws. Then: the card, the sheet with the "Add stop" chip, the
-     * choice with the detour, Add as stop (stops 0 → 1), Undo (1 → 0). The phone's accessibility
+     * choice with the detour, Add as stop (stops 0 → 1), the route overview with the stop marker, and
+     * Undo there (1 → 0, the route to the one destination again). The phone's accessibility
      * "Time to take action" is raised for the run, which the Undo confirmation honours, so the
      * pictures can wait for the map to settle; it is put back afterwards.
      */
@@ -615,6 +617,7 @@ class ScenarioE2ETest {
             // The row is one TalkBack item (its "Add stop" chip is drawn, not a node of its own): the row, wide, in the sheet.
             s.need(By.descStartsWith("$SEED_NAME,"), 15_000, "the station row in the sheet")
             s.settle()
+            drawnForPicture()
             s.screenshot("highway-sheet", "Details of the highway ahead: the seeded petrol station with its \"Add stop\" chip, on the solid sheet")
         }
 
@@ -627,6 +630,7 @@ class ScenarioE2ETest {
             report.metric("choice_where", m.aheadStops.choice.value?.let { AheadStop.where(it.aheadM, it.side, app.units()) })
             report.metric("choice_detour", (detour as? AheadDetour.Ready)?.let { AheadStop.detour(it.extraS, it.extraM, app.units()) })
             s.settle()
+            drawnForPicture()
             s.screenshot("add-stop-choice", "The choice: name, distance ahead and side, the detour worked out on the phone, Add as stop / Show on map / Cancel")
         }
 
@@ -638,15 +642,29 @@ class ScenarioE2ETest {
             report.check("app", "guidance kept running", m.nav.value.active && !m.nav.value.arrived, m.nav.value.active, "true")
             s.need(By.desc("Undo: remove $SEED_NAME"), 20_000, "the \"Stop added\" confirmation with Undo")
             s.need(By.text(AheadStop.added(SEED_NAME)), 5_000, "\"Stop added\" on the confirmation")
-            val marker = Device.waitFor(30_000, 500) { stopMarkersOnMap() == 1 }
-            report.check("ui", "stop marker on the map", marker, stopMarkersOnMap(), "1", "the ${StopMarkers.SOURCE} source")
+            s.need(By.textStartsWith("Next stop"), 20_000, "the next stop on the trip bar")
             val etaAfter = m.nav.value.hud?.remainingS
             report.metric("eta_s_before_after_add", "${etaBefore?.toInt()} → ${etaAfter?.toInt()}")
             report.metric("route_m_before_after_add", "${lengthBefore?.toInt()} → ${m.nav.value.route?.length?.toInt()}")
             s.settle()
+            drawnForPicture()
             val still = m.aheadStops.undo.value != null
             report.check("ui", "Undo still offered when the picture is taken", still, still, "true")
-            s.screenshot("stop-added", "After Add as stop: \"Stop added\" with Undo, the stop marker on the route, the ETA bar on the new route")
+            s.screenshot("stop-added", "After Add as stop: \"Stop added\" with Undo above the trip bar, which now shows the next stop and the new arrival time")
+        }
+
+        report.step("stop on the route") {
+            // Following at street zoom the stop is ~1 km ahead, off screen (and its tiles not drawn, so the map
+            // has no marker to report): the route overview shows the whole route. Pinned ("Stay in overview")
+            // so it does not go back to guidance on its own while Undo runs.
+            s.clickUntil(By.desc("Route overview"), "Route overview") { Device.find(By.desc("Back to guidance"), 0) != null }
+            s.clickUntil(By.text("Stay in overview"), "Stay in overview") { Device.find(By.text("Stay in overview").checked(true), 0) != null }
+            val marker = Device.waitFor(30_000, 500) { stopMarkersOnMap() == 1 }
+            report.check("ui", "stop marker on the map", marker, stopMarkersOnMap(), "1", "the ${StopMarkers.SOURCE} source, in the route overview")
+            s.need(By.desc("Undo: remove $SEED_NAME"), 5_000, "Undo, above the route overview")
+            s.settle()
+            drawnForPicture()
+            s.screenshot("stop-on-route", "The route overview: the added stop's marker on the route, \"Stop added\" with Undo above the overview")
         }
 
         report.step("undo") {
@@ -659,8 +677,15 @@ class ScenarioE2ETest {
             report.check("ui", "no stop marker after Undo", gone, stopMarkersOnMap(), "0")
             report.metric("eta_s_after_undo", m.nav.value.hud?.remainingS?.toInt())
             s.settle()
-            s.screenshot("undone", "After Undo: the route goes straight to the one destination again")
+            drawnForPicture()
+            s.screenshot("undone", "After Undo, in the route overview: the route goes straight to the one destination again")
+            s.clickUntil(By.desc("Back to guidance"), "Back to guidance") { Device.find(By.desc("Route overview"), 0) != null }
         }
+    }
+
+    /** The screen shows what the view tree holds (a frame drawn after the last change); noted when it never came. */
+    private fun drawnForPicture() {
+        if (!Device.windowDrawn()) report.note("no frame drawn within 20 s before the picture: it may show the screen before the last change")
     }
 
     /** Taps the widest node [sel] finds (a sheet row, not the narrower card under the sheet) until [took]. */
@@ -1482,7 +1507,7 @@ class ScenarioE2ETest {
 
         /** How far along the route it is seeded (at most 45 % of the route), and how far to its right. */
         const val SEED_AHEAD_M = 1_000.0
-        const val SEED_OFFSET_M = 15.0
+        const val SEED_OFFSET_M = 100.0
 
         /** Settings.Secure "Time to take action", raised during [addStopAhead] and deleted after it. */
         const val A11Y_TIMEOUT_KEY = "accessibility_interactive_ui_timeout_ms"

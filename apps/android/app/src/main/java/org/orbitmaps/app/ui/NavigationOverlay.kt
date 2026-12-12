@@ -386,6 +386,8 @@ fun NavigationOverlay(
         pill = {
           // The road being driven, in a small pill centred just above the trip bar (ui/RoadNamePill).
           Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // "Stop added: …" with Undo (ui/AheadStopUi), in this column so the HUD makes room for it.
+            aheadUndo?.let { u -> AheadUndoChip(u, onUndo = vm.aheadStops::undoAdd, onGone = vm.aheadStops::dismissUndo, modifier = Modifier.hudOrder(HudOrder.PILL)) }
             RoadNamePill(hud?.road, Modifier.hudOrder(HudOrder.ROAD_LIMIT))
             if (overview) {
                 OverviewSheet(
@@ -521,7 +523,6 @@ fun NavigationOverlay(
         )
     }
 
-    aheadUndo?.let { u -> AheadUndoChip(u, onUndo = vm.aheadStops::undoAdd, onGone = vm.aheadStops::dismissUndo) }
     val choice = aheadChoice
     if (choice != null && !confirmEnd) {
         AheadStopChoice(
