@@ -529,7 +529,7 @@ class ScenarioE2ETest {
      * The city test route has no motorway, so a stretch over the whole route and one petrol station
      * just off it (~1 km ahead, [SEED_OFFSET_M] to the right) are laid on whatever route is guided
      * (features/HighwaySeam, read only in debug builds), fed into the same HighwayAhead the motorway
-     * uses. Guidance runs on fed GPS that holds the car at the start of the route, so the place stays
+     * uses, in place of the pack's own stations (a charging point 950 m along this route would come first). Guidance runs on fed GPS that holds the car at the start of the route, so the place stays
      * ahead however slowly the emulator draws. Then: the card, the sheet with the "Add stop" chip, the
      * choice with the detour, Add as stop (stops 0 → 1), Undo (1 → 0). The phone's accessibility
      * "Time to take action" is raised for the run, which the Undo confirmation honours, so the
