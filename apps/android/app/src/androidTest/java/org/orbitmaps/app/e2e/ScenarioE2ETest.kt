@@ -554,6 +554,7 @@ class ScenarioE2ETest {
                     String.format(Locale.ROOT, "arrow %.0f…%.0f m (turn at %.0f, car at %.0f, cut at %.0f); ", shape?.start ?: -1.0, shape?.end ?: -1.0, at, hud?.travelled ?: -1.0,
                         TurnArrows.cut(plan, turn, hud?.travelled ?: from)) + arrowOnMap()?.describe,
                 )
+                report.metric("turn_arrow_${label}_where", arrowPlaces(route, at, shape, hud?.position))
                 report.metric(
                     "turn_arrow_$label",
                     String.format(
@@ -569,6 +570,49 @@ class ScenarioE2ETest {
         } finally {
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
         }
+    }
+
+    /**
+     * For the report: on screen (pixels) and against the route line, the car, the turn, the arrow's
+     * ends as the test works them out, and the head and tail as the map's arrow data has them.
+     */
+    private fun arrowPlaces(route: org.orbitmaps.app.nav.RouteInfo, turnAt: Double, shape: org.orbitmaps.app.map.TurnArrow?, car: LngLat?): String {
+        val f = s.frames ?: return "no map"
+        var out = "no map"
+        Device.instrumentation.runOnMainSync {
+            val map = f.map ?: return@runOnMainSync
+            val style = map.style ?: return@runOnMainSync
+            fun px(p: LngLat): String = map.projection.toScreenLocation(LatLng(p.lat, p.lon)).let { "(${it.x.toInt()},${it.y.toInt()})" }
+            fun on(d: Double) = org.orbitmaps.app.geo.pointAlong(route.line, route.cum, d).first
+            fun along(p: LngLat): Double {
+                var best = 0.0
+                var bestD = Double.MAX_VALUE
+                for (i in route.line.indices) {
+                    val d = haversine(route.line[i], p)
+                    if (d < bestD) { bestD = d; best = route.cum[i] }
+                }
+                return best
+            }
+            val parts = ArrayList<String>()
+            car?.let { parts += "car ${px(it)} ~${along(it).toInt()} m" }
+            parts += "turn ${px(on(turnAt))} ${turnAt.toInt()} m"
+            shape?.let { parts += "test arrow ${px(on(it.start))}…${px(on(it.end))}" }
+            val feats = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(TurnArrowLayers.SOURCE)?.querySourceFeatures(null).orEmpty()
+            for (ft in feats) {
+                val k = ft.getStringProperty(TurnArrows.KIND)
+                when (val g = ft.geometry()) {
+                    is org.maplibre.geojson.Point -> LngLat(g.longitude(), g.latitude()).let { parts += "data $k ${px(it)} ~${along(it).toInt()} m" }
+                    is org.maplibre.geojson.LineString -> g.coordinates().let { c ->
+                        val a = LngLat(c.first().longitude(), c.first().latitude())
+                        val b = LngLat(c.last().longitude(), c.last().latitude())
+                        parts += "data $k ${px(a)}~${along(a).toInt()}…${px(b)}~${along(b).toInt()} m"
+                    }
+                    else -> {}
+                }
+            }
+            out = parts.joinToString("; ")
+        }
+        return out
     }
 
     /** Where the turn arrow's head is drawn on screen (rounded pixels), or null when none of its body is rendered in view. */
