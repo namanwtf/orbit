@@ -538,32 +538,6 @@ fun PositionDot(pitch: State<Float>, modifier: Modifier = Modifier, alpha: Float
 }
 
 /**
- * Shown while the position is dead-reckoned through a GPS outage (a tunnel):
- * subtle, and the puck is dimmed with it. With [onClick] a tap opens the
- * satellite panel; without it the chip only tells (the satellite chip on the
- * turn card is then the one way in).
- */
-@Composable
-fun EstimatingChip(onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
-    Frosted(modifier, RoundedCornerShape(14.dp)) {
-        Row(
-            Modifier
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick, role = Role.Button) else Modifier)
-                .minTouchHeight()
-                .padding(horizontal = 10.dp, vertical = 7.dp)
-                .semantics { contentDescription = "GPS signal lost, position estimated along the route" + if (onClick != null) ". Show satellites" else "" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // A hollow dot: no measured position right now.
-            Box(Modifier.size(8.dp).border(1.5.dp, c.warningInk, CircleShape))
-            Spacer(Modifier.width(6.dp))
-            Text("GPS lost — estimating", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-/**
  * When Orbit's signature one-shot cues fire. Pure so the timing is unit-tested
  * apart from Compose: each cue runs once on an edge and then settles, never on
  * a loop.
