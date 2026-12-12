@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The writer behind the saved-places and tracks books: every new value of a state is written to disk
@@ -28,14 +29,17 @@ object SaveLoop {
         retryMs: Long = RETRY_MS,
         write: (T) -> Unit,
     ) {
-        var written = initial
+        // What is on disk now. Recorded on the IO thread as soon as [write] returns: a newer value
+        // cancels this collector, and a write that already landed must still count even when the
+        // cancelled collector never resumes to see it. Otherwise going back to the value from before
+        // (Discard just after a write) would be taken as already on disk and the file left as it was.
+        val written = AtomicReference(initial)
         state.collectLatest { d ->
-            if (d == written) failing.value = false
+            if (d == written.get()) failing.value = false
             var wait = retryMs
-            while (d != written) {
-                val ok = withContext(io) { runCatching { write(d) }.isSuccess }
+            while (d != written.get()) {
+                val ok = withContext(io) { runCatching { write(d) }.isSuccess.also { if (it) written.set(d) } }
                 if (ok) {
-                    written = d
                     failing.value = false
                 } else {
                     failing.value = true

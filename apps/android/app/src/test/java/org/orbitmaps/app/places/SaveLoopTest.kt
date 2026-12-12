@@ -1,7 +1,9 @@
 package org.orbitmaps.app.places
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -11,7 +13,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,7 +24,11 @@ import org.orbitmaps.app.tracks.TracksJson
 import org.orbitmaps.app.tracks.TracksStore
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 /** A failed save is retried and reported, never taken as done. */
 class SaveLoopTest {
@@ -125,9 +130,44 @@ class SaveLoopTest {
         until("the failure is reported") { book.saveFailing.value }
         tracksDir.delete()
         tracksDir.mkdirs()
-        until("written") {
-            runCatching { TracksJson.decode(File(tracksDir, TracksStore.FILE).readText()).tracks.map { it.name } }.getOrNull() == listOf("Walk")
+        // The flag clears only after the write has returned, so the file is complete by then. (The file
+        // shows up a moment before the flag clears: reading the flag the instant the file appears races.)
+        until("no longer failing") { !book.saveFailing.value }
+        assertEquals(listOf("Walk"), TracksJson.decode(File(tracksDir, TracksStore.FILE).readText()).tracks.map { it.name })
+    }
+
+    @Test
+    fun aWriteThatLandsWhileANewerValueArrivesStillCounts() = runBlocking {
+        val state = MutableStateFlow("a")
+        val failing = MutableStateFlow(false)
+        val onDisk = AtomicReference("a")
+        val writeJob = AtomicReference<Job?>(null)
+        val bStarted = CountDownLatch(1)
+        val releaseB = CountDownLatch(1)
+        // The IO dispatcher, noting the job of the first write so the test can see it cancelled.
+        val io = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                writeJob.compareAndSet(null, context[Job])
+                Dispatchers.IO.dispatch(context, block)
+            }
         }
-        assertFalse(book.saveFailing.value)
+        scope.launch {
+            SaveLoop.run(state, "a", io, failing) { v ->
+                if (v == "b") {
+                    bStarted.countDown()
+                    releaseB.await(5, TimeUnit.SECONDS)
+                }
+                onDisk.set(v)
+            }
+        }
+        state.value = "b"
+        until("b is being written") { bStarted.count == 0L }
+        // Back to the value from before (Discard just after a write) while "b" is still being written:
+        // the loop cancels that write, and "b" lands only after.
+        state.value = "a"
+        until("the write of b is cancelled") { writeJob.get()?.isCancelled == true }
+        releaseB.countDown()
+        until("a is written back over b") { onDisk.get() == "a" }
+        until("not failing") { !failing.value }
     }
 }
