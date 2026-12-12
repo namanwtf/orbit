@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.57 — 2026-12-12
+
 ### Changed
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
 - Navigation: the turn card at the top is see-through frosted glass instead of solid dark, so the roads under it show through: clearly at night, a little less by day so its text stays readable over the bright map. It stays full width and dark, and the junction picture sits in a slightly lighter part of the same glass. Battery saver keeps it nearly solid. (2026-12-12)
