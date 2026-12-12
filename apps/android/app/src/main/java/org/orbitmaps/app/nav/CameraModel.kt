@@ -119,20 +119,22 @@ object CameraModel {
     private const val FOCAL_STEP = 0.02
 
     /**
-     * Heading-up, the car's centre sits this share of the map height above the bottom of the free
-     * band (8 dp above the trip bar): about 17 % of the map above the bar on a phone, in the lower
-     * quarter of the map, so most of the screen shows the road ahead.
+     * Heading-up, the car's centre sits at least this share of the map height above the bottom of the
+     * free band (8 dp above the trip bar). Small, so on a phone [CAR_CLEAR_DP] decides: the car sits
+     * just above the road name over the trip bar, in the lowest fifth of the map, and almost all of the
+     * screen shows the road ahead (the owner found the space behind the car wasted).
      */
-    const val HEADING_UP_LIFT = 0.16
+    const val HEADING_UP_LIFT = 0.06
 
     /** Heading-up, the car never sits lower than this (a short trip bar, landscape's full-height band). */
     const val HEADING_UP_MAX_FOCAL_Y = 0.80
 
     /**
      * The least room (dp) between the car's centre and the bottom of the free band: the compass ring
-     * around the car (150 dp across, flattened on the tilted map) stays clear of the trip bar.
+     * around the car (150 dp across, about 60 dp tall flattened on the tilted map) stays clear of the
+     * road name pill (about 34 dp above the trip bar) and of the bar itself.
      */
-    const val CAR_CLEAR_DP = 80.0
+    const val CAR_CLEAR_DP = 76.0
 
     /** In the mini-map window (no trip bar, only a small turn arrow at the top): a little below the middle. */
     const val PIP_FOCAL_Y = 0.62

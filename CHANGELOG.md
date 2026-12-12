@@ -13,6 +13,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Changed
+- Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
 - Navigation: the turn card at the top is see-through frosted glass instead of solid dark, so the roads under it show through: clearly at night, a little less by day so its text stays readable over the bright map. It stays full width and dark, and the junction picture sits in a slightly lighter part of the same glass. Battery saver keeps it nearly solid. (2026-12-12)
 - Navigation: the speed pill bottom-left stands upright: your speed on top, the speed limit sign under it, then the small text (the next limit change, the average-speed check or the trip's average). Over the limit the average speed and distance left grow at the bottom. Nothing is removed; the corner is narrower, so more of the map beside it shows. (2026-12-12)
 
