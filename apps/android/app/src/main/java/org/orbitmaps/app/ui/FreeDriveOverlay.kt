@@ -88,6 +88,7 @@ fun FreeDriveHost(
     focalY: MutableFloatState,
     northUp: Boolean,
     onCompass: () -> Unit,
+    carAtFocus: Boolean = true,
 ) {
     val drive by vm.freeDrive.ui.collectAsStateWithLifecycle()
     val country by vm.country.collectAsStateWithLifecycle()
@@ -147,8 +148,9 @@ fun FreeDriveHost(
         m.follow(pose, ReduceMotion.cameraMs(drive.fixIntervalMs + 50, still), focalY.floatValue)
     }
 
-    // The car at the focal point (the map's own puck is hidden while following: MainScreen).
-    if (following && drive.shown != null) {
+    // The car at the focal point (the map's own puck is hidden while following: MainScreen), once the
+    // camera has come back to the car ([carAtFocus]); until then the map car marks it (map/FollowHandover).
+    if (following && carAtFocus && drive.shown != null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = constraints.maxWidth
             val h = constraints.maxHeight
