@@ -234,8 +234,11 @@ class ScenarioE2ETest {
         val m = model()
 
         report.step("walk mode") {
+            // The sheet comes to rest first, so the first tap lands where the tab is.
+            s.settle()
             val tapped = SystemClock.uptimeMillis()
-            s.click(By.desc(TravelMode.WALK.label), "the Walk tab in the route sheet")
+            // The tap must reach the app: Walk becomes the travel mode (also checked below), then routes on foot follow.
+            s.clickUntil(By.desc(TravelMode.WALK.label), "the Walk tab in the route sheet") { m.travel.value.mode == TravelMode.WALK }
             // The note under the option cards follows the mode the shown routes were asked for.
             s.need(By.textStartsWith("Walking routes"), 60_000, "walking route options (pedestrian routing failed?)")
             val r = m.routing.value
