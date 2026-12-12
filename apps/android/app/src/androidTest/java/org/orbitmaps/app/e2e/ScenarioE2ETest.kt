@@ -538,8 +538,9 @@ class ScenarioE2ETest {
         Device.waitFor(g.remaining() * 1_000L + 20_000, 500) { g.remaining() == 0 }
         Device.waitFor(10_000, 250) { m.nav.value.hud?.let { at - it.travelled <= ARROW_AHEAD_M + 15 } == true }
         try {
-            for ((theme, label) in listOf(ThemeMode.NIGHT to "night", ThemeMode.DAY to "day")) {
-                app.settings.update { it.copy(theme = theme) }
+            // By day first (the theme the scenario runs in: no style load), then by night.
+            for ((theme, label) in listOf(ThemeMode.DAY to "day", ThemeMode.NIGHT to "night")) {
+                if (app.settings.value.theme != theme) app.settings.update { it.copy(theme = theme) }
                 Thread.sleep(2_000)
                 val drawn = Device.waitFor(20_000, 500) { arrowOnScreen() != null }
                 Thread.sleep(1_500)
@@ -547,6 +548,12 @@ class ScenarioE2ETest {
                 val ahead = hud?.let { at - it.travelled }
                 val shown = plan.target(hud?.travelled ?: from)
                 val where = arrowOnScreen()
+                val shape = TurnArrows.arrow(plan, turn)
+                report.metric(
+                    "turn_arrow_${label}_map",
+                    String.format(Locale.ROOT, "arrow %.0f…%.0f m (turn at %.0f, car at %.0f, cut at %.0f); ", shape?.start ?: -1.0, shape?.end ?: -1.0, at, hud?.travelled ?: -1.0,
+                        TurnArrows.cut(plan, turn, hud?.travelled ?: from)) + arrowOnMap()?.describe,
+                )
                 report.metric(
                     "turn_arrow_$label",
                     String.format(
@@ -564,24 +571,41 @@ class ScenarioE2ETest {
         }
     }
 
-    /** Where the turn arrow's head is drawn on screen (rounded pixels), or null when no part of the arrow is rendered in view. */
-    private fun arrowOnScreen(): String? {
+    /** Where the turn arrow's head is drawn on screen (rounded pixels), or null when none of its body is rendered in view. */
+    private fun arrowOnScreen(): String? = arrowOnMap()?.takeIf { it.body > 0 }?.head
+
+    /** What the map draws of the turn arrow now: its body's rendered features, its head's place on screen, and for the report how its layers and data stand. */
+    private class ArrowOnMap(val body: Int, val head: String, val describe: String)
+
+    private fun arrowOnMap(): ArrowOnMap? {
         val f = s.frames ?: return null
-        var out: String? = null
+        var out: ArrowOnMap? = null
         Device.instrumentation.runOnMainSync {
             val map = f.map ?: return@runOnMainSync
             val style = map.style ?: return@runOnMainSync
             val levels = listOf(RouteLevel.GROUND, RouteLevel.RAISED, RouteLevel.TUNNEL)
-            val ids = levels.flatMap { listOf(TurnArrowLayers.body(it), TurnArrowLayers.head(it)) }.filter { style.getLayer(it) != null }.toTypedArray()
-            if (ids.isEmpty()) return@runOnMainSync
             val v = f.view
-            val rendered = map.queryRenderedFeatures(RectF(0f, 0f, v.width.toFloat(), v.height.toFloat()), *ids)
-            if (rendered.isEmpty()) return@runOnMainSync
-            val head = rendered.firstOrNull { it.getStringProperty(TurnArrows.KIND) == TurnArrows.HEAD }?.geometry() as? org.maplibre.geojson.Point
-            out = head?.let { p ->
+            val all = RectF(0f, 0f, v.width.toFloat(), v.height.toFloat())
+            val bodyIds = levels.flatMap { listOf(TurnArrowLayers.body(it), TurnArrowLayers.bodyTail(it)) }.filter { style.getLayer(it) != null }
+            val headIds = levels.map(TurnArrowLayers::head).filter { style.getLayer(it) != null }
+            val body = if (bodyIds.isEmpty()) 0 else map.queryRenderedFeatures(all, *bodyIds.toTypedArray()).size
+            val heads = if (headIds.isEmpty()) emptyList() else map.queryRenderedFeatures(all, *headIds.toTypedArray())
+            val head = (heads.firstOrNull()?.geometry() as? org.maplibre.geojson.Point)?.let { p ->
                 val px = map.projection.toScreenLocation(LatLng(p.latitude(), p.longitude()))
                 "(${px.x.toInt()}, ${px.y.toInt()}) of ${v.width}×${v.height}"
-            } ?: "body only (${rendered.size} features)"
+            } ?: "not rendered"
+            // For the report: the source's features (kind/level), the layers' order next to the route's and the buildings', the zoom.
+            val data = style.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(TurnArrowLayers.SOURCE)?.querySourceFeatures(null).orEmpty()
+                .groupingBy { "${it.getStringProperty(TurnArrows.KIND)}/${it.getStringProperty(TurnArrows.LEVEL)}" }.eachCount()
+            val order = style.layers.map { it.id }
+            fun at(id: String) = order.indexOf(id)
+            val perLayer = (bodyIds + headIds).joinToString(" ") { id -> "${id.removePrefix(TurnArrowLayers.SOURCE)}@${at(id)}:${map.queryRenderedFeatures(all, id).size}" }
+            val describe = String.format(
+                Locale.ROOT, "zoom %.1f pitch %.0f; data %s; rendered %s; chevrons@%d xray@%d buildings@%d",
+                map.cameraPosition.zoom, map.cameraPosition.tilt, data, perLayer,
+                at(org.orbitmaps.app.map.RouteExtras.CHEVRONS), at(org.orbitmaps.app.map.OrbitStyle.ROUTE_XRAY), at(org.orbitmaps.app.map.Buildings.EXTRUDED),
+            )
+            out = ArrowOnMap(body, head, describe)
         }
         return out
     }
@@ -1371,7 +1395,7 @@ class ScenarioE2ETest {
         const val LOOK_ZOOM = 14.0
 
         /** The turn arrow's pictures are taken this far before the turn. */
-        const val ARROW_AHEAD_M = 120.0
+        const val ARROW_AHEAD_M = 80.0
 
         /** The chip of the category pins check: the first in the row, and every pack answers it (road features). */
         val PIN_CHIP = org.orbitmaps.app.search.categories.SearchCategory.FUEL
