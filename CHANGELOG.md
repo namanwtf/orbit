@@ -15,6 +15,9 @@ Dates are UTC.
 ### Changed
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
 
+### Fixed
+- Navigation and free drive: after you look around the map and tap Re-center (or the overview closes), only one car shows. The car stays at your real position while the map glides back to it, and the car with the compass ring takes over once the map is there, instead of a second car appearing behind you on the road. (2026-12-12)
+
 ## 1.1.57 — 2026-12-12
 
 ### Changed
