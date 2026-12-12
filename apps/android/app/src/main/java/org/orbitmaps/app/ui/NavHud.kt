@@ -94,18 +94,22 @@ object TurnCountdown {
  * the already-eased fraction, so this only draws — one static canvas, no motion
  * of its own. [fraction] is read while drawing, so a new value redraws the bar
  * without recomposing anything. Decorative: the distance it mirrors is spoken
- * on the maneuver row.
+ * on the maneuver row. [track] and [fill] follow the card it sits on (GlassInks).
  */
 @Composable
-fun CountdownBar(fraction: () -> Float, modifier: Modifier = Modifier) {
-    val c = LocalOrbitColors.current
+fun CountdownBar(
+    fraction: () -> Float,
+    modifier: Modifier = Modifier,
+    track: Color = Color(0x30FFFFFF),
+    fill: Color = LocalOrbitColors.current.turnText,
+) {
     Canvas(modifier.fillMaxWidth().height(6.dp)) {
         val r = size.height / 2f
         val f = fraction().coerceIn(0f, 1f)
-        drawRoundRect(Color(0x30FFFFFF), size = size, cornerRadius = CornerRadius(r))
+        drawRoundRect(track, size = size, cornerRadius = CornerRadius(r))
         val w = size.width * f
         if (w > 0f) {
-            drawRoundRect(c.turnText, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
+            drawRoundRect(fill, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = CornerRadius(r))
         }
     }
 }
@@ -151,9 +155,9 @@ object LaneStripText {
  * size, the recommended lane(s) lifted onto a bright chip, the rest dimmed so
  * the eye goes straight to the lane to take. A lane a car may not use keeps its
  * red ✕ (ws24) and stays dim. Lanes and their validity come from OSM
- * `turn:lanes` via Valhalla; no new data. On the dark turn card ([onGlass]) the
- * lane to take is a white chip with a dark arrow, the others dark cells with
- * grey arrows.
+ * `turn:lanes` via Valhalla; no new data. On the turn card ([onGlass]) the lane
+ * to take is a white chip with a dark arrow at night and a route-indigo chip with
+ * a white arrow by day ([LaneOnCard]), the others quiet cells in the card's inks.
  */
 @Composable
 fun LaneStrip(
@@ -165,7 +169,7 @@ fun LaneStrip(
     cellHeight: Dp = 46.dp,
     /** False when a parent card already says the lanes, so TalkBack does not read them twice. */
     describe: Boolean = true,
-    /** On the dark turn card: the lane to take is a white chip with a dark arrow, the rest sit quiet in the card's own inks. */
+    /** On the turn card: the lane to take on its [LaneOnCard] chip, the rest sit quiet in the card's own inks. */
     onGlass: Boolean = false,
     /** Estimated from lane counts, not the router's lanes: dashed cells, a softer chip and a "≈" mark ([LaneEstimateStyle]). */
     estimated: Boolean = false,
@@ -188,11 +192,11 @@ fun LaneStrip(
         for (lane in lanes) {
             val recommended = lane.valid && !lane.closed
             val tint = when {
-                recommended -> if (onGlass) LaneOnCard.recommendedInk else recommendedInk
+                recommended -> if (onGlass) LaneOnCard.arrow(c) else recommendedInk
                 lane.closed -> if (onGlass) c.muted.copy(alpha = 0.5f) else c.turnText.copy(alpha = 0.3f)
                 else -> if (onGlass) c.muted else c.turnText.copy(alpha = 0.5f)
             }
-            val chip = if (recommended) (if (onGlass) Color.White else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)
+            val chip = if (recommended) (if (onGlass) LaneOnCard.chip(c) else c.turnText) else if (onGlass) c.inset else Color(0x1FFFFFFF)
             Box(
                 Modifier
                     .size(width = cellWidth, height = cellHeight)
