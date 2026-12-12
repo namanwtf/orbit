@@ -40,8 +40,8 @@ object TurnCardJunction {
 }
 
 /**
- * The junction picture at the bottom of the turn card, in its dark colours: the junction's other
- * roads thin and grey (fainter still when guessed rather than mapped), the road through it wider,
+ * The junction picture at the bottom of the turn card, in the card's colours ([GlassInks]: dark at
+ * night, light by day, the route in the map's route ink): the junction's other roads thin and grey (fainter still when guessed rather than mapped), the road through it wider,
  * and the way to take in the route colour with direction chevrons and a bold head. The car's dot
  * sits at the foot of the approach. Heading-up, like the arrow above it. One static canvas, drawn
  * once per fix; it comes and goes with its distance window ([TurnCardJunction]) with no motion of
@@ -49,13 +49,14 @@ object TurnCardJunction {
  */
 @Composable
 fun JunctionPicture(schematic: Schematic, description: String, modifier: Modifier = Modifier) {
-    val road = Color(0xFF3C495C)
-    val casing = Color(0xFF0B1220)
-    val route = TurnCardInk.route
+    val g = glassInk()
+    val road = g.road
+    val casing = g.roadCasing
+    val route = g.route
     Box(modifier.semantics { contentDescription = description }) {
     // Just a quiet label: the card above already carries the maneuver and its distance.
     Text(
-        TurnCardJunction.LABEL, color = GlassInk.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
+        TurnCardJunction.LABEL, color = g.muted, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold,
         maxLines = 1, modifier = Modifier.padding(start = 14.dp, top = 6.dp).clearAndSetSemantics {},
     )
     Canvas(Modifier.matchParentSize()) {
