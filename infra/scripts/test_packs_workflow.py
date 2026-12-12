@@ -154,6 +154,17 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(any(u.startswith("gradle/actions/setup-gradle@") for u in plan_uses))
         self.assertIn("exit 1", self.step("plan", "Published manifest")["run"])
         self.assertNotIn("|| echo", self.step("plan", "Published manifest")["run"])
+        # Geofabrik's index unreachable: the plan falls back to an earlier run's catalog on main.
+        names_plan = [st.get("name") for st in self.jobs["plan"]["steps"]]
+        self.assertLess(names_plan.index("World catalog"), names_plan.index("Earlier world catalog"))
+        self.assertLess(names_plan.index("Earlier world catalog"), names_plan.index("Plan"))
+        self.assertEqual(self.step("plan", "World catalog")["id"], "catalog")
+        earlier = self.step("plan", "Earlier world catalog")
+        self.assertEqual(earlier["if"], "steps.catalog.outcome != 'success'")
+        self.assertIn('head_branch == "main"', earlier["run"])
+        self.assertIn("(.regions | length) > 0", earlier["run"])
+        self.assertEqual(self.jobs["plan"]["permissions"], {"contents": "read", "actions": "read"})
+        self.assertIn("--retry-all-errors", self.step("plan", "World catalog")["run"])
         kept = self.step("plan", "Keep the shared files for the build jobs")["with"]
         self.assertEqual(kept["name"], "shared")
         self.assertIn("packages/search-core/build/libs/pack-index.jar", kept["path"])

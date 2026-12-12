@@ -1915,6 +1915,9 @@ def resolve_scope(tokens, catalog_regions, profiles, manifest, today):
         elif tok in NO_ROADS:
             problems.append(f"{tok}: left out of the catalog, it has no roads to route on "
                             f"({NO_ROADS[tok]}; NO_ROADS in world_catalog.py)")
+        elif not catalog_regions:
+            problems.append(f"{tok}: not a hand-made region, and the world catalog is not available "
+                            f"(Geofabrik's index could not be read), so catalog regions cannot be planned")
         else:
             problems.append(f"unknown region '{tok}'")
     return picked, problems
