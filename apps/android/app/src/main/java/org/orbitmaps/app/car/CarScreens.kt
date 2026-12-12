@@ -171,6 +171,19 @@ class SearchScreen(private val env: CarEnv) : Screen(env.car), SearchTemplate.Se
 
 /** The offline routes to a place on the map and in a list; Start begins guidance. */
 class RoutePreviewScreen(private val env: CarEnv, private val destination: CarDestination) : Screen(env.car) {
+    /** An alternative is traced on the phone once chosen (nav/ChosenRoute): the map then draws its bridges and tunnels. */
+    private fun traceChosen(info: org.orbitmaps.app.nav.RouteInfo) {
+        if (!org.orbitmaps.app.lanes.RouteExtras.isPending(info.route)) return
+        env.scope.launch {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { org.orbitmaps.app.nav.ChosenRoute.traced(info) } ?: return@launch
+            val shown = routes ?: return@launch
+            val swapped = org.orbitmaps.app.nav.ChosenRoute.swap(shown.routes, fresh) ?: return@launch
+            routes = CarRoutes(swapped, shown.tags)
+            val preview = env.mode.value as? CarMapMode.Preview
+            if (preview != null && preview.routes === shown.routes) env.setMode(preview.copy(routes = swapped))
+        }
+    }
+
     private var routes: CarRoutes? = null
     private var selected = 0
     private var failure: String? = null
@@ -236,6 +249,7 @@ class RoutePreviewScreen(private val env: CarEnv, private val destination: CarDe
         list.setSelectedIndex(selected.coerceIn(0, r.routes.size - 1)).setOnSelectedListener { index ->
             selected = index
             env.setMode(CarMapMode.Preview(r.routes, index, destination.position))
+            r.routes.getOrNull(index)?.let(::traceChosen)
         }
         return base
             .setItemList(list.build())

@@ -173,6 +173,8 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
             app.trips.beginDetached(info.mode, s.simulate, destination.orEmpty(), org.orbitmaps.app.trip.TripKeeper.engineSteps(engine.state, engine.route, info.mode))
         }
         scope.launch {
+            // Started on an alternative whose trace has not landed yet: it first (the lanes and junctions read it).
+            withContext(Dispatchers.IO) { org.orbitmaps.app.lanes.RouteExtras.complete(info.route) }
             // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
             val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)
             val built = withContext(Dispatchers.Default) {

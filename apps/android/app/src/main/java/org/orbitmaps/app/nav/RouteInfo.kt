@@ -49,38 +49,49 @@ data class SpeedRun(val start: Double, val end: Double, val kmh: Double, val fix
 /**
  * What the UI needs from a Ferrostar route, computed once per route.
  * [mode] is the travel mode it was routed for (and is kept across reroutes).
+ *
+ * The parts read from the route's on-device trace ([RouteExtras]: [levels] and the map data
+ * drawn on them, [roadAt]) follow the extras the route has when they are first read. An
+ * alternative is traced only once it is chosen (routing/OfflineRouteProvider); when its trace
+ * lands, [extrasChanged] says so and [withNewExtras] builds the model again on it, reusing
+ * everything that does not depend on the trace.
  */
-class RouteInfo(
+class RouteInfo private constructor(
     val route: Route,
     val index: Int,
-    val mode: TravelMode = TravelMode.DEFAULT,
+    val mode: TravelMode,
     /** The stops this route was asked to pass, in order, before its destination (none for a plain trip). */
-    val stops: List<LngLat> = emptyList(),
+    val stops: List<LngLat>,
+    /** The same route's model from before its extras changed ([withNewExtras]): what does not depend on them is its. */
+    same: RouteInfo?,
 ) {
-    val line: List<LngLat> = route.geometry.map { LngLat(it.lng, it.lat) }
-    val cum: DoubleArray = cumulative(line)
+    constructor(route: Route, index: Int, mode: TravelMode = TravelMode.DEFAULT, stops: List<LngLat> = emptyList()) :
+        this(route, index, mode, stops, null)
+
+    val line: List<LngLat> = same?.line ?: route.geometry.map { LngLat(it.lng, it.lat) }
+    val cum: DoubleArray = same?.cum ?: cumulative(line)
     /** Ferrostar's (Valhalla's) route length: the metres of its progress, remaining distance and step distances. */
-    val length: Double = route.distance.takeIf { it > 0 } ?: cum.lastOrNull() ?: 0.0
+    val length: Double = same?.length ?: (route.distance.takeIf { it > 0 } ?: cum.lastOrNull() ?: 0.0)
 
     /**
      * Length of [line] in its own metres ([cum]): the units of `HudState.travelled`, the
      * camera, route snapping and the road features along the route. Within a fraction of
      * a percent of [length], but not equal to it (Valhalla rounds, the geometry is a polyline).
      */
-    val lineLength: Double = cum.lastOrNull()?.takeIf { it > 0 } ?: length
+    val lineLength: Double = same?.lineLength ?: (cum.lastOrNull()?.takeIf { it > 0 } ?: length)
 
     /** Metres of Ferrostar's progress along the route (as [length]) in [line]'s metres. */
     fun toLineMetres(routeM: Double): Double = if (length > 0) routeM * lineLength / length else routeM
 
     /** Metres along [line] in Ferrostar's metres (as [length]: speed runs, distances remaining). */
     fun toRouteMetres(lineM: Double): Double = if (lineLength > 0) lineM * length / lineLength else lineM
-    val duration: Double = route.steps.sumOf { it.duration }
+    val duration: Double = same?.duration ?: route.steps.sumOf { it.duration }
 
     /** Sharp bends before the maneuvers ([RouteBends]), found here, once per route, so a fix only looks them up. */
-    val bends: RouteBends = RouteBends.of(route)
+    val bends: RouteBends = same?.bends ?: RouteBends.of(route)
 
     /** Traffic keeps left on this route (the first step that says), null when no step does: which side oncoming traffic is on. */
-    val leftHandTraffic: Boolean? = route.steps.firstNotNullOfOrNull { it.drivingSide }?.let { it == DrivingSide.LEFT }
+    val leftHandTraffic: Boolean? = if (same != null) same.leftHandTraffic else route.steps.firstNotNullOfOrNull { it.drivingSide }?.let { it == DrivingSide.LEFT }
     /**
      * Speed runs (merged by color) bottom→top for the trip rail and the route line. On foot and by bike
      * one plain run: the annotation speeds are the walking or cycling pace, which would read as a jam.
@@ -91,7 +102,10 @@ class RouteInfo(
     private val pieces: List<SpeedRun>
 
     init {
-        if (mode.colorsBySpeed) {
+        if (same != null) {
+            pieces = same.pieces
+            runs = same.runs
+        } else if (mode.colorsBySpeed) {
             pieces = speedPieces(route, length)
             runs = mergeRuns(pieces)
         } else {
@@ -100,18 +114,21 @@ class RouteInfo(
         }
     }
 
-    /**
-     * Where the route runs on a motorway or expressway (highway panel), in
-     * [line]'s metres. Built on first use, once per route; empty on foot and
-     * by bike.
-     */
-    val highway: HighwayProfile by lazy {
+    /** Builds [highway] (shared with the model built again on new extras: it does not depend on them). */
+    private val highwayBuild: Lazy<HighwayProfile> = same?.highwayBuild ?: lazy {
         if (pieces.isEmpty()) {
             HighwayProfile.EMPTY
         } else {
             HighwayProfile.build(pieces.map { SpeedPiece(toLineMetres(it.start), toLineMetres(it.end), it.kmh) }, exits().map(::toLineMetres))
         }
     }
+
+    /**
+     * Where the route runs on a motorway or expressway (highway panel), in
+     * [line]'s metres. Built on first use, once per route; empty on foot and
+     * by bike.
+     */
+    val highway: HighwayProfile by highwayBuild
 
     /** Ferrostar metres of the maneuvers that leave the road the route is on (HighwayProfile.LEAVES). */
     private fun exits(): List<Double> {
@@ -135,10 +152,45 @@ class RouteInfo(
      * on-device trace found ([RouteExtras.brunnels]); one raised run (drawn
      * over everything, as before) when they are not known.
      */
-    val levels: List<LevelRun> by lazy { RouteLevels.runs(RouteExtras.of(route)?.brunnels, cum) }
+    val levels: List<LevelRun> by lazy {
+        val extras = RouteExtras.of(route)
+        levelsFrom = extras
+        RouteLevels.runs(extras?.brunnels, cum)
+    }
 
-    /** The roads along the route from its on-device trace, when it matched [line] point for point. */
-    private val roads: RoadRuns? by lazy { RouteExtras.of(route)?.roads?.takeIf { it.lastIndex == line.size - 1 } }
+    /** The extras [levels] were read from ([UNREAD] until then). */
+    @Volatile
+    private var levelsFrom: Any? = UNREAD
+
+    /**
+     * The route's extras are not the ones [levels] (and the map data drawn on them) were read
+     * from: its trace has landed since (an alternative traced once chosen). [withNewExtras]
+     * builds the model on them.
+     */
+    fun extrasChanged(): Boolean {
+        val from = levelsFrom
+        return from !== UNREAD && from !== RouteExtras.of(route)
+    }
+
+    /**
+     * This route's model on the extras it has now: the levels, the map data drawn on them and
+     * the roads are read again; the line, its metres, speed runs, motorway profile, colours,
+     * bends and the rest are this one's. Blocking CPU work for the map data: off the main thread
+     * (nav/RoutePrep.refreshed).
+     */
+    fun withNewExtras(): RouteInfo {
+        // Built now, so the new model takes them as they are and keeps no hold on this one.
+        highway
+        colorStops
+        return RouteInfo(route, index, mode, stops, this)
+    }
+
+    /**
+     * The roads along the route from its on-device trace, when it matched [line] point for point.
+     * Read each time (one look-up), so the estimated limit follows a trace that lands after the
+     * route was built.
+     */
+    private val roads: RoadRuns? get() = RouteExtras.of(route)?.roads?.takeIf { it.lastIndex == line.size - 1 }
 
     /**
      * The road (Valhalla's class, use and road density) [lineM] metres along
@@ -151,13 +203,16 @@ class RouteInfo(
         return r.at(RoadRuns.segmentAt(cum, lineM))
     }
 
+    /** Builds [colorStops] (shared, as [highwayBuild]). */
+    private val colorStopsBuild: Lazy<List<RouteLevels.ColorStop>> = same?.colorStopsBuild ?: lazy { RouteLevels.colorStops(runs, length) }
+
     /**
      * The route's speed colours as gradient stops along [line] (0…1, as the
      * map's `line-progress`): the whole line's line gradient
      * (map/MapController) and its coloured pieces ([levelsGeoJson]) use the
      * same stops, so a bridge drawn over the whole line has its colours.
      */
-    val colorStops: List<RouteLevels.ColorStop> by lazy { RouteLevels.colorStops(runs, length) }
+    val colorStops: List<RouteLevels.ColorStop> by colorStopsBuild
 
     /** The speed colour (0xRRGGBB) [m] metres along [line]. */
     private fun colorAtLine(m: Double): Int = RouteLevels.colorAt(colorStops, if (lineLength > 0) m / lineLength else 0.0)
@@ -189,7 +244,7 @@ class RouteInfo(
     val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }
 
     /** Main roads of the route, for the options card ("via A10, S100"). */
-    val via: String = route.steps
+    val via: String = same?.via ?: route.steps
         .filter { it.distance > 800 && !it.roadName.isNullOrBlank() }
         .sortedByDescending { it.distance }
         .mapNotNull { it.roadName }
@@ -198,6 +253,9 @@ class RouteInfo(
         .joinToString(", ")
 
     companion object {
+        /** [levelsFrom] before [levels] is read. */
+        private val UNREAD = Any()
+
         /** One run over the whole route at its average speed, in [SpeedRun.PLAIN]. */
         fun plainRun(length: Double, duration: Double): List<SpeedRun> =
             if (length <= 0) emptyList() else listOf(SpeedRun(0.0, length, if (duration > 0) length / duration * 3.6 else 5.0, SpeedRun.PLAIN))

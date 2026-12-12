@@ -9,7 +9,9 @@ import org.orbitmaps.app.ui.RouteStats
 
 class RoutePrepTest {
     private fun built(info: RouteInfo, property: String): Boolean {
-        val f = RouteInfo::class.java.getDeclaredField("$property\$delegate").apply { isAccessible = true }
+        // A part shared with the model rebuilt on new extras keeps its Lazy in "<name>Build" (RouteInfo.withNewExtras).
+        val fields = RouteInfo::class.java.declaredFields.associateBy { it.name }
+        val f = (fields["$property\$delegate"] ?: fields.getValue("${property}Build")).apply { isAccessible = true }
         return (f.get(info) as Lazy<*>).isInitialized()
     }
 

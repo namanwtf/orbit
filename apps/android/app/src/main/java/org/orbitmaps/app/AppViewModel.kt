@@ -2414,11 +2414,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-        _routing.update { if (it.routes === routes) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
+        _routing.update { if (org.orbitmaps.app.nav.ChosenRoute.sameRoutes(it.routes, routes)) it.copy(stats = stats, tags = ModeTags.tags(it.choice.mode, stats)) else it }
     }
 
     fun selectRoute(i: Int) {
         _routing.update { if (i in it.routes.indices) it.copy(selected = i) else it }
+        // An alternative is traced on the phone once chosen: its bridges and tunnels fill in on the map a moment later.
+        _routing.value.routes.getOrNull(i)?.takeIf { org.orbitmaps.app.lanes.RouteExtras.isPending(it.route) }?.let { info ->
+            viewModelScope.launch { traceChosen(info) }
+        }
+    }
+
+    /**
+     * Runs [info]'s on-device trace if it is an alternative not traced yet (nav/ChosenRoute) and puts the
+     * option built on it in place, on the route sheet and in a trip started on it meanwhile.
+     */
+    private suspend fun traceChosen(info: RouteInfo) {
+        val fresh = withContext(Dispatchers.IO) { org.orbitmaps.app.nav.ChosenRoute.traced(info) } ?: return
+        _routing.update { r -> org.orbitmaps.app.nav.ChosenRoute.swap(r.routes, fresh)?.let { r.copy(routes = it) } ?: r }
+        _nav.update { n -> if (n.route === info) n.copy(route = fresh) else n }
     }
 
     fun startNavigation(simulate: Boolean) = startTrip(simulate, continuing = null)
@@ -2481,6 +2495,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateBrowseLocation()
         clearRouteSetup()
         routeSetupJob = viewModelScope.launch {
+            // Started on an alternative whose trace has not landed yet: it first (lanes, limits, junctions read it).
+            traceChosen(info)
             val feats = roadFeatures()
             // Off the main thread: with traffic signals a city pack has thousands of rows.
             val matched = withContext(Dispatchers.Default) { feats.matchRoute(info.line, info.leftHandTraffic) }

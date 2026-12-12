@@ -193,7 +193,8 @@ data class StepExtras(
  * (on-device routes, and the online fallback outside downloaded regions);
  * with Routing → Always online Ferrostar fetches the route itself and only
  * its own model is there. [laneCounts] is on-device only: one Valhalla
- * `trace_attributes` call over the pack's tiles per route, no network.
+ * `trace_attributes` call over the pack's tiles per route, no network: the
+ * first route's at once, an alternative's when it is chosen ([complete]).
  */
 class RouteExtras(
     /** Steps of every leg, in Ferrostar's order (one per Ferrostar step). */
@@ -210,6 +211,30 @@ class RouteExtras(
     /** Lane counts where the route meets other ways out (on-device only, from the same trace); null when unknown. */
     val junctions: JunctionLaneCounts? = null,
 ) {
+    /**
+     * The on-device trace of this route that has not run yet ([tracedLater]): an alternative
+     * is traced only once it is chosen ([complete]), so the route sheet shows without waiting
+     * for traces of routes nobody picks.
+     */
+    @Volatile
+    private var later: Later? = null
+
+    /** The trace of this route is still to run ([complete]); its lane counts, bridges, roads and junctions are not known yet. */
+    val tracePending: Boolean get() = later != null
+
+    /** These extras, with the route's trace left to [trace] until the route is chosen ([complete]). */
+    fun tracedLater(trace: (check: () -> Unit) -> RouteExtras): RouteExtras =
+        RouteExtras(steps, country, geometry, laneCounts, brunnels, roads, junctions).also { it.later = Later(trace) }
+
+    /** A trace left for later: run once, by whoever asks first; a second caller waits for it and gets the same answer. */
+    private class Later(private val trace: (check: () -> Unit) -> RouteExtras) {
+        private var result: RouteExtras? = null
+
+        /** A request that stopped wanting it ([check] throws) leaves it to run another time. */
+        @Synchronized
+        fun run(check: () -> Unit): RouteExtras = result ?: trace(check).also { result = it }
+    }
+
     fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions)
 
     /** The lane counts, the bridges and tunnels, the roads and the junctions of one `trace_attributes` answer. */
@@ -502,5 +527,23 @@ class RouteExtras(
 
         /** The extras of [route], when its answer went through Orbit's route provider. */
         fun of(route: Route): RouteExtras? = synchronized(byRoute) { byRoute[route] }
+
+        /** [route]'s trace is still to run ([complete]). */
+        fun isPending(route: Route): Boolean = of(route)?.tracePending == true
+
+        /**
+         * Runs [route]'s trace left for later ([tracedLater]), once, and remembers the traced
+         * extras in place of the untraced ones; false when it has none to run (traced already,
+         * an online route, a walk). Blocking (one engine call and its readings): never on the
+         * main thread. [check] throws when the caller no longer wants it; the trace then stays
+         * to run another time.
+         */
+        fun complete(route: Route, check: () -> Unit = {}): Boolean {
+            val untraced = of(route) ?: return false
+            val later = untraced.later ?: return false
+            val traced = later.run(check)
+            synchronized(byRoute) { if (byRoute[route] === untraced) byRoute[route] = traced }
+            return true
+        }
     }
 }
