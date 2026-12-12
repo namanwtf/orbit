@@ -1290,14 +1290,26 @@ the ground, so a road on a flyover cannot itself be raised; only a
    `class` (OpenMapTiles' class), `level` and `ramp`, one MultiPolygon per
    set of attributes and tile. Nothing else changes; the metadata gets the
    layer in `vector_layers` and `orbit_flyover_decks` (counts, settings).
+4. Since version 2, pillars: under the decks of a bridge 100 m or longer, a
+   2 m square post every 30 m where the deck is at full height (not on a
+   ramp, not within 6 m of a piece's end), in a layer of their own,
+   `flyover_pillar` (attributes `class` and `level` of the deck they
+   carry), so an older app, whose style extrudes every `flyover_deck`
+   feature as a deck, never draws a post as a floating slab.
 
 The style (`flyover-deck` in `apps/web/src/map/style.ts`, native export only)
-extrudes the decks from zoom 15: top at `level` × 5.5 m × `ramp`/10, a 1.5 m
-slab under it, rising from flat at zoom 15 to full height at 16 like the
-buildings, in the bridge casing's colour with the light shading the sides.
-Heights are in the style, not the tiles: they can be tuned without a
-rebuild. A pack built before this has no `flyover_deck` layer and draws
-exactly as before. `MAP_FLYOVER_DECKS` and the rules' version are part of
+extrudes the decks from zoom 14: top 9 m up on a motorway, trunk or primary
+road and 7 m on a smaller one, 5.5 m more per `level` above 1, times
+`ramp`/10, a 2.5 m slab under it; one and a half times as tall at zoom 15
+and true height from 17, so a deck reads as raised zoomed out; a step
+lighter than the road by night and darker by day, 0.85 opaque, the light
+shading the sides. Under it `flyover-deck-shadow` (a fill, offset on the
+screen like the buildings' light) and `flyover-pillar` (from zoom 15, up to
+the deck's underside). Heights are in the style, not the tiles: they can be
+tuned without a rebuild (the app mirrors the formula in
+`map/DeckHeight.kt`, tested against the exported style). A pack built before
+the decks has no `flyover_deck` layer and draws exactly as before; one built
+before version 2 has no pillars and draws the decks and their shadow. `MAP_FLYOVER_DECKS` and the rules' version are part of
 the map options, so `BUILD=auto` rebuilds every map once.
 
 **Measured** (2026-12-08; the published maps of 2026-12-07 with the decks of
@@ -1310,6 +1322,9 @@ the local OSM clips of 2026-11-28 added; MB = 10⁶ bytes):
 
 `add` takes 1.5 s on Delhi NCR. The other regions were not measured (no OSM
 clip at hand); by these two, about +0.3 to +1 % of a map.
+
+Pillars (version 2, 2026-12-12, the same clips): Delhi NCR 17,740 pillars,
++99.3 kB on the map, `add` 1.8 s in all; Amsterdam 741 pillars, +6.1 kB.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

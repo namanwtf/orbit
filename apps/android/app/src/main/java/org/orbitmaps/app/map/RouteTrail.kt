@@ -40,8 +40,8 @@ class TrailCell(
  * see-through line ahead of the car's cell is its own stretches and the car's cell is drawn from
  * here, from the car on, in the stretches' colours.
  *
- * A tunnel is one cell up to [TUNNEL_CELL_M], so the grey's dashes start where the dashed tunnel
- * route's do and lie on them. Pure Kotlin, unit-tested.
+ * A tunnel is one cell up to [TUNNEL_CELL_M]: its grey starts and ends with the tunnel route's
+ * own stretch. Pure Kotlin, unit-tested.
  */
 class RouteTrail(val cells: List<TrailCell>) {
     private val starts = DoubleArray(cells.size) { cells[it].start }

@@ -13,6 +13,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Changed
+- 3D map: flyovers now stand up at a believable height (about three floors on a main road) with a soft shadow below, and pillars once your map is updated. While you drive over one, the route and the car ride up on the deck. A route under a bridge or through an underpass stays one continuous, dimmed line instead of zebra-like stripes, with the deck drawn over it. Buildings look calmer: those without a known height are lower, all are slightly see-through, and taller ones are lighter in colour. All of it stays off with 3D buildings off and in battery saver. (2026-12-12)
 - Navigation: the turn card at the top is less see-through at night. The route and roads behind it had been running right behind the arrow and the road name; now they show only faintly. The junction picture sits on nearly solid glass, so map roads no longer look like part of the drawing. By day and in battery saver the card is unchanged apart from the junction picture's backing. (2026-12-12)
 - Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
 

@@ -179,7 +179,7 @@ class RouteLevelsStyleTest {
         assertEquals(cum[8] - cum[5], covered(drawn(OrbitStyle.ROUTE_BRIDGE, bridge)), 0.5)
         assertEquals(1, drawn(OrbitStyle.ROUTE_BRIDGE_CASING, bridge).size)
         assertEquals(1, drawn(OrbitStyle.ROUTE_RAISED_SHADOW, bridge).size)
-        // A tunnel: no whole line (it would cross over the roads above the tunnel); dashed under the roads.
+        // A tunnel: no whole line (it would cross over the roads above the tunnel); dimmed under the roads.
         assertTrue(drawn(OrbitStyle.ROUTE, tunnel).isEmpty())
         assertEquals(cum[14] - cum[12], covered(drawn(OrbitStyle.ROUTE_TUNNEL, tunnel)), 0.5)
         assertEquals(cum.last() - (cum[14] - cum[12]) - (cum[8] - cum[5]), covered(drawn(OrbitStyle.ROUTE_PIECES, tunnel)), 0.5)
@@ -214,10 +214,14 @@ class RouteLevelsStyleTest {
         assertEquals(width("${OrbitStyle.ROUTE}-casing"), width(OrbitStyle.ROUTE_BRIDGE_CASING))
         assertEquals(width(OrbitStyle.ROUTE), width(OrbitStyle.ROUTE_BRIDGE))
         assertEquals(width(OrbitStyle.ROUTE), width(OrbitStyle.ROUTE_PIECES))
-        // Pieces carry their own speed colour; the tunnel is dashed and see-through.
+        // Pieces carry their own speed colour; the tunnel is one continuous, dimmed line (dashes drew a
+        // ladder of stripes on the tilted map that read as a zebra crossing, not as passing beneath).
         assertEquals("""["get","c"]""", style.getValue(OrbitStyle.ROUTE_BRIDGE).getJSONObject("paint").getJSONArray("line-color").toString())
         val tunnel = style.getValue(OrbitStyle.ROUTE_TUNNEL).getJSONObject("paint")
-        assertTrue(tunnel.has("line-dasharray") && tunnel.getDouble("line-opacity") < 1.0)
+        assertEquals(OrbitStyle.TUNNEL_OPACITY, tunnel.getDouble("line-opacity"), 0.0)
+        assertTrue(OrbitStyle.TUNNEL_OPACITY in 0.4..0.7)
+        // No route layer is dashed, on any level.
+        for ((id, layer) in style) if (id.startsWith(OrbitStyle.ROUTE)) assertFalse(id, layer.optJSONObject("paint")?.has("line-dasharray") == true)
         assertTrue(style.getValue(OrbitStyle.ROUTE_TUNNEL_CASING).getJSONObject("paint").getDouble("line-opacity") < 1.0)
     }
 

@@ -6,11 +6,11 @@
  "light": {
   "anchor": "viewport",
   "color": "#ffffff",
-  "intensity": 0.3,
+  "intensity": 0.4,
   "position": [
    1.15,
    210,
-   30
+   40
   ]
  },
  "sources": {
@@ -1967,11 +1967,206 @@
    }
   },
   {
+   "id": "flyover-deck-shadow",
+   "type": "fill",
+   "source": "omt",
+   "source-layer": "flyover_deck",
+   "minzoom": 14,
+   "paint": {
+    "fill-color": "#121826",
+    "fill-opacity": 0.5,
+    "fill-antialias": true,
+    "fill-translate": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     [
+      "literal",
+      [
+       1,
+       2
+      ]
+     ],
+     15,
+     [
+      "literal",
+      [
+       2,
+       4
+      ]
+     ],
+     17,
+     [
+      "literal",
+      [
+       4,
+       9
+      ]
+     ],
+     18,
+     [
+      "literal",
+      [
+       6,
+       13
+      ]
+     ]
+    ],
+    "fill-translate-anchor": "viewport"
+   }
+  },
+  {
+   "id": "flyover-pillar",
+   "type": "fill-extrusion",
+   "source": "omt",
+   "source-layer": "flyover_pillar",
+   "minzoom": 15,
+   "paint": {
+    "fill-extrusion-color": "#1b2232",
+    "fill-extrusion-height": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     14,
+     0,
+     15,
+     [
+      "max",
+      0,
+      [
+       "-",
+       [
+        "*",
+        1.5,
+        [
+         "*",
+         [
+          "+",
+          [
+           "match",
+           [
+            "get",
+            "class"
+           ],
+           [
+            "motorway",
+            "trunk",
+            "primary"
+           ],
+           9,
+           7
+          ],
+          [
+           "*",
+           5.5,
+           [
+            "-",
+            [
+             "coalesce",
+             [
+              "get",
+              "level"
+             ],
+             1
+            ],
+            1
+           ]
+          ]
+         ],
+         [
+          "/",
+          [
+           "coalesce",
+           [
+            "get",
+            "ramp"
+           ],
+           10
+          ],
+          10
+         ]
+        ]
+       ],
+       2.5
+      ]
+     ],
+     17,
+     [
+      "max",
+      0,
+      [
+       "-",
+       [
+        "*",
+        [
+         "+",
+         [
+          "match",
+          [
+           "get",
+           "class"
+          ],
+          [
+           "motorway",
+           "trunk",
+           "primary"
+          ],
+          9,
+          7
+         ],
+         [
+          "*",
+          5.5,
+          [
+           "-",
+           [
+            "coalesce",
+            [
+             "get",
+             "level"
+            ],
+            1
+           ],
+           1
+          ]
+         ]
+        ],
+        [
+         "/",
+         [
+          "coalesce",
+          [
+           "get",
+           "ramp"
+          ],
+          10
+         ],
+         10
+        ]
+       ],
+       2.5
+      ]
+     ]
+    ],
+    "fill-extrusion-base": 0,
+    "fill-extrusion-vertical-gradient": true
+   }
+  },
+  {
    "id": "flyover-deck",
    "type": "fill-extrusion",
    "source": "omt",
    "source-layer": "flyover_deck",
-   "minzoom": 15,
+   "minzoom": 14,
    "paint": {
     "fill-extrusion-color": [
      "match",
@@ -1983,8 +2178,8 @@
       "motorway",
       "trunk"
      ],
-     "#4b5d86",
-     "#3e4b66"
+     "#7686b0",
+     "#66759b"
     ],
     "fill-extrusion-height": [
      "interpolate",
@@ -1994,19 +2189,96 @@
      [
       "zoom"
      ],
-     15,
+     14,
      0,
-     16,
+     15,
      [
       "*",
-      5.5,
+      1.5,
       [
-       "coalesce",
+       "*",
        [
-        "get",
-        "level"
+        "+",
+        [
+         "match",
+         [
+          "get",
+          "class"
+         ],
+         [
+          "motorway",
+          "trunk",
+          "primary"
+         ],
+         9,
+         7
+        ],
+        [
+         "*",
+         5.5,
+         [
+          "-",
+          [
+           "coalesce",
+           [
+            "get",
+            "level"
+           ],
+           1
+          ],
+          1
+         ]
+        ]
        ],
-       1
+       [
+        "/",
+        [
+         "coalesce",
+         [
+          "get",
+          "ramp"
+         ],
+         10
+        ],
+        10
+       ]
+      ]
+     ],
+     17,
+     [
+      "*",
+      [
+       "+",
+       [
+        "match",
+        [
+         "get",
+         "class"
+        ],
+        [
+         "motorway",
+         "trunk",
+         "primary"
+        ],
+        9,
+        7
+       ],
+       [
+        "*",
+        5.5,
+        [
+         "-",
+         [
+          "coalesce",
+          [
+           "get",
+           "level"
+          ],
+          1
+         ],
+         1
+        ]
+       ]
       ],
       [
        "/",
@@ -2030,9 +2302,9 @@
      [
       "zoom"
      ],
-     15,
+     14,
      0,
-     16,
+     15,
      [
       "max",
       0,
@@ -2040,14 +2312,99 @@
        "-",
        [
         "*",
-        5.5,
+        1.5,
         [
-         "coalesce",
+         "*",
          [
-          "get",
-          "level"
+          "+",
+          [
+           "match",
+           [
+            "get",
+            "class"
+           ],
+           [
+            "motorway",
+            "trunk",
+            "primary"
+           ],
+           9,
+           7
+          ],
+          [
+           "*",
+           5.5,
+           [
+            "-",
+            [
+             "coalesce",
+             [
+              "get",
+              "level"
+             ],
+             1
+            ],
+            1
+           ]
+          ]
          ],
-         1
+         [
+          "/",
+          [
+           "coalesce",
+           [
+            "get",
+            "ramp"
+           ],
+           10
+          ],
+          10
+         ]
+        ]
+       ],
+       2.5
+      ]
+     ],
+     17,
+     [
+      "max",
+      0,
+      [
+       "-",
+       [
+        "*",
+        [
+         "+",
+         [
+          "match",
+          [
+           "get",
+           "class"
+          ],
+          [
+           "motorway",
+           "trunk",
+           "primary"
+          ],
+          9,
+          7
+         ],
+         [
+          "*",
+          5.5,
+          [
+           "-",
+           [
+            "coalesce",
+            [
+             "get",
+             "level"
+            ],
+            1
+           ],
+           1
+          ]
+         ]
         ],
         [
          "/",
@@ -2062,10 +2419,11 @@
          10
         ]
        ],
-       1.5
+       2.5
       ]
      ]
     ],
+    "fill-extrusion-opacity": 0.85,
     "fill-extrusion-vertical-gradient": true
    }
   },
@@ -2084,7 +2442,38 @@
     true
    ],
    "paint": {
-    "fill-extrusion-color": "#1b2333",
+    "fill-extrusion-color": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "case",
+      [
+       "==",
+       [
+        "get",
+        "render_height"
+       ],
+       5
+      ],
+      4,
+      [
+       "coalesce",
+       [
+        "get",
+        "render_height"
+       ],
+       4
+      ]
+     ],
+     4,
+     "#171e2c",
+     15,
+     "#1b2333",
+     40,
+     "#2e3a52"
+    ],
     "fill-extrusion-height": [
      "interpolate",
      [
@@ -2106,14 +2495,14 @@
        ],
        5
       ],
-      10,
+      4,
       [
        "coalesce",
        [
         "get",
         "render_height"
        ],
-       10
+       4
       ]
      ]
     ],
@@ -2137,7 +2526,7 @@
       0
      ]
     ],
-    "fill-extrusion-opacity": 0.9,
+    "fill-extrusion-opacity": 0.82,
     "fill-extrusion-vertical-gradient": true
    }
   },
@@ -4710,6 +5099,8 @@
    "building": "#172230",
    "buildingOutline": "#243247",
    "building3d": "#1b2333",
+   "building3dLow": "#171e2c",
+   "building3dTall": "#2e3a52",
    "residential": "#121a27",
    "rail": "#2a3346",
    "path": "#2b3547",
@@ -4724,8 +5115,11 @@
    "bridgeHighwayCase": "#4b5d86",
    "bridgeShadow": "#000000",
    "bridgeShadowOpacity": 0.55,
-   "deckHighway": "#4b5d86",
-   "deckMajor": "#3e4b66",
+   "deckHighway": "#7686b0",
+   "deckMajor": "#66759b",
+   "deckPillar": "#1b2232",
+   "deckShadow": "#121826",
+   "deckShadowOpacity": 0.5,
    "label": "#98a4ba",
    "labelStrong": "#d3dcec",
    "halo": "#0a0e17",

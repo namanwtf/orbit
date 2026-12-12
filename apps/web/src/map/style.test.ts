@@ -12,10 +12,18 @@ import {
   BRIDGE_SHADOW_LAYER,
   BUILDING_3D_LAYER,
   BUILDING_LAYER,
+  BUILDING_3D_OPACITY,
+  BUILDING_DEFAULT_HEIGHT,
   DECK_M_PER_LEVEL,
+  DECK_OPACITY,
   DECK_THICKNESS_M,
+  DECK_TOP_HIGH_M,
+  DECK_TOP_LOW_M,
   FLYOVER_DECK_LAYER,
+  FLYOVER_DECK_SHADOW_LAYER,
   FLYOVER_DECK_SOURCE_LAYER,
+  FLYOVER_PILLAR_LAYER,
+  FLYOVER_PILLAR_SOURCE_LAYER,
   PEAK_LAYER,
   FIRST_LABEL_LAYER,
   MINOR_POI_TIER,
@@ -160,7 +168,7 @@ describe('map style', () => {
       const style = navStyle(true, theme, undefined, NATIVE_STYLE_OPTIONS);
       const ids = style.layers.map((l) => l.id);
       const extrusions = style.layers.filter((l) => l.type === 'fill-extrusion');
-      expect(extrusions.map((l) => l.id)).toEqual([FLYOVER_DECK_LAYER, BUILDING_3D_LAYER]);
+      expect(extrusions.map((l) => l.id)).toEqual([FLYOVER_PILLAR_LAYER, FLYOVER_DECK_LAYER, BUILDING_3D_LAYER]);
       const b3d = byId(style, BUILDING_3D_LAYER) as FillExtrusionLayerSpecification;
       expect(b3d.minzoom).toBe(15);
       expect(b3d.layout?.visibility ?? 'visible').toBe('visible');
@@ -171,9 +179,13 @@ describe('map style', () => {
       expect(ids.indexOf(BUILDING_3D_LAYER)).toBeLessThan(style.layers.findIndex((l) => l.type === 'symbol'));
       expect(ids.indexOf(BUILDING_3D_LAYER)).toBeLessThan(ids.indexOf(FIRST_LABEL_LAYER));
       const paint = b3d.paint as Record<string, unknown>;
-      expect(paint['fill-extrusion-color']).toBe(PALETTES[theme].building3d);
       expect(paint['fill-extrusion-vertical-gradient']).toBe(true);
-      // Heights rise from flat at zoom 15 to render_height at 16 (10 m where a source has none or OpenMapTiles' 5 m default).
+      // A little see-through: soft massing, the streets behind show faintly.
+      expect(paint['fill-extrusion-opacity']).toBe(BUILDING_3D_OPACITY);
+      expect(BUILDING_3D_OPACITY).toBeGreaterThanOrEqual(0.6);
+      expect(BUILDING_3D_OPACITY).toBeLessThanOrEqual(0.85);
+      // Heights rise from flat at zoom 15 to render_height at 16 (a low 4 m block where a source has
+      // none or OpenMapTiles' 5 m default: no block of unknown height stands as a tall cube).
       const height = createExpression(paint['fill-extrusion-height'], 'height');
       const base = createExpression(paint['fill-extrusion-base'], 'base');
       if (height.result !== 'success' || base.result !== 'success') throw new Error('bad height expression');
@@ -182,9 +194,30 @@ describe('map style', () => {
       expect(height.value.evaluate({ zoom: 15 }, tall)).toBe(0);
       expect(height.value.evaluate({ zoom: 15.5 }, tall)).toBeCloseTo(20);
       expect(height.value.evaluate({ zoom: 16 }, tall)).toBe(40);
-      expect(height.value.evaluate({ zoom: 17 }, bare)).toBe(10);
+      expect(BUILDING_DEFAULT_HEIGHT).toBe(4);
+      expect(height.value.evaluate({ zoom: 17 }, bare)).toBe(BUILDING_DEFAULT_HEIGHT);
       const untagged = { type: 3 as const, properties: { render_height: 5, render_min_height: 0 }, geometry: [] };
-      expect(height.value.evaluate({ zoom: 16 }, untagged)).toBe(10);
+      expect(height.value.evaluate({ zoom: 16 }, untagged)).toBe(BUILDING_DEFAULT_HEIGHT);
+      // Every building still draws (none is filtered out for its height), even a flat one.
+      expect(height.value.evaluate({ zoom: 16 }, { ...bare, properties: { render_height: 0 } })).toBe(0);
+      // Coloured by height: low blocks a shade into the ground, the theme's colour at 15 m, tall ones lighter.
+      const P = PALETTES[theme];
+      const colour = paint['fill-extrusion-color'] as unknown[];
+      expect(colour.slice(0, 2)).toEqual(['interpolate', ['linear']]);
+      expect(colour.slice(3)).toEqual([BUILDING_DEFAULT_HEIGHT, P.building3dLow, 15, P.building3d, 40, P.building3dTall]);
+      // Its input is the building's height as drawn (an unknown height reads as the low default).
+      const by = createExpression(colour[2], 'height');
+      if (by.result !== 'success') throw new Error('bad colour input');
+      expect(by.value.evaluate({ zoom: 16 }, bare)).toBe(BUILDING_DEFAULT_HEIGHT);
+      expect(by.value.evaluate({ zoom: 16 }, untagged)).toBe(BUILDING_DEFAULT_HEIGHT);
+      expect(by.value.evaluate({ zoom: 16 }, tall)).toBe(40);
+      // Low blocks a shade darker than the theme's colour, tall ones lighter.
+      const luma = (c: string) => {
+        const n = parseInt(c.slice(1), 16);
+        return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
+      };
+      expect(luma(P.building3dLow)).toBeLessThan(luma(P.building3d));
+      expect(luma(P.building3dTall)).toBeGreaterThan(luma(P.building3d));
       const low = { type: 3 as const, properties: { render_height: 4 }, geometry: [] };
       expect(height.value.evaluate({ zoom: 16 }, low)).toBe(4);
       expect(base.value.evaluate({ zoom: 16 }, tall)).toBe(10);
@@ -260,15 +293,18 @@ describe('map style', () => {
       const deck = byId(style, FLYOVER_DECK_LAYER);
       expect(deck.type).toBe('fill-extrusion');
       expect('source-layer' in deck && deck['source-layer']).toBe(FLYOVER_DECK_SOURCE_LAYER);
-      // Zoom 15 and closer only, visible whenever the 3D buildings are (the app switches both).
-      expect(deck.minzoom).toBe(15);
+      // Zoom 14 and closer (flat at 14, standing at 15: the highway follow zoom), visible whenever the
+      // 3D buildings are (the app switches both).
+      expect(deck.minzoom).toBe(14);
       expect(deck.layout?.visibility ?? 'visible').toBe('visible');
       // After every road line (a slab covers its own bridge's ground lines and the ground route under it),
       // just before the buildings, before the first symbol and the route's raised level (FIRST_LABEL_LAYER).
       for (const id of ids.filter((i) => /^(road|tunnel|bridge)-(minor|major|highway|shadow)/.test(i))) {
         expect(ids.indexOf(FLYOVER_DECK_LAYER), id).toBeGreaterThan(ids.indexOf(id));
       }
-      expect(ids.indexOf(FLYOVER_DECK_LAYER)).toBe(ids.indexOf(BUILDING_3D_LAYER) - 1);
+      // The ground shadow, the pillars and the decks, just before the buildings.
+      const b = ids.indexOf(BUILDING_3D_LAYER);
+      expect(ids.slice(b - 3, b)).toEqual([FLYOVER_DECK_SHADOW_LAYER, FLYOVER_PILLAR_LAYER, FLYOVER_DECK_LAYER]);
       expect(ids.indexOf(FLYOVER_DECK_LAYER)).toBeLessThan(style.layers.findIndex((l) => l.type === 'symbol'));
       expect(ids.indexOf(FLYOVER_DECK_LAYER)).toBeLessThan(ids.indexOf(FIRST_LABEL_LAYER));
       const paint = deck.paint as Record<string, unknown>;
@@ -278,35 +314,71 @@ describe('map style', () => {
       if (height.result !== 'success' || base.result !== 'success' || color.result !== 'success') {
         throw new Error('bad deck expression');
       }
-      // A level-1 deck: its top at 5.5 m on a 1.5 m slab, rising from flat at zoom 15 like the buildings.
+      // A level-1 elevated road (motorway, trunk, primary): its top about three storeys up (9 m) on a
+      // 2.5 m slab at true scale (zoom 17); lesser roads' decks at 7 m.
       const one = poly({ class: 'trunk', level: 1 });
-      expect(height.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(DECK_M_PER_LEVEL);
-      expect(base.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(DECK_M_PER_LEVEL - DECK_THICKNESS_M);
-      expect(height.value.evaluate({ zoom: 15 }, one)).toBe(0);
-      expect(base.value.evaluate({ zoom: 15 }, one)).toBe(0);
-      expect(height.value.evaluate({ zoom: 15.5 }, one)).toBeCloseTo(DECK_M_PER_LEVEL / 2);
-      // Stacked decks: each OSM layer one deck higher.
-      const two = poly({ class: 'primary', level: 2 });
-      expect(height.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(2 * DECK_M_PER_LEVEL);
-      expect(base.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(2 * DECK_M_PER_LEVEL - DECK_THICKNESS_M);
+      expect(DECK_TOP_HIGH_M).toBe(9);
+      expect(DECK_TOP_LOW_M).toBe(7);
+      expect(DECK_THICKNESS_M).toBe(2.5);
+      expect(height.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M);
+      expect(base.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M - DECK_THICKNESS_M);
+      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'secondary', level: 1 }))).toBeCloseTo(DECK_TOP_LOW_M);
+      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'primary' }))).toBeCloseTo(DECK_TOP_HIGH_M);
+      // Flat at zoom 14, half as tall again at 15 (where a highway is followed, a true 9 m is a few
+      // pixels), its true height from 17 on.
+      expect(height.value.evaluate({ zoom: 14 }, one)).toBe(0);
+      expect(base.value.evaluate({ zoom: 14 }, one)).toBe(0);
+      expect(height.value.evaluate({ zoom: 15 }, one)).toBeCloseTo(1.5 * DECK_TOP_HIGH_M);
+      expect(height.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(1.25 * DECK_TOP_HIGH_M);
+      // Stacked decks: each OSM layer above the first 5.5 m higher (Delhi's Barapullah, trunk level 2: 14.5 m).
+      const two = poly({ class: 'trunk', level: 2 });
+      expect(height.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL);
+      expect(base.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL - DECK_THICKNESS_M);
       // Ramps step down to the landing, never below the ground.
       const low = poly({ class: 'trunk', level: 1, ramp: 1 });
-      expect(height.value.evaluate({ zoom: 16 }, low)).toBeCloseTo(DECK_M_PER_LEVEL / 10);
-      expect(base.value.evaluate({ zoom: 16 }, low)).toBe(0);
-      expect(height.value.evaluate({ zoom: 16 }, poly({ class: 'trunk', level: 2, ramp: 5 }))).toBeCloseTo(DECK_M_PER_LEVEL);
-      // In the bridge casing's colour (a step lighter than the road), by class; the sides shaded.
+      expect(height.value.evaluate({ zoom: 17 }, low)).toBeCloseTo(DECK_TOP_HIGH_M / 10);
+      expect(base.value.evaluate({ zoom: 17 }, low)).toBe(0);
+      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'trunk', level: 2, ramp: 5 }))).toBeCloseTo((DECK_TOP_HIGH_M + DECK_M_PER_LEVEL) / 2);
+      // By class, never the bridge casing's colour (its sides would melt into the bridge lines): lighter
+      // than the ground by night, darker by day; the sides shaded.
       const P = PALETTES[theme];
-      expect(P.deckHighway).toBe(P.bridgeHighwayCase);
-      expect(P.deckMajor).toBe(P.bridgeMajorCase);
+      expect(P.deckHighway).not.toBe(P.bridgeHighwayCase);
+      expect(P.deckMajor).not.toBe(P.bridgeMajorCase);
+      const luma = (c: string) => {
+        const n = parseInt(c.slice(1), 16);
+        return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
+      };
+      for (const c of [P.deckHighway, P.deckMajor]) {
+        if (theme === 'night') expect(luma(c)).toBeGreaterThan(luma(P.background) + 60);
+        else expect(luma(c)).toBeLessThan(luma(P.background) - 40);
+      }
       const rgb = (props: Props) => String(color.value.evaluate({ zoom: 16 }, poly(props)));
       expect(rgb({ class: 'trunk' })).toBe(rgb({ class: 'motorway' }));
       expect(rgb({ class: 'primary' })).toBe(rgb({ class: 'tertiary' }));
       expect(rgb({ class: 'trunk' })).not.toBe(rgb({ class: 'primary' }));
       expect(paint['fill-extrusion-vertical-gradient']).toBe(true);
-      expect(paint['fill-extrusion-opacity'] ?? 1).toBe(1);
+      // Nearly solid: a route passing under it still shows through, dimmed.
+      expect(paint['fill-extrusion-opacity']).toBe(DECK_OPACITY);
+      expect(DECK_OPACITY).toBeGreaterThanOrEqual(0.75);
+      expect(DECK_OPACITY).toBeLessThan(1);
       // Nothing animates when the map is idle: no transitions, no change with the zoom past 16.
       expect(JSON.stringify(deck)).not.toContain('transition');
-      expect(height.value.evaluate({ zoom: 18 }, one)).toBeCloseTo(height.value.evaluate({ zoom: 16 }, one) as number);
+      expect(height.value.evaluate({ zoom: 18 }, one)).toBeCloseTo(height.value.evaluate({ zoom: 17 }, one) as number);
+      // The pillars stand from the ground to the deck's underside, from the tiles' own pillar layer.
+      const pillar = byId(style, FLYOVER_PILLAR_LAYER);
+      expect(pillar.type).toBe('fill-extrusion');
+      expect('source-layer' in pillar && pillar['source-layer']).toBe(FLYOVER_PILLAR_SOURCE_LAYER);
+      const pp = pillar.paint as Record<string, unknown>;
+      expect(JSON.stringify(pp['fill-extrusion-height'])).toBe(JSON.stringify(paint['fill-extrusion-base']));
+      expect(pp['fill-extrusion-base']).toBe(0);
+      // The deck's shadow: one flat fill, shifted down the screen, see-through.
+      const shadow = byId(style, FLYOVER_DECK_SHADOW_LAYER);
+      expect(shadow.type).toBe('fill');
+      expect('source-layer' in shadow && shadow['source-layer']).toBe(FLYOVER_DECK_SOURCE_LAYER);
+      const sp = shadow.paint as Record<string, unknown>;
+      expect(sp['fill-translate-anchor']).toBe('viewport');
+      expect(sp['fill-opacity']).toBe(P.deckShadowOpacity);
+      expect(JSON.stringify(shadow)).not.toContain('transition');
     }
     // Not in the web prototype's flat style, nor without a basemap.
     expect(navStyle(true, 'night').layers.some((l) => l.id === FLYOVER_DECK_LAYER)).toBe(false);

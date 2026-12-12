@@ -29,7 +29,7 @@
 # instrumentation), e.g.
 #   E2E_ARGS="-e maxIdleFrames 5 -e simSpeed 2"    E2E_ARGS="-e reroute false"
 # E2E_SCENARIOS picks the scenarios (ScenarioE2ETest methods, space-separated;
-# "none" runs the drive test only). Default: all five.
+# "none" runs the drive test only). Default: all six.
 # E2E_HANG_SECS: how long a test may go quiet before its hang dump (default 360, see hang_watch).
 # On the emulator's ANGLE renderer (-gpu swangle_indirect) the drive test gets
 # its one longer limit (-e navDayThemeLimitMs 120000, see E2eArgs.kt and the README).
@@ -44,7 +44,7 @@ DEVICE_OUT=/sdcard/orbit-e2e
 GEO_FIX="${GEO_FIX:-4.90096 52.37743}"
 SCENARIO_CLASS=org.orbitmaps.app.e2e.ScenarioE2ETest
 COMPACT_CLASS=org.orbitmaps.app.e2e.CompactTilesE2ETest
-SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds}"
+SCENARIOS="${E2E_SCENARIOS:-placeFromMapLink walkWithTurnCard rerouteOnDevice mapStylesAndBorders mapWorlds map3dDecksAndCity}"
 [[ "$SCENARIOS" == none ]] && SCENARIOS=""
 HANG_SECS="${E2E_HANG_SECS:-360}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

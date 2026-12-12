@@ -6,7 +6,7 @@ import org.orbitmaps.app.nav.SpeedRun
 
 /** Where a stretch of route is drawn: under the ground roads, with them, or over the bridges. */
 enum class RouteLevel(val code: String) {
-    /** In a tunnel (an underpass tagged as one): under the ground roads, dashed and see-through. */
+    /** In a tunnel (an underpass tagged as one): under the ground roads, continuous and dimmed. */
     TUNNEL("t"),
 
     /** On the ground: over the ground roads, under every bridge, so a flyover's deck covers it. */
@@ -52,7 +52,7 @@ data class LevelRun(val start: Double, val end: Double, val level: RouteLevel, v
  *  - [STRETCH]: a stretch that draws itself on its level: every bridge
  *    (raised, over the decks, over the whole line's ground copy, with flat
  *    ends so no casing rim is drawn across the colour where it rejoins the
- *    ground), every tunnel (dashed, under the ground roads), and, only on a
+ *    ground), every tunnel (dimmed, under the ground roads), and, only on a
  *    route with a tunnel (no [WHOLE]), each ground stretch.
  *  - [PIECE]: the colours of the ground and raised stretches, as short
  *    pieces of one colour each sampled from the same gradient ([colorStops])
@@ -87,10 +87,17 @@ object RouteLevels {
     const val COLOR = "c"
     const val CELL = RouteTrail.INDEX
 
+    /**
+     * On a real bridge's [STRETCH] and its [PIECE]s: the bridge's id, its start in whole metres
+     * (map/RouteRibbon.runId), so the flat raised route can be dimmed bridge by bridge under the
+     * route's ribbon on a deck.
+     */
+    const val RUN = "r"
+
     /** The whole line in one piece: casing, the line gradient, gloss, chevrons. */
     const val WHOLE = "w"
 
-    /** A stretch drawn on its own level: casing, gloss, chevrons, shadow (bridges), the dashed tunnel line. */
+    /** A stretch drawn on its own level: casing, gloss, chevrons, shadow (bridges), the dimmed tunnel line. */
     const val STRETCH = "s"
 
     /** A piece of one colour: the coloured line of a ground or raised [STRETCH]. */
@@ -286,7 +293,7 @@ object RouteLevels {
             sep()
             feature(sb, line, cum, r.start, r.end) {
                 sb.append("\"$KIND\":\"$STRETCH\",\"$LEVEL\":\"").append(r.level.code).append('"')
-                if (r.bridge) sb.append(",\"$BRIDGE\":true")
+                if (r.bridge) sb.append(",\"$BRIDGE\":true,\"$RUN\":").append(Math.round(r.start))
                 sb.append(",\"$COLOR\":\"")
                 hex(sb, color((r.start + r.end) / 2))
                 sb.append('"')
@@ -298,6 +305,7 @@ object RouteLevels {
                     sb.append("\"$KIND\":\"$PIECE\",\"$LEVEL\":\"").append(r.level.code).append("\",\"$COLOR\":\"")
                     hex(sb, c)
                     sb.append('"')
+                    if (r.bridge) sb.append(",\"$RUN\":").append(Math.round(r.start))
                 }
             }
         }

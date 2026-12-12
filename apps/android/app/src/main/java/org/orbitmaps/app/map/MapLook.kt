@@ -54,18 +54,52 @@ data class LookPalette(
     val poi: Int = label,
     /** The soft shadow under a bridge deck. */
     val shadow: Int = 0x000000,
+    /**
+     * The 3D buildings by height: low (unknown-height) blocks a shade darker than [building3d],
+     * tall ones lighter.
+     */
+    val building3dLow: Int = mix(building3d, 0x000000, if (dark(land)) 0.12 else 0.03),
+    val building3dTall: Int = mix(building3d, 0xFFFFFF, if (dark(land)) 0.12 else 0.4),
+    /**
+     * Raised flyover decks, by the road they carry: its casing lifted off it, lighter on a dark
+     * map and darker on a light one, so a deck's sides stand out from the ground and the
+     * bridges' own lines.
+     */
+    val deckHighway: Int = lifted(casingHighway, land),
+    val deckMajor: Int = lifted(casingMajor, land),
+    /** The pillars under the decks: the major decks' colour sunk halfway into the ground. */
+    val deckPillar: Int = mix(deckMajor, land, 0.45),
+    /** The decks' shadow on the ground (drawn see-through). */
+    val deckShadow: Int = mix(land, shadow, 0.5),
 ) {
     /** Every colour of the palette (what a recoloured style may contain). */
     val all: Set<Int>
         get() = setOf(
             land, landuse, park, water, building, motorway, primary, minor, casing, casingMajor, casingHighway, label, labelStrong, halo,
             wood, sand, waterLine, buildingOutline, building3d, trunk, secondary, service, path, rail, boundary, country, waterLabel, poi,
-            shadow,
+            shadow, building3dLow, building3dTall, deckHighway, deckMajor, deckPillar, deckShadow,
         )
 
     companion object {
         /** "#rrggbb" for a style. */
         fun hex(rgb: Int): String = "#%06x".format(rgb and 0xFFFFFF)
+
+        /** A dark map: its [land] darker than mid-grey. */
+        fun dark(land: Int): Boolean =
+            (0.2126 * (land shr 16 and 0xFF) + 0.7152 * (land shr 8 and 0xFF) + 0.0722 * (land and 0xFF)) / 255 < 0.5
+
+        /** [a] moved [t] of the way to [b], per channel. */
+        fun mix(a: Int, b: Int, t: Double): Int {
+            fun ch(shift: Int): Int {
+                val x = a shr shift and 0xFF
+                val y = b shr shift and 0xFF
+                return Math.round(x + (y - x) * t).toInt().coerceIn(0, 255) shl shift
+            }
+            return ch(16) or ch(8) or ch(0)
+        }
+
+        /** [c] lifted off a map of [land]: lighter on a dark one, darker on a light one. */
+        fun lifted(c: Int, land: Int): Int = if (dark(land)) mix(c, 0xFFFFFF, 0.3) else mix(c, 0x000000, 0.12)
     }
 }
 
@@ -120,7 +154,8 @@ object MapLooks {
         label = 0x4B5563, labelStrong = 0x111827, halo = 0xFFFFFF,
         wood = 0xC7E2B4, sand = 0xEFE6CF, waterLine = 0x80BAE2, buildingOutline = 0xD3CCBF, building3d = 0xEEF0F3,
         path = 0xC9C3B8, rail = 0xB8BCC6, boundary = 0x9AA3B5, country = 0x7C8599, waterLabel = 0x3B6D99, poi = 0x4B5563,
-        shadow = 0x4B5263,
+        shadow = 0x4B5263, building3dLow = 0xEAE9E5, building3dTall = 0xF7F8FA,
+        deckHighway = 0xD29A3C, deckMajor = 0xCDB36A, deckPillar = 0xD4CFC3, deckShadow = 0xC8CDD6,
     )
 
     /** The night template's colours (assets/styles/orbit-night.json). */
@@ -131,7 +166,8 @@ object MapLooks {
         label = 0x98A4BA, labelStrong = 0xD3DCEC, halo = 0x0A0E17,
         wood = 0x102A1E, sand = 0x1A1D22, waterLine = 0x16364F, buildingOutline = 0x243247, building3d = 0x1B2333,
         path = 0x2B3547, rail = 0x2A3346, boundary = 0x3A4560, country = 0x5A6684, waterLabel = 0x5A8CB2, poi = 0x98A4BA,
-        shadow = 0x000000,
+        shadow = 0x000000, building3dLow = 0x171E2C, building3dTall = 0x2E3A52,
+        deckHighway = 0x7686B0, deckMajor = 0x66759B, deckPillar = 0x1B2232, deckShadow = 0x121826,
     )
 
     val AUTO = MapLook(

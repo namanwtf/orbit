@@ -375,23 +375,33 @@ layer and adds no extrusion. The route then got levels (`map/RouteLevels`):
 from the bridges and tunnels of its own edges (the on-device lane trace,
 `edge.bridge` / `edge.tunnel`), it is drawn under the decks of flyovers it
 passes beneath, over every deck where it rides one (with its own shadow),
-and dashed under the ground roads in tunnels; unknown, it stays on top. A
+and as one continuous, dimmed line under the ground roads in tunnels (it was
+dashed, which on the tilted map read as a zebra crossing); unknown, it stays
+on top. A
 thin, faint copy of the ground and tunnel route still ahead is drawn over
 the 3D buildings and decks, so nothing in front of the road hides where to
 go.
 
-**Built next: raised decks (steps 1 and 2 below, without the route
-extrusion).** The pack pipeline writes the raised road bridges as polygons
-(`infra/scripts/flyover_decks.py`, tile layer `flyover_deck` at z14, drawn
-from zoom 15; infra/README.md, "Flyover decks"): width from `width`, else
-`lanes` × 3.5 m + 1 m, else a class default; `level` from OSM `layer`; the
-deck steps down over its last 60 m where it lands. The style extrudes them
-(`flyover-deck`, 5.5 m per level, a 1.5 m slab) after the bridges' lines and
-before the buildings, switched with the 3D buildings. About +1 % of a city's
-map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB). The route on a deck stays a
-line drawn over the slab on the ground plane (a few pixels toward the camera
-from the deck's top when tilted); the route extrusion of step 2 and the
-raised car are not built.
+**Built next: raised decks (step 1 and 2 below).** The pack pipeline writes
+the raised road bridges as polygons (`infra/scripts/flyover_decks.py`, tile
+layer `flyover_deck` at z14; infra/README.md, "Flyover decks"): width from
+`width`, else `lanes` × 3.5 m + 1 m, else a class default; `level` from OSM
+`layer`; the deck steps down over its last 60 m where it lands; since
+version 2 also pillar footprints under bridges of 100 m or more
+(`flyover_pillar`). The style extrudes them (`flyover-deck`: top 9 m on a
+motorway, trunk or primary road, 7 m on a smaller one, 5.5 m more per level,
+a 2.5 m slab, from zoom 14 and one and a half times as tall at 15, 0.85
+opaque) after the bridges' lines and before the buildings, with a ground
+shadow fill and the pillars, switched with the 3D buildings. About +1 % of a
+city's map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB; pillars +0.1 MB and
++6 kB). The route on a deck is drawn on it as a thin extrusion
+(`map/RouteRibbon`): its bridges matched once against the deck polygons in
+the loaded tiles, heights from the same formula (`map/DeckHeight`, tested
+against the exported style), the flat bridge route faded under it from zoom
+14.5. The car rides up with the deck through the follow camera's padding
+(one term in a move it already makes). No per-frame work; off in battery
+saver and with the 3D buildings off. Seen on the CI emulator
+(`map3dDecksAndCity`); not measured on the battery benchmark yet.
 
 Amap raises the route onto 3D flyover decks at interchanges. What it would
 take in Orbit, from open data:
