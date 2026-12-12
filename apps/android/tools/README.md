@@ -234,6 +234,21 @@ search and road-feature indexes; about 6 MB) and
 result is cached per week. [`e2e/e2e_server.py`](e2e/e2e_server.py) serves it
 on the runner (with Range requests) and logs every request the app makes.
 
+### A test that hangs
+
+[`e2e/run-e2e.sh`](e2e/run-e2e.sh) watches each instrumentation. When a test
+goes quiet (nothing from its runner and no new `OrbitE2E` line in the device
+log for 6 minutes, `E2E_HANG_SECS=360`; the drive, the longest test, takes
+about 5 minutes in all), the job log gets a `=== hang dump ===`: the Java
+stacks of Orbit's threads (`debuggerd -j`, as the shell user, else through
+`su` on the emulator's userdebug image, else `run-as`; the main thread in full,
+then the threads in the app's or Ferrostar's code or on a lock, picked by
+[`e2e/hang_threads.py`](e2e/hang_threads.py)), the top of
+`dumpsys activity processes`, system_server's main thread and Orbit's last
+log lines. The whole dumps are in the report artifact (`hang-<test>-N.txt`).
+It only looks: the test runs on (a stack dump pauses the app's threads for a
+moment), with a second look after another quiet spell.
+
 ### Run it yourself
 
 With an emulator or a phone on adb, from the repository root:
@@ -244,6 +259,7 @@ python3 -I apps/android/tools/e2e/e2e_server.py --root <pack dir> --port 8000 --
 apps/android/tools/e2e/run-e2e.sh apps/android/app/build/outputs/apk out
 python3 -I apps/android/tools/e2e/summary.py out --server-log out/server-requests.jsonl
 python3 -I apps/android/tools/e2e/test_summary.py     # the summary's own tests, no device needed
+python3 -I apps/android/tools/e2e/test_hang_threads.py  # the hang dump's thread picker, no device needed
 ```
 
 `<pack dir>` holds `packs.json` and one region, e.g. from

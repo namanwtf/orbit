@@ -393,7 +393,8 @@ class NavigationEngine(
     fun configure(next: RoutingConfig) {
         if (next == config && core.value != null) return
         val running = core.value
-        if (running != null && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) {
+        // A trip being ended ([end]) counts as over, though its last fix may still be finishing.
+        if (running != null && running.gate.isOpen && running.state.value.tripState is uniffi.ferrostar.TripState.Navigating) {
             if (OnlineTripRoutes.mustGoOnDevice(config, next)) onlineTrip?.goOnDevice()
             pending = next
             return
@@ -438,6 +439,9 @@ class NavigationEngine(
         // passed step or a new route is going into it (nav/SessionGate).
         lateinit var c: FerrostarCore
         val fixes = GatedLocationProvider(provider, SessionGate()) { fix -> beforeFix(c, fix) }
+        // The notification service and the voice, which this core's session stops reaching once it is
+        // ended, though its end may come a moment later (nav/SessionOutputs).
+        val outputs = SessionOutputs(serviceManager, voice)
         c = FerrostarCore(
             // Reroutes in both modes go through the stops still ahead (never one already reached).
             customRouteProvider = TripStopsProvider(
@@ -450,9 +454,9 @@ class NavigationEngine(
             httpClient = noNetwork,
             locationProvider = fixes,
             navigationControllerConfig = controllerConfig(),
-            foregroundServiceManager = serviceManager,
+            foregroundServiceManager = outputs,
         )
-        c.spokenInstructionObserver = voice
+        c.spokenInstructionObserver = outputs.voice
         c.deviationHandler = object : RouteDeviationHandler {
             override fun correctiveActionForDeviation(core: FerrostarCore, deviationInfo: DeviationKind, remainingWaypoints: List<Waypoint>): CorrectiveAction {
                 if (catchingUp) return CorrectiveAction.DoNothing
@@ -485,11 +489,21 @@ class NavigationEngine(
     private val FerrostarCore.gate: SessionGate
         get() = (locationProvider as GatedLocationProvider).gate
 
+    /** What this core's session reaches outside itself ([buildCore], nav/SessionOutputs). */
+    private val FerrostarCore.outputs: SessionOutputs
+        get() = foregroundServiceManager as SessionOutputs
+
     /**
      * Ends [c]'s session: Ferrostar's `stopNavigation` destroys it without waiting for a fix it is
      * processing, so it is called through the core's gate, after that fix and before any other.
+     * The gate never makes this wait: with a fix in progress the session ends right after it, on
+     * Ferrostar's thread, so what the end does to the notification service and the voice, which
+     * the next trip shares, is done here and now ([SessionOutputs.detach]).
      */
     private fun end(c: FerrostarCore) {
+        // Once per session: a second end (a stop, then a new trip, before the first end has run) has nothing left to do.
+        if (!c.gate.isOpen) return
+        c.outputs.detach()
         c.gate.close { c.stopNavigation() }
     }
 
