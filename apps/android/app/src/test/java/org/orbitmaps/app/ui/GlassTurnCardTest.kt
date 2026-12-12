@@ -203,4 +203,15 @@ class GlassTurnCardTest {
         assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha >= saver.glass.alpha)
         assertTrue(TurnCardInk.glass(saver, mapNight = true).alpha > TurnCardInk.NIGHT_ALPHA)
     }
+
+    @Test
+    fun theJunctionPictureSitsOnNearlySolidGlassSoMapRoadsDoNotJoinTheDrawing() {
+        val night = org.orbitmaps.app.ui.theme.NightColors
+        fun seeThrough(card: Float) = (1 - card) * (1 - TurnCardInk.wellBase(night).alpha)
+        // How much of the map shows through behind the junction picture: at most a tenth at night, less by day.
+        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = true).alpha) <= 0.1f)
+        assertTrue(seeThrough(TurnCardInk.glass(night, mapNight = false).alpha) <= 0.07f)
+        // The same tint as the card, so the well still reads as part of the glass, a shade lighter.
+        assertEquals(night.glass.copy(alpha = 1f), TurnCardInk.wellBase(night).copy(alpha = 1f))
+    }
 }

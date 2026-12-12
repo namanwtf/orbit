@@ -114,6 +114,16 @@ object TurnCardInk {
     /** The well the junction picture sits in: a faint light veil over the glass, a shade lighter than the card. */
     val well = Color.White.copy(alpha = 0.05f)
 
+    /**
+     * How much more of the glass's tint the junction picture gets under its [well]. Map roads and the
+     * route seen through the card read as part of the drawing there, so the picture sits on nearly
+     * solid glass: over the night card (78 %) about 91 %, over the day card (85 %) about 94 %.
+     */
+    const val WELL_BASE_ALPHA = 0.6f
+
+    /** The junction picture's backing under the [well]: more of the card's own glass tint, [WELL_BASE_ALPHA]. */
+    fun wellBase(night: OrbitColors): Color = night.glass.copy(alpha = WELL_BASE_ALPHA)
+
     /** The route's colour on the dark card (the map's night indigo): the junction picture's way to take and the reroute glyph. */
     val route = Color(0xFF000000.toInt() or org.orbitmaps.app.map.RouteInk.NIGHT)
 
@@ -284,7 +294,8 @@ fun GlassTurnCard(
                 if (fit.junction && junction != null && hud != null) {
                     JunctionPicture(
                         junction, JunctionText.description(hud.verb, hud.target, hud.lanes, hud.lanesEstimated),
-                        Modifier.fillMaxWidth().height(TurnCardJunction.HEIGHT_DP.dp).background(TurnCardInk.well),
+                        Modifier.fillMaxWidth().height(TurnCardJunction.HEIGHT_DP.dp)
+                            .background(TurnCardInk.wellBase(LocalOrbitColors.current)).background(TurnCardInk.well),
                     )
                 }
             }
