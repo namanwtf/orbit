@@ -1110,11 +1110,7 @@ class MapController(
      * With [keepOut], the same source also holds the invisible boxes the map's names keep off while the
      * drive camera follows (map/LabelKeepOut): one write per change, as before.
      */
-    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) {
-        val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed) }
-        val boxes = LabelKeepOut.features(keepOut)
-        put(OrbitStyle.PUCK, if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes))
-    }
+    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) = put(OrbitStyle.PUCK, puckGeoJson(puck, keepOut))
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -1339,6 +1335,13 @@ class MapController(
 
         /** The gate key of the one frame [onFrameDrawn] asks for. */
         private const val FRAME_ASK = "frame-ask"
+
+        /** The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out boxes, if any. */
+        internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?): String {
+            val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed) }
+            val boxes = LabelKeepOut.features(keepOut)
+            return if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes)
+        }
 
         /**
          * The recorded source data to send again after a style load: every
