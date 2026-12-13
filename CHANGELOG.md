@@ -12,6 +12,8 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.61 — 2026-12-13
+
 ### Fixed
 - Navigation: tapping "+2" on the suggestion box bottom-left could open an empty list when the screen was crowded near the destination (the junction picture and the full speed panel showing): the list now opens as a sheet over the map whenever the box has no room for at least two places, with the same places, the same tap to add a stop or show it on the map, and Close or Back to close it. Nothing else on screen is shrunk or hidden for it. (2026-12-13)
 
