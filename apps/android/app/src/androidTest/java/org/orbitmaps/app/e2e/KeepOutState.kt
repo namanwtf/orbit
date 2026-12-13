@@ -17,7 +17,7 @@ import java.util.Locale
  * What MapLibre holds of the keep-out boxes (map/LabelKeepOut) at one moment, read on the main
  * thread: the boxes in the position puck's source, their images in the style, the layer as the
  * style has it, and what of the layer the latest placement put on screen. Reported next to the
- * check (CarLabels), so a box not placed says where it went missing.
+ * check (CarLabels) when the ring's box is not placed, so it says where the boxes went missing.
  */
 class KeepOutState(
     val source: String,
@@ -50,11 +50,6 @@ class KeepOutState(
                 "b=$b ×${fs.size} ($img s=$size o=$off)"
             }
         }
-
-        /** What of the keep-out layer the latest placement put on the whole [view]. */
-        fun rendered(map: MapLibreMap, view: View): String = runCatching {
-            boxes(map.queryRenderedFeatures(RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), LabelKeepOut.LAYER))
-        }.getOrElse { "query failed: $it" }
 
         fun read(map: MapLibreMap, style: Style, view: View): KeepOutState {
             val kind = Expression.eq(Expression.get(OrbitStyle.PUCK_KIND), Expression.literal(LabelKeepOut.KIND))

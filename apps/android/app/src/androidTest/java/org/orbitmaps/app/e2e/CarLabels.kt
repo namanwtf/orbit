@@ -17,7 +17,13 @@ import java.util.Locale
  *
  * Both are read from MapLibre's latest placement, in the screen terms of that placement: the
  * box's edges by halving strips of the screen ([edges]), then the names inside it. So the check
- * holds however slow the frames are. On the CI emulator a frame of the moving drive takes seconds
+ * holds however slow the frames are. The boxes are written with the puck once the car is back,
+ * then laid out and placed by MapLibre over the next frames; on the CI emulator, whose frames take
+ * seconds, the first frame begun after the car was back can still hold an older placement (on one
+ * run it held 4 of the 15 boxes, and the two frames after it all 15). So the check reads the
+ * placement of the first frame that has the ring's box, waiting frame by frame up to [PLACED_MS];
+ * a box not placed by then fails, with what MapLibre holds of the boxes ([KeepOutState]) reported
+ * next to it. On the CI emulator a frame of the moving drive takes seconds
  * and the camera runs on between them, so where that placement put the box, relative to where
  * the car is drawn now, says little: it is reported ([what]_ring_box), not judged. That the box
  * is written at the follow camera's own point for the fix is unit-tested (MapPuckTest).
@@ -29,6 +35,9 @@ object CarLabels {
     /** How long to wait for the following car, and then for a frame drawn after it was back. */
     private const val CAR_MS = 30_000L
     private const val FRAME_MS = 40_000L
+
+    /** How long, after that frame, the frames may take to place the ring's box (a few frames on the CI emulator). */
+    private const val PLACED_MS = 40_000L
 
     /** Names are looked for this far inside the box's edges (dp), so one that only touches an edge is not counted. */
     const val INSET_DP = 2.0
@@ -96,6 +105,8 @@ object CarLabels {
             report.note("$what: names off the car not checked: no frame drawn within ${FRAME_MS / 1000} s after the following car was back")
             return
         }
+        val ring = Expression.eq(Expression.get(LabelKeepOut.BOX_PROP), Expression.literal(0))
+        report.metric("${what}_ring_box_wait", placedWait(frames, ring))
         var names = emptyList<String>()
         var box: Edges? = null
         var pitch = Double.NaN
@@ -115,8 +126,6 @@ object CarLabels {
             pitch = map.cameraPosition.tilt
             carX = bounds.exactCenterX() - at[0]
             carY = bounds.exactCenterY() - at[1]
-            diag = KeepOutState.read(map, style, frames.view)
-            val ring = Expression.eq(Expression.get(LabelKeepOut.BOX_PROP), Expression.literal(0))
             box = edges(frames.view.width.toFloat(), frames.view.height.toFloat()) { l, t, r, b ->
                 map.queryRenderedFeatures(RectF(l, t, r, b), ring, LabelKeepOut.LAYER).isNotEmpty()
             }
@@ -127,6 +136,7 @@ object CarLabels {
                 }
             }
             tookMs = SystemClock.uptimeMillis() - started
+            if (box == null) diag = KeepOutState.read(map, style, frames.view)
             read = true
         }
         if (!read) {
@@ -145,7 +155,6 @@ object CarLabels {
         report.metric("${what}_ring_box_read_ms", tookMs)
         diag?.report(report, what)
         report.metric("${what}_names_in_ring_box", if (names.isEmpty()) "none" else names.take(10).joinToString("; "))
-        if (box == null) later(report, frames, what)
         report.check(
             "ui", "$what: map names keep off the car and its compass ring", box != null && names.isEmpty(),
             if (box == null) "no keep-out box over the ring placed" else "${names.size} name(s) inside the ring's keep-out box",
@@ -154,31 +163,38 @@ object CarLabels {
         )
     }
 
-    /** With no box found: the keep-out layer as placed two frames later (diagnostics, bounded by [FRAME_MS]). */
-    private fun later(report: E2eReport, frames: MapFrames, what: String) {
-        val counts = ArrayList<String>()
+    /**
+     * Waits, frame by frame, until MapLibre's latest placement has the ring's box ([ring]) anywhere
+     * on the map, for up to [PLACED_MS]; asks for a repaint when the map is quiet, as the frame wait
+     * before it does. Says how long it took and over how many frames, or that it was not placed.
+     */
+    private fun placedWait(frames: MapFrames, ring: Expression): String {
         val started = SystemClock.uptimeMillis()
-        var since = started
-        repeat(2) {
-            val drawn = Device.waitFor(FRAME_MS / 2, 250) {
-                if (frames.lastDoneFrameStart() > since) return@waitFor true
+        var seen = frames.lastDoneFrameStart()
+        var more = 0
+        while (true) {
+            var placed = false
+            Device.instrumentation.runOnMainSync {
+                val map = frames.map ?: return@runOnMainSync
+                placed = map.queryRenderedFeatures(RectF(0f, 0f, frames.view.width.toFloat(), frames.view.height.toFloat()), ring, LabelKeepOut.LAYER)
+                    .isNotEmpty()
+            }
+            val s = (SystemClock.uptimeMillis() - started) / 1000.0
+            if (placed) return String.format(Locale.ROOT, "placed in the frame read after %.1f s, %d frame(s) after the first one read", s, more)
+            val left = PLACED_MS - (SystemClock.uptimeMillis() - started)
+            val next = left > 0 && Device.waitFor(left, 250) {
+                if (frames.lastDoneFrameStart() > seen) return@waitFor true
                 var underWay = false
                 Device.instrumentation.runOnMainSync { underWay = frames.frameUnderWay() }
                 if (!underWay && frames.quietMs() >= DriveLabels.REPAINT_QUIET_MS) Device.instrumentation.runOnMainSync { frames.map?.triggerRepaint() }
                 false
             }
-            var got = "no frame"
-            if (drawn) {
-                since = frames.lastDoneFrameStart()
-                Device.instrumentation.runOnMainSync {
-                    val map = frames.map ?: return@runOnMainSync
-                    got = KeepOutState.rendered(map, frames.view) + "; source " +
-                        (map.style?.let { KeepOutState.read(map, it, frames.view).source } ?: "no style")
-                }
+            if (!next) {
+                return String.format(Locale.ROOT, "not placed in %d frame(s) over %.1f s", more + 1, (SystemClock.uptimeMillis() - started) / 1000.0)
             }
-            counts += String.format(Locale.ROOT, "+%.1f s: %s", (SystemClock.uptimeMillis() - started) / 1000.0, got)
+            seen = frames.lastDoneFrameStart()
+            more++
         }
-        report.metric("${what}_keep_out_later", counts.joinToString(" | "))
     }
 
     /** The map style's symbols (not the app's own layers) placed in [rect]: their class and name. */
