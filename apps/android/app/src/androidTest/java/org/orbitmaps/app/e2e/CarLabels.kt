@@ -3,8 +3,13 @@ package org.orbitmaps.app.e2e
 import android.graphics.RectF
 import android.os.SystemClock
 import androidx.test.uiautomator.By
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Point
 import org.orbitmaps.app.map.LabelKeepOut
+import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.ui.COMPASS_RING_DP
 import java.util.Locale
 
@@ -71,6 +76,7 @@ object CarLabels {
         var boxes = 0
         var pitch = Double.NaN
         var read = false
+        var diag = ""
         Device.instrumentation.runOnMainSync {
             val map = frames.map ?: return@runOnMainSync
             val style = map.style ?: return@runOnMainSync
@@ -91,6 +97,27 @@ object CarLabels {
                 }
             }
             boxes = map.queryRenderedFeatures(RectF(cx - 10 * d, cy - 10 * d, cx + 10 * d, cy + 10 * d), LabelKeepOut.LAYER).size
+            // Where it went when it is not at the car: the layer, its images, the source's boxes, the boxes placed anywhere.
+            val inSource = (style.getSource(OrbitStyle.PUCK) as? GeoJsonSource)
+                ?.querySourceFeatures(Expression.eq(Expression.get(OrbitStyle.PUCK_KIND), LabelKeepOut.KIND)).orEmpty()
+            val anywhere = map.queryRenderedFeatures(RectF(0f, 0f, frames.view.width.toFloat(), frames.view.height.toFloat()), LabelKeepOut.LAYER)
+            val target = map.cameraPosition.target
+            val first = inSource.firstOrNull()
+            val from = (first?.geometry() as? Point)?.let { pt ->
+                val ll = LatLng(pt.latitude(), pt.longitude())
+                val on = map.projection.toScreenLocation(ll)
+                String.format(
+                    Locale.ROOT, "%.0f m from the camera target, drawn at %.0f,%.0f px",
+                    target?.distanceTo(ll) ?: Double.NaN, on.x, on.y,
+                )
+            }
+            diag = String.format(
+                Locale.ROOT, "layer %s, image %s, %d box(es) in the source (first: %s%s), %d placed in the whole view, car at %.0f,%.0f px of %dx%d",
+                if (style.getLayer(LabelKeepOut.LAYER) != null) "there" else "missing",
+                if (style.getImage(LabelKeepOut.imageName(1, 1)) != null) "there" else "missing",
+                inSource.size, first?.properties()?.toString() ?: "none", from?.let { ", $it" } ?: "",
+                anywhere.size, cx, cy, frames.view.width, frames.view.height,
+            )
             read = true
         }
         if (!read) {
@@ -100,11 +127,12 @@ object CarLabels {
         val a = area(pitch)
         val areaText = String.format(Locale.ROOT, "%.0f × %.0f dp round the car at pitch %.0f°", a[2] - a[0], a[3] - a[1], pitch)
         report.metric("${what}_names_on_car", if (names.isEmpty()) "none" else names.take(10).joinToString("; "))
+        report.metric("${what}_keep_out", diag)
         report.check(
             "ui", "$what: map names keep off the car and its compass ring", boxes > 0 && names.isEmpty(),
             "${names.size} name(s) over the car, keep-out box ${if (boxes > 0) "placed" else "missing"}",
             "keep-out box placed at the car, 0 names in the $areaText",
-            "MapLibre's placed symbols of the map style inside the ring's box less $SLACK_DP dp each side (CarLabels)",
+            "MapLibre's placed symbols of the map style inside the ring's box less $SLACK_DP dp each side (CarLabels); $diag",
         )
     }
 }
