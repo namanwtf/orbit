@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Fixed
 - Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
+- The app's own drive test now checks that map names stay off your car only once the map has actually placed the clear zone around it, so the check runs on every test drive instead of passing or failing by timing. (2026-12-13)
 
 ## 1.1.59 — 2026-12-12
 
