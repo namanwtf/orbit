@@ -120,6 +120,9 @@ import java.util.regex.Pattern
  *  - [signBoardOnMap]: guidance on fed GPS to Schiphol, the car stopped short
  *    of the first junction whose destination sign the lane view draws, and
  *    the signboard rendered there (read back from MapLibre), by day and night.
+ *  - [routeBadge]: route options to a place with other routes than the selected
+ *    one: each other route's time badge rendered as a rounded pill (read back
+ *    from MapLibre and from the screen's pixels), by day and night.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -1575,6 +1578,78 @@ class ScenarioE2ETest {
         assumeTrue("no junction with a destination sign on the routes tried in this test region", found)
     }
 
+    // ---- Route options' time badges ------------------------------------------------
+
+    /**
+     * Route options with other routes than the selected one, each with its time badge ("+3 min",
+     * map/RouteBadges) as a pill on its line: rendered by MapLibre, with its pill added to the style
+     * on the load, and its shape read back from the screen ([RouteBadgeCheck]), by day and by night
+     * (a theme switch loads a new style, and the pill is added to it again). The trip is the first
+     * of [BADGE_DESTINATIONS] (inside the test region) for which the phone's router, asked as the
+     * route sheet asks it, gives more than one route; none fails the test, naming each one's count.
+     */
+    @Test
+    fun routeBadge() = scenario {
+        val region = ensureRegion()
+        val candidates = BADGE_DESTINATIONS.filter { (l, _) -> inBbox(region.pack.bbox, pointOf(l)) }
+        report.metric("badge_candidates", candidates.joinToString(" / ") { it.second })
+        if (candidates.isEmpty()) throw StepFailed("none of the badge trips' destinations is inside ${region.pack.id}")
+        link = candidates.first().first
+        linkName = candidates.first().second
+        var since = SystemClock.uptimeMillis()
+        openLink()
+        val chosen = report.step("a trip with other routes") {
+            val m = model()
+            if (!Device.waitFor(30_000, 250) { m.location.value != null }) throw StepFailed("no GPS position within 30 s (run-e2e.sh sets it with adb emu geo fix)")
+            val from = m.location.value!!.let { LngLat(it.longitude, it.latitude) }
+            phase("route")
+            // The app's router as the route sheet asks it (NavigationEngine.routes: Valhalla's best plus alternates).
+            val counts = candidates.map { (l, n) ->
+                val t0 = SystemClock.uptimeMillis()
+                var found: Int? = null
+                Device.waitFor(20_000, 1_000) {
+                    found = runCatching { runBlocking { withTimeout(60_000) { app.navigation.routes(from, null, pointOf(l)) } }.size }.getOrNull()
+                    found != null
+                }
+                report.metric("badge_probe_" + n.lowercase(Locale.ROOT).replace(' ', '_'), "${found ?: "no answer"} route(s) in ${SystemClock.uptimeMillis() - t0} ms")
+                Triple(l, n, found ?: 0)
+            }
+            phase("browse")
+            val best = counts.firstOrNull { it.third >= 2 }
+            report.check(
+                "app", "a trip from Centraal with other route options", best != null, best?.let { "${it.third} routes to ${it.second}" } ?: "one route each",
+                "≥ 2 routes to one of them", counts.joinToString(", ") { "${it.second}: ${it.third}" },
+            )
+            best ?: throw StepFailed("no trip from Centraal to ${candidates.joinToString(", ") { it.second }} has another route option: no time badge to show")
+        }
+        if (chosen.first != link) {
+            link = chosen.first
+            linkName = chosen.second
+            since = SystemClock.uptimeMillis()
+            openLink()
+        }
+        placeCard(screenshot = false)
+        val tapped = SystemClock.uptimeMillis()
+        routeOptions(screenshot = false)
+        report.step("route options with badges") {
+            val r = model().routing.value
+            report.check("app", "other route options shown to $linkName", r.routes.size >= 2, r.routes.size, "≥ 2 routes", r.routes.joinToString(" / ") { "${(it.length / 100).toInt() / 10.0} km, ${(it.duration / 60).toInt()} min" })
+            if (r.routes.size < 2) throw StepFailed("the route sheet shows ${r.routes.size} route to $linkName, the router gave ${chosen.third}")
+            routeShown("route_badge_preview", tapped)
+        }
+        val f = s.frames ?: throw StepFailed("no map view")
+        report.step("badge by day") {
+            RouteBadgeCheck.run(report, f, "day", night = false, styleSinceMs = since, sheetTop = { RoutePreview(report, f, model()).sheetTop(linkName) }, shot = s::screenshot, shotName = "preview-day")
+        }
+        report.step("badge by night") {
+            val switched = SystemClock.uptimeMillis()
+            theme(night = true)
+            val dark = Device.waitFor(60_000, 500) { StyleTheme.backgroundLuminance(f)?.let { it <= 0.3 } == true }
+            report.check("ui", "night map for the badge", dark, dark, "true", "the live style's background luminance ≤ 0.3")
+            RouteBadgeCheck.run(report, f, "night", night = true, styleSinceMs = switched, sheetTop = { RoutePreview(report, f, model()).sheetTop(linkName) }, shot = s::screenshot, shotName = "preview-night")
+        }
+    }
+
     private fun pointOf(geo: String): LngLat = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(geo)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
         ?: LngLat(0.0, 0.0)
 
@@ -1891,6 +1966,20 @@ class ScenarioE2ETest {
             "geo:52.3105,4.7683?q=52.3105,4.7683(Schiphol)" to "Schiphol",
             "geo:52.3946,4.8630?q=52.3946,4.8630(Nieuwe Hemweg)" to "Nieuwe Hemweg",
             "geo:52.3467,4.9178?q=52.3467,4.9178(Amstelstation)" to "Amstelstation",
+        )
+
+        /**
+         * Where the route badge test routes from Centraal, tried in order (those inside the test region):
+         * trips across the centre with more than one sensible way, the first one a recorded Valhalla
+         * answer gave three routes for (assets/e2e/route-amsterdam.json, to Vondelpark's Van Eeghenstraat).
+         */
+        val BADGE_DESTINATIONS = listOf(
+            "geo:52.3572,4.8686?q=52.3572,4.8686(Van Eeghenstraat)" to "Van Eeghenstraat",
+            "geo:52.3606,4.9311?q=52.3606,4.9311(Muiderpoort)" to "Muiderpoort",
+            "geo:52.3543,4.8963?q=52.3543,4.8963(Sarphatipark)" to "Sarphatipark",
+            "geo:52.3777,4.8575?q=52.3777,4.8575(Erasmuspark)" to "Erasmuspark",
+            "geo:52.3488,4.8680?q=52.3488,4.8680(Olympiaplein)" to "Olympiaplein",
+            "geo:52.3660,4.9166?q=52.3660,4.9166(Artis)" to "Artis",
         )
 
         /** The browse map's zoom for the look pictures: streets, parks and water around the link's place. */
