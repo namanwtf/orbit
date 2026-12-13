@@ -3,47 +3,71 @@ package org.orbitmaps.app.e2e
 import android.graphics.RectF
 import android.os.SystemClock
 import androidx.test.uiautomator.By
-import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
-import org.maplibre.android.style.sources.GeoJsonSource
-import org.maplibre.geojson.Point
 import org.orbitmaps.app.map.LabelKeepOut
-import org.orbitmaps.app.map.OrbitStyle
-import org.orbitmaps.app.ui.COMPASS_RING_DP
 import java.util.Locale
 
 /**
  * The map's names keep off the following car and its compass ring (map/LabelKeepOut): with the
- * follow camera on the car, MapLibre has placed the invisible keep-out box at the car, and none of
- * the map style's symbols (street, place and POI names, shields, icons) lies over the car and the
- * inner part of its ring.
+ * follow camera on the car, MapLibre has placed the invisible box over the ring (box 0 of the
+ * keep-out layer), and none of the map style's symbols (street, place and POI names, shields,
+ * icons) is placed inside it.
  *
- * MapLibre answers both queries from its latest placement, in the screen terms of that placement,
- * so slow frames do not matter. The box is written once per fix while the camera glides on, so on
- * CI's 4× simulated drive it can sit up to a couple of fixes' travel from the car; the area judged
- * is the ring's box less [SLACK_DP] on each side ([area]), which such a lag never uncovers.
+ * Both are read from MapLibre's latest placement, in the screen terms of that placement: the
+ * box's edges by halving strips of the screen ([edges]), then the names inside it. So the check
+ * holds however slow the frames are. On the CI emulator a frame of the moving drive takes seconds
+ * and the camera runs on between them, so where that placement put the box, relative to where
+ * the car is drawn now, says little: it is reported ([what]_ring_box), not judged. That the box
+ * is written at the follow camera's own point for the fix is unit-tested (MapPuckTest).
  */
 object CarLabels {
     /** The following car at the camera's focal point (ui/MainScreen: "Your position", dimmed "Your estimated position"). */
     private val FOLLOWING_CAR = java.util.regex.Pattern.compile("Your (estimated )?position")
 
-    /** Left out of the ring's box on each side: two fixes at 4× (about 110 m) at the follow zoom 15, foreshortened by the tilt. */
-    const val SLACK_DP = 40.0
-
-    /** The judged area is never thinner than this (dp each way from the car). */
-    const val MIN_HALF_DP = 20.0
-
     /** How long to wait for the following car, and then for a frame drawn after it was back. */
     private const val CAR_MS = 30_000L
     private const val FRAME_MS = 40_000L
 
-    /** The area judged round the car (dp from it: left, top, right, bottom) on a map tilted [pitchDeg]. */
-    fun area(pitchDeg: Double): DoubleArray {
-        val ring = LabelKeepOut.ring(pitchDeg, COMPASS_RING_DP.toDouble())
-        val hw = maxOf(MIN_HALF_DP, ring.w / 2 - SLACK_DP)
-        val hh = maxOf(MIN_HALF_DP, ring.h / 2 - SLACK_DP)
-        return doubleArrayOf(-hw, -hh, hw, hh)
+    /** Names are looked for this far inside the box's edges (dp), so one that only touches an edge is not counted. */
+    const val INSET_DP = 2.0
+
+    /** The box's edges, px in the map view: left, top, right, bottom. */
+    class Edges(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+    /**
+     * The edges of what [hit] finds in a [w] × [h] px view, to a pixel: the smallest x with
+     * something left of it, the largest with something right of it, and the same down the view.
+     * [hit] (left, top, right, bottom) must be true for a strip that holds any of it. Null if none.
+     */
+    fun edges(w: Float, h: Float, hit: (Float, Float, Float, Float) -> Boolean): Edges? {
+        if (!hit(0f, 0f, w, h)) return null
+        // The least v in 0..size for which grows(v) holds (it holds at size), or the most for which shrinks(v) holds (at 0).
+        fun least(size: Float, grows: (Float) -> Boolean): Float {
+            var lo = 0f
+            var hi = size
+            while (hi - lo > 1f) {
+                val mid = (lo + hi) / 2
+                if (grows(mid)) hi = mid else lo = mid
+            }
+            return hi
+        }
+        fun most(size: Float, shrinks: (Float) -> Boolean): Float {
+            var lo = 0f
+            var hi = size
+            while (hi - lo > 1f) {
+                val mid = (lo + hi) / 2
+                if (shrinks(mid)) lo = mid else hi = mid
+            }
+            return lo
+        }
+        return Edges(
+            left = least(w) { hit(0f, 0f, it, h) },
+            top = least(h) { hit(0f, 0f, w, it) },
+            right = most(w) { hit(it, 0f, w, h) },
+            bottom = most(h) { hit(0f, it, w, h) },
+        )
     }
 
     fun check(report: E2eReport, frames: MapFrames, what: String) {
@@ -73,66 +97,67 @@ object CarLabels {
             return
         }
         var names = emptyList<String>()
-        var boxes = 0
+        var box: Edges? = null
         var pitch = Double.NaN
+        var density = 1f
+        var carX = 0f
+        var carY = 0f
         var read = false
-        var diag = ""
+        var tookMs = 0L
         Device.instrumentation.runOnMainSync {
             val map = frames.map ?: return@runOnMainSync
             val style = map.style ?: return@runOnMainSync
+            val started = SystemClock.uptimeMillis()
             val at = IntArray(2)
             frames.view.getLocationOnScreen(at)
-            val d = frames.view.resources.displayMetrics.density
+            density = frames.view.resources.displayMetrics.density
             pitch = map.cameraPosition.tilt
-            val cx = bounds.exactCenterX() - at[0]
-            val cy = bounds.exactCenterY() - at[1]
-            val a = area(pitch)
-            val rect = RectF((cx + a[0] * d).toFloat(), (cy + a[1] * d).toFloat(), (cx + a[2] * d).toFloat(), (cy + a[3] * d).toFloat())
-            val layers = style.layers.filterIsInstance<SymbolLayer>()
-                .filter { it.visibility.value != "none" && !DriveLabelInk.appLayer(it.id) }.map { it.id }.toTypedArray()
-            if (layers.isNotEmpty()) {
-                names = map.queryRenderedFeatures(rect, *layers).map { f ->
-                    val name = runCatching { f.getStringProperty("name") }.getOrNull()
-                    "${f.properties()?.let { runCatching { it.get("class")?.asString }.getOrNull() } ?: "symbol"}${name?.let { " \"$it\"" } ?: ""}"
+            carX = bounds.exactCenterX() - at[0]
+            carY = bounds.exactCenterY() - at[1]
+            val ring = Expression.eq(Expression.get(LabelKeepOut.BOX_PROP), Expression.literal(0))
+            box = edges(frames.view.width.toFloat(), frames.view.height.toFloat()) { l, t, r, b ->
+                map.queryRenderedFeatures(RectF(l, t, r, b), ring, LabelKeepOut.LAYER).isNotEmpty()
+            }
+            box?.let { e ->
+                val inset = (INSET_DP * density).toFloat()
+                if (e.right - e.left > 2 * inset && e.bottom - e.top > 2 * inset) {
+                    names = names(map, style.layers, RectF(e.left + inset, e.top + inset, e.right - inset, e.bottom - inset))
                 }
             }
-            boxes = map.queryRenderedFeatures(RectF(cx - 10 * d, cy - 10 * d, cx + 10 * d, cy + 10 * d), LabelKeepOut.LAYER).size
-            // Where it went when it is not at the car: the layer, its images, the source's boxes, the boxes placed anywhere.
-            val inSource = (style.getSource(OrbitStyle.PUCK) as? GeoJsonSource)
-                ?.querySourceFeatures(Expression.eq(Expression.get(OrbitStyle.PUCK_KIND), LabelKeepOut.KIND)).orEmpty()
-            val anywhere = map.queryRenderedFeatures(RectF(0f, 0f, frames.view.width.toFloat(), frames.view.height.toFloat()), LabelKeepOut.LAYER)
-            val target = map.cameraPosition.target
-            val first = inSource.firstOrNull()
-            val from = (first?.geometry() as? Point)?.let { pt ->
-                val ll = LatLng(pt.latitude(), pt.longitude())
-                val on = map.projection.toScreenLocation(ll)
-                String.format(
-                    Locale.ROOT, "%.0f m from the camera target, drawn at %.0f,%.0f px",
-                    target?.distanceTo(ll) ?: Double.NaN, on.x, on.y,
-                )
-            }
-            diag = String.format(
-                Locale.ROOT, "layer %s, image %s, %d box(es) in the source (first: %s%s), %d placed in the whole view, car at %.0f,%.0f px of %dx%d",
-                if (style.getLayer(LabelKeepOut.LAYER) != null) "there" else "missing",
-                if (style.getImage(LabelKeepOut.imageName(1, 1)) != null) "there" else "missing",
-                inSource.size, first?.properties()?.toString() ?: "none", from?.let { ", $it" } ?: "",
-                anywhere.size, cx, cy, frames.view.width, frames.view.height,
-            )
+            tookMs = SystemClock.uptimeMillis() - started
             read = true
         }
         if (!read) {
             report.note("$what: names off the car not checked: no map or style")
             return
         }
-        val a = area(pitch)
-        val areaText = String.format(Locale.ROOT, "%.0f × %.0f dp round the car at pitch %.0f°", a[2] - a[0], a[3] - a[1], pitch)
-        report.metric("${what}_names_on_car", if (names.isEmpty()) "none" else names.take(10).joinToString("; "))
-        report.metric("${what}_keep_out", diag)
+        val placed = box?.let { e ->
+            fun dp(v: Float) = v / density
+            String.format(
+                Locale.ROOT, "%.0f × %.0f dp, from %.0f, %.0f to %.0f, %.0f dp off the car drawn now (pitch %.0f°; the ring's box is %.0f × %.0f dp before the car's travel)",
+                dp(e.right - e.left), dp(e.bottom - e.top), dp(e.left - carX), dp(e.top - carY), dp(e.right - carX), dp(e.bottom - carY),
+                pitch, LabelKeepOut.ring(pitch, org.orbitmaps.app.ui.COMPASS_RING_DP.toDouble()).w, LabelKeepOut.ring(pitch, org.orbitmaps.app.ui.COMPASS_RING_DP.toDouble()).h,
+            )
+        }
+        report.metric("${what}_ring_box", placed ?: "not placed")
+        report.metric("${what}_ring_box_read_ms", tookMs)
+        report.metric("${what}_names_in_ring_box", if (names.isEmpty()) "none" else names.take(10).joinToString("; "))
         report.check(
-            "ui", "$what: map names keep off the car and its compass ring", boxes > 0 && names.isEmpty(),
-            "${names.size} name(s) over the car, keep-out box ${if (boxes > 0) "placed" else "missing"}",
-            "keep-out box placed at the car, 0 names in the $areaText",
-            "MapLibre's placed symbols of the map style inside the ring's box less $SLACK_DP dp each side (CarLabels); $diag",
+            "ui", "$what: map names keep off the car and its compass ring", box != null && names.isEmpty(),
+            if (box == null) "no keep-out box over the ring placed" else "${names.size} name(s) inside the ring's keep-out box",
+            "the ring's keep-out box placed, 0 names inside it",
+            "MapLibre's latest placement: the keep-out layer's box 0, its edges found by halving strips of the map, and the map style's symbols placed inside it, $INSET_DP dp in from its edges (CarLabels)",
         )
+    }
+
+    /** The map style's symbols (not the app's own layers) placed in [rect]: their class and name. */
+    private fun names(map: MapLibreMap, layers: List<org.maplibre.android.style.layers.Layer>, rect: RectF): List<String> {
+        val ids = layers.filterIsInstance<SymbolLayer>()
+            .filter { it.visibility.value != "none" && !DriveLabelInk.appLayer(it.id) }.map { it.id }.toTypedArray()
+        if (ids.isEmpty()) return emptyList()
+        return map.queryRenderedFeatures(rect, *ids).map { f ->
+            val name = runCatching { f.getStringProperty("name") }.getOrNull()
+            "${f.properties()?.let { runCatching { it.get("class")?.asString }.getOrNull() } ?: "symbol"}${name?.let { " \"$it\"" } ?: ""}"
+        }
     }
 }

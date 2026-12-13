@@ -66,6 +66,23 @@ class DriveKeepOutTest {
     }
 
     @Test
+    fun theRingsBoxCoversTheCarsWayToTheNextFix() {
+        // Navigating, the camera runs on up to 1.25 fix intervals ahead (nav/FollowGlide); with
+        // animations off it jumps to the fix; a free drive eases up to it from behind.
+        assertEquals(1.25, DriveKeepOut.aheadS(navActive = true, reducedMotion = false, navIntervalMs = 1000, driveIntervalMs = 1000), 1e-9)
+        assertEquals(2.5, DriveKeepOut.aheadS(navActive = true, reducedMotion = false, navIntervalMs = 5000, driveIntervalMs = 1000), 1e-9)
+        assertEquals(0.0, DriveKeepOut.aheadS(navActive = true, reducedMotion = true, navIntervalMs = 1000, driveIntervalMs = 1000), 1e-9)
+        assertEquals(-1.05, DriveKeepOut.aheadS(navActive = false, reducedMotion = false, navIntervalMs = 1000, driveIntervalMs = 1000), 1e-9)
+        // The ring's box, stretched up the screen; the panels as they are.
+        val panel = Slot(0f, 0f, 300f, 120f)
+        val plain = DriveKeepOut.of(car, 45.0, carX, carY, mapW, mapH, listOf(panel), d)!!
+        val k = DriveKeepOut.of(car, 45.0, carX, carY, mapW, mapH, listOf(panel), d, travelDp = doubleArrayOf(0.0, -14.0))!!
+        assertEquals(LabelKeepOut.swept(plain.boxes[0], 0.0, -14.0), k.boxes[0])
+        assertEquals(plain.boxes[0].h + 20.0, k.boxes[0].h, 1e-9)
+        assertEquals(plain.boxes[1], k.boxes[1])
+    }
+
+    @Test
     fun theNavigationHudsPanelsAreItsFrameMovedToTheRoot() {
         val g = HudGeometry()
         assertTrue(DriveKeepOut.hudPanels(g).isEmpty())

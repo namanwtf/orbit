@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.map.LabelKeepOut
+import org.orbitmaps.app.nav.FollowGlide
+import org.orbitmaps.app.ui.theme.ReduceMotion
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -41,9 +43,21 @@ object DriveKeepOut {
         g.frame?.slots?.map { it.copy(x = it.x + g.origin.x, y = it.y + g.origin.y) } ?: emptyList()
 
     /**
+     * Seconds of travel the car is drawn from the fix the keep-out is written for, at the far end of a
+     * fix interval (map/LabelKeepOut.travel): navigating, the camera runs on ahead of the fix
+     * (nav/FollowGlide), or jumps to it with animations off; in a free drive it eases up to the fix
+     * from the one before over the interval (ui/FreeDriveOverlay), so the car is behind it.
+     */
+    fun aheadS(navActive: Boolean, reducedMotion: Boolean, navIntervalMs: Int, driveIntervalMs: Int): Double = when {
+        navActive -> if (reducedMotion) 0.0 else FollowGlide.aheadCapS(navIntervalMs)
+        else -> -ReduceMotion.cameraMs(driveIntervalMs + 50, reducedMotion) / 1000.0
+    }
+
+    /**
      * The keep-out for the follow car at [car] on the map (null: none, the map puck marks the
      * position) drawn at [carX], [carY] px on a map [mapW] × [mapH] px tilted [pitchDeg]: its compass
-     * ring ([ringDp] across) and each of [panels] (root px) that is on the map and smaller than
+     * ring ([ringDp] across), stretched along the car's [travelDp] between two fixes (dp, x right,
+     * y down), and each of [panels] (root px) that is on the map and smaller than
      * [MAX_SHARE] of it, widened to whole dp so a sub-pixel move rewrites nothing.
      */
     fun of(
@@ -56,10 +70,12 @@ object DriveKeepOut {
         panels: List<Slot>,
         density: Float,
         ringDp: Double = COMPASS_RING_DP.toDouble(),
+        travelDp: DoubleArray? = null,
     ): LabelKeepOut.At? {
         if (car == null || density <= 0f || mapW <= 0f || mapH <= 0f) return null
         val map = Slot(0f, 0f, mapW, mapH)
-        val boxes = listOf(LabelKeepOut.ring(pitchDeg, ringDp)) + panels
+        val ring = LabelKeepOut.ring(pitchDeg, ringDp).let { r -> travelDp?.let { LabelKeepOut.swept(r, it[0], it[1]) } ?: r }
+        val boxes = listOf(ring) + panels
             .filter { it.overlaps(map) && it.w * it.h < mapW * mapH * MAX_SHARE }
             .map { p ->
                 val x = floor((p.x - carX) / density.toDouble())

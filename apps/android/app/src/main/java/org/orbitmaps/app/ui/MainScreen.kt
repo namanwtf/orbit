@@ -305,9 +305,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val w = m.view.width.toFloat()
         val h = m.view.height.toFloat()
         val panels = if (compact) emptyList() else if (nav.active) DriveKeepOut.hudPanels(hudGeometry) else drivePanels.all()
+        // Where the car is drawn by the next fix: the ring's box covers its way there.
+        val travel = org.orbitmaps.app.map.LabelKeepOut.travel(
+            speedMps = if (nav.active) nav.speed else drive.speedMps,
+            aheadS = DriveKeepOut.aheadS(nav.active, still, nav.fixIntervalMs, drive.fixIntervalMs),
+            courseDeg = if (nav.active) targetBearing.floatValue.toDouble() else drive.puckHeading,
+            cameraBearingDeg = camBearing.floatValue.toDouble(),
+            pitchDeg = camPitch.floatValue.toDouble(),
+            zoom = camZoom.floatValue.toDouble(),
+            latDeg = car.lat,
+        )
         return DriveKeepOut.of(
             car, camPitch.floatValue.toDouble(), w / 2, org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h.toInt()).toFloat(),
-            w, h, panels, m.view.resources.displayMetrics.density,
+            w, h, panels, m.view.resources.displayMetrics.density, travelDp = travel,
         )
     }
 

@@ -2,10 +2,13 @@ package org.orbitmaps.app.map
 
 import org.orbitmaps.app.geo.LngLat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sign
 import kotlin.math.sin
 
 /**
@@ -24,8 +27,10 @@ import kotlin.math.sin
  * While following, the car stays on the focal point and the panels stay where they are on screen, so
  * the offsets hold however the camera moves, turns or tilts: the boxes are written with the puck's
  * data once per GPS fix at most (not at all while the car stands), never per frame. Between two fixes
- * the camera glides at most one fix's travel from the point they were written for: a few dp at the
- * follow camera's speed-based zoom, inside [MARGIN_DP]. MapLibre keeps a box at the size given here
+ * the car is drawn away from the point they were written for, by up to one fix's travel and a
+ * quarter (the navigation camera runs on ahead of the fix, nav/FollowGlide) or one fix's travel
+ * behind (the free drive camera eases up to it): the ring's box is stretched along that travel
+ * ([travel], [swept]), about 20 dp at motorway speed. MapLibre keeps a box at the size given here
  * where it is drawn at the padded viewport's centre, which is exactly the car's spot (FollowFocus).
  */
 object LabelKeepOut {
@@ -39,6 +44,9 @@ object LabelKeepOut {
     const val IMAGE_PROP = "img"
     const val SIZE_PROP = "s"
     const val OFFSET_PROP = "o"
+
+    /** Feature property: which of [At.boxes] the symbol covers (0, the first: the car's ring), so its placed extent can be read back. */
+    const val BOX_PROP = "b"
 
     /** The boxes' short side in their images (dp): small, transparent images; icon-size scales them up. */
     const val UNIT_DP = 8
@@ -60,6 +68,13 @@ object LabelKeepOut {
 
     /** Heights are rounded up to this many dp, so a slight tilt rewrites nothing. */
     const val STEP_DP = 10.0
+
+    /** The ring's box is stretched by at most this much each way ([swept]): a wild speed never blanks the map. */
+    const val MAX_TRAVEL_DP = 150.0
+
+    /** MapLibre's tile side in dp, and the Earth's circumference (m): the ground scale at a zoom. */
+    private const val TILE_DP = 512.0
+    private const val EARTH_M = 40_075_016.686
 
     /** A box in dp, relative to the car's point on screen: [x], [y] its top-left corner (x right, y down). */
     data class Box(val x: Double, val y: Double, val w: Double, val h: Double) {
@@ -89,6 +104,42 @@ object LabelKeepOut {
         val w = ringDp + 2 * MARGIN_DP
         val h = ceil((ringDp * min(1.0, cos(p) + PERSPECTIVE_GROWTH * sin(p)) + 2 * MARGIN_DP) / STEP_DP - 1e-9) * STEP_DP
         return Box(-w / 2, -h / 2, w, h)
+    }
+
+    /**
+     * How far the car is drawn from the point the boxes were written for, [aheadS] seconds of travel
+     * later (negative: still on its way to it) at [speedMps] along [courseDeg], on a map turned to
+     * [cameraBearingDeg], tilted [pitchDeg], at [zoom] and latitude [latDeg]: dp on screen, x right
+     * and y down. Near the focal point a ground length along the view looks cos(pitch) as long.
+     */
+    fun travel(
+        speedMps: Double,
+        aheadS: Double,
+        courseDeg: Double,
+        cameraBearingDeg: Double,
+        pitchDeg: Double,
+        zoom: Double,
+        latDeg: Double,
+    ): DoubleArray {
+        val m = speedMps.coerceAtLeast(0.0) * aheadS
+        if (m == 0.0 || !m.isFinite() || !zoom.isFinite()) return doubleArrayOf(0.0, 0.0)
+        val dpPerM = TILE_DP * 2.0.pow(zoom) / (EARTH_M * max(0.01, cos(Math.toRadians(latDeg))))
+        val turn = Math.toRadians(courseDeg - cameraBearingDeg)
+        val tilt = cos(Math.toRadians(pitchDeg.coerceIn(0.0, 85.0)))
+        return doubleArrayOf(m * dpPerM * sin(turn), -m * dpPerM * cos(turn) * tilt)
+    }
+
+    /**
+     * [b] stretched to cover itself moved by [dx], [dy] dp too (the car's travel between two fixes),
+     * each rounded out to [STEP_DP] and at most [MAX_TRAVEL_DP]: heading-up, the travel is straight
+     * up the screen and the box grows by just that.
+     */
+    fun swept(b: Box, dx: Double, dy: Double): Box {
+        fun out(v: Double): Double =
+            if (!v.isFinite()) 0.0 else sign(v) * min(MAX_TRAVEL_DP, ceil(abs(v) / STEP_DP - 1e-9) * STEP_DP)
+        val sx = out(dx)
+        val sy = out(dy)
+        return Box(b.x + min(0.0, sx), b.y + min(0.0, sy), b.w + abs(sx), b.h + abs(sy))
     }
 
     /** A panel at [x], [y] (top-left), [w] × [h] dp relative to the car's point, with [PANEL_MARGIN_DP] round it. */
@@ -123,12 +174,12 @@ object LabelKeepOut {
     fun features(at: At?): List<String> {
         if (at == null) return emptyList()
         val coord = String.format(Locale.ROOT, "[%.6f,%.6f]", at.position.lon, at.position.lat)
-        return at.boxes.flatMap(::tiles).map { t ->
+        return at.boxes.flatMapIndexed { box, b -> tiles(b).map { box to it } }.map { (box, t) ->
             // icon-offset is in the image's units, times icon-size.
             String.format(
                 Locale.ROOT,
-                """{"type":"Feature","properties":{"${OrbitStyle.PUCK_KIND}":"$KIND","$IMAGE_PROP":"%s","$SIZE_PROP":%.3f,"$OFFSET_PROP":[%.3f,%.3f]},"geometry":{"type":"Point","coordinates":%s}}""",
-                t.image, t.size, t.dx / t.size, t.dy / t.size, coord,
+                """{"type":"Feature","properties":{"${OrbitStyle.PUCK_KIND}":"$KIND","$BOX_PROP":%d,"$IMAGE_PROP":"%s","$SIZE_PROP":%.3f,"$OFFSET_PROP":[%.3f,%.3f]},"geometry":{"type":"Point","coordinates":%s}}""",
+                box, t.image, t.size, t.dx / t.size, t.dy / t.size, coord,
             )
         }
     }

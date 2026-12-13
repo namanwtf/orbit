@@ -33,6 +33,38 @@ class LabelKeepOutTest {
     }
 
     @Test
+    fun theCarsTravelBetweenTwoFixesIsUpTheScreenHeadingUpAndForeshortenedByTheTilt() {
+        // 120 km/h for the glide's 1.25 s at the follow camera's motorway zoom 15, Noida (28.57° N), tilted 45°.
+        val t = LabelKeepOut.travel(33.3, 1.25, 80.0, 80.0, 45.0, 15.0, 28.57)
+        val dpPerM = 512 * Math.pow(2.0, 15.0) / (40_075_016.686 * Math.cos(Math.toRadians(28.57)))
+        assertEquals(0.0, t[0], 1e-9)
+        assertEquals(-33.3 * 1.25 * dpPerM * Math.cos(Math.toRadians(45.0)), t[1], 1e-9)
+        assertTrue(t[1] in -20.0..-10.0)
+        // Behind (the camera still easing up to the fix): down the screen.
+        assertTrue(LabelKeepOut.travel(33.3, -1.05, 80.0, 80.0, 45.0, 15.0, 28.57)[1] > 0)
+        // North-up driving east: to the right, not foreshortened.
+        val east = LabelKeepOut.travel(10.0, 1.0, 90.0, 0.0, 45.0, 16.0, 0.0)
+        assertEquals(10.0 * 512 * Math.pow(2.0, 16.0) / 40_075_016.686, east[0], 1e-6)
+        assertEquals(0.0, east[1], 1e-6)
+        // Standing, or no time: no travel.
+        assertEquals(listOf(0.0, 0.0), LabelKeepOut.travel(0.0, 1.25, 0.0, 0.0, 45.0, 15.0, 28.57).toList())
+        assertEquals(listOf(0.0, 0.0), LabelKeepOut.travel(20.0, 0.0, 0.0, 0.0, 45.0, 15.0, 28.57).toList())
+    }
+
+    @Test
+    fun theRingsBoxIsSweptAlongTheTravelInWholeStepsAndNoFurtherThanTheCap() {
+        val r = LabelKeepOut.ring(45.0, ring)
+        // 14 dp up the screen: 20 dp taller, upwards.
+        assertEquals(LabelKeepOut.Box(-85.0, -90.0, 170.0, 160.0), LabelKeepOut.swept(r, 0.0, -14.0))
+        // Down and left (behind, north-up): grows that way.
+        assertEquals(LabelKeepOut.Box(-95.0, -70.0, 180.0, 170.0), LabelKeepOut.swept(r, -3.0, 21.0))
+        // None: unchanged; a wild one: capped.
+        assertEquals(r, LabelKeepOut.swept(r, 0.0, 0.0))
+        assertEquals(r, LabelKeepOut.swept(r, Double.NaN, 0.0))
+        assertEquals(r.h + LabelKeepOut.MAX_TRAVEL_DP, LabelKeepOut.swept(r, 0.0, -5000.0).h, 1e-9)
+    }
+
+    @Test
     fun aPanelGetsItsMarginRoundIt() {
         val m = LabelKeepOut.PANEL_MARGIN_DP
         assertEquals(LabelKeepOut.Box(100.0 - m, -300.0 - m, 48.0 + 2 * m, 200.0 + 2 * m), LabelKeepOut.panel(100.0, -300.0, 48.0, 200.0))
@@ -89,6 +121,9 @@ class LabelKeepOutTest {
         val box = LabelKeepOut.Box(-30.0, -100.0, 60.0, 60.0)
         val f = LabelKeepOut.features(LabelKeepOut.At(car, listOf(box)))
         assertEquals(1, f.size)
+        // Each symbol says which box it covers: the car's ring is box 0.
+        val two = LabelKeepOut.features(LabelKeepOut.At(car, listOf(box, LabelKeepOut.Box(0.0, 0.0, 300.0, 40.0))))
+        assertEquals(listOf(0, 1, 1), two.map { JSONObject(it).getJSONObject("properties").getInt(LabelKeepOut.BOX_PROP) })
         val json = JSONObject(f.single())
         val coords = json.getJSONObject("geometry").getJSONArray("coordinates")
         assertEquals(car.lon, coords.getDouble(0), 1e-6)
