@@ -125,6 +125,35 @@ object OnTheWay {
         return projectOnLine(line.subList(i, line.size), cum.copyOfRange(i, cum.size), p)
     }
 
+    /** Where the user's opened list is: not open, in place in the callout slot, or as a sheet over the map. */
+    enum class ListMode { CLOSED, IN_PLACE, SHEET }
+
+    /** The list opened in place shows at least this many suggestions (all of them when fewer) with its heading. */
+    const val MIN_LIST_ROWS = 2
+
+    /**
+     * Whether the open list, measured in place, shows its heading and its first [MIN_LIST_ROWS] rows
+     * whole in the [roomDp] the slot leaves ([openRoomDp], from the last measured layout; null before
+     * the first one: no cap). [headDp] is the heading part as measured (padding, sign and Close, the
+     * heading's lines), [rowDp] the rows as measured, in order. Pure, unit-tested (OnTheWayTest).
+     */
+    fun fitsInPlace(roomDp: Float?, headDp: Float, rowDp: List<Float>): Boolean {
+        if (roomDp == null) return true
+        // Half a dp of slack for rounding between px and dp.
+        return headDp + rowDp.take(MIN_LIST_ROWS).sum() <= roomDp + 0.5f
+    }
+
+    /**
+     * The list's place after a layout of it: opened in place and it does not fit ([fitsInPlace]) -> the
+     * sheet, the way the highway ahead's details open; a sheet stays a sheet until it is closed, so the
+     * list never jumps back and forth while the room changes. Only on open and on a real change of the
+     * room or of the rows' measured sizes, never per frame.
+     */
+    fun afterLayout(mode: ListMode, fits: Boolean): ListMode = if (mode == ListMode.IN_PLACE && !fits) ListMode.SHEET else mode
+
+    /** What a tap on "+N" (or "All places ahead" in the choice) does: open in place first; an open list stays where it is. */
+    fun opened(mode: ListMode): ListMode = if (mode == ListMode.CLOSED) ListMode.IN_PLACE else mode
+
     /**
      * How tall (dp) the open list may be in the callout slot of [frame] (px, [density] px per dp) without
      * meeting the speed pill, its notes or the alert column above it, or the car's ring below it: the

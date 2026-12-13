@@ -261,4 +261,56 @@ class OnTheWayTest {
         // Wider (the list lifted above the ring): the full heading is tried again.
         assertFalse(CalloutFit.keepShort(120, 121))
     }
+
+    // ---- In place or as a sheet ----
+
+    @Test
+    fun theListStaysInPlaceOnlyWithRoomForItsHeadingAndTwoRows() {
+        // CI frame 11-parking-list: the junction view and the full speed column left the slot about 80 dp,
+        // the heading part alone; in place it showed no car park at all. Now: the sheet.
+        assertFalse(OnTheWay.fitsInPlace(82f, 88f, listOf(66f, 66f, 66f)))
+        // Room for the heading and two rows (the third scrolls): in place, as before.
+        assertTrue(OnTheWay.fitsInPlace(220f, 88f, listOf(66f, 66f, 66f)))
+        assertFalse(OnTheWay.fitsInPlace(219f, 88f, listOf(66f, 66f, 66f)))
+        // Rounding between px and dp never sends it to the sheet.
+        assertTrue(OnTheWay.fitsInPlace(219.6f, 88f, listOf(66f, 66f, 66f)))
+        // A single suggestion: the heading and that one row.
+        assertTrue(OnTheWay.fitsInPlace(154f, 88f, listOf(66f)))
+        assertFalse(OnTheWay.fitsInPlace(150f, 88f, listOf(66f)))
+        // A tall row (a two-line name, tags on two lines) counts as measured.
+        assertFalse(OnTheWay.fitsInPlace(220f, 88f, listOf(100f, 66f)))
+        // Before the first layout there is no cap.
+        assertTrue(OnTheWay.fitsInPlace(null, 88f, listOf(66f, 66f)))
+    }
+
+    @Test
+    fun aSheetStaysASheetUntilClosedAndOpeningTriesInPlaceFirst() {
+        val (closed, inPlace, sheet) = Triple(OnTheWay.ListMode.CLOSED, OnTheWay.ListMode.IN_PLACE, OnTheWay.ListMode.SHEET)
+        assertEquals(inPlace, OnTheWay.opened(closed))
+        assertEquals(inPlace, OnTheWay.opened(inPlace))
+        // "All places ahead" from a row of the sheet goes back to the sheet, not into the crowded slot.
+        assertEquals(sheet, OnTheWay.opened(sheet))
+        assertEquals(sheet, OnTheWay.afterLayout(inPlace, fits = false))
+        assertEquals(inPlace, OnTheWay.afterLayout(inPlace, fits = true))
+        // More room later does not pull an open sheet back into the slot.
+        assertEquals(sheet, OnTheWay.afterLayout(sheet, fits = true))
+        assertEquals(closed, OnTheWay.afterLayout(closed, fits = false))
+    }
+
+    @Test
+    fun withTheJunctionViewAndTheFullSpeedColumnTheListOpensAsASheet() {
+        val head = 88f
+        val rows = listOf(66f, 66f, 66f)
+        // A 411 x 891 dp phone, as in CI: the turn card with its junction view, and the speed column with the
+        // limit, average speed and remaining distance.
+        val (w, h) = 411f to 891f
+        val crowdedTurn = 360f
+        val crowded = layout.frame(w, h, crowdedTurn, 64f, 72f, 235f, 48f, 106f, callout = compact, car = car(w, h, crowdedTurn))
+        val tight = OnTheWay.openRoomDp(crowded, 1f, layout.gap, OnTheWay.OPEN_MAX_DP, CalloutPlacement.MIN_BESIDE_DP)!!
+        assertFalse("room $tight", OnTheWay.fitsInPlace(tight, head, rows))
+        // A plain turn card and the compact speed pill: in place, as before.
+        val calm = layout.frame(w, h, 132f, 64f, 72f, 120f, 48f, 106f, callout = compact, car = car(w, h, 132f))
+        val roomy = OnTheWay.openRoomDp(calm, 1f, layout.gap, OnTheWay.OPEN_MAX_DP, CalloutPlacement.MIN_BESIDE_DP)!!
+        assertTrue("room $roomy", OnTheWay.fitsInPlace(roomy, head, rows))
+    }
 }

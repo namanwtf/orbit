@@ -31,6 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +50,9 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -232,9 +238,11 @@ fun OnTheWayCard(
     /** A tap on a place: the add-as-stop choice (the toll gate and note still open the sheet). */
     onPlace: ((HighwayStop) -> Unit)? = null,
     openMaxDp: Float? = null,
+    /** The list opened in place does not show its heading and two rows in [openMaxDp] (OnTheWay.fitsInPlace): open it as a sheet. */
+    onNoRoom: () -> Unit = {},
 ) {
     if (open && callout.all.isNotEmpty()) {
-        OnTheWayList(callout, travelled, units, onClose = { onExpand(false) }, modifier, note, onOpen, onPlace, openMaxDp)
+        OnTheWayList(callout, travelled, units, onClose = { onExpand(false) }, modifier, note, onOpen, onPlace, openMaxDp, onNoRoom)
         return
     }
     val c = LocalOrbitColors.current
@@ -363,104 +371,223 @@ private fun OnTheWayList(
     onSheet: (() -> Unit)?,
     onPlace: ((HighwayStop) -> Unit)?,
     openMaxDp: Float?,
+    onNoRoom: () -> Unit,
 ) {
     val c = LocalOrbitColors.current
     // The system Back closes the open list too (only while it is open), as Close does.
     BackHandler(onBack = onClose)
     val capped = if (openMaxDp != null) Modifier.heightIn(max = openMaxDp.dp) else Modifier
-    Frosted(modifier.widthIn(min = OnTheWay.OPEN_MIN_DP.dp, max = OnTheWay.OPEN_MAX_DP.dp), RoundedCornerShape(16.dp)) {
-        Column(capped.padding(vertical = 4.dp)) {
-            // The sign and Close on the top row; the heading on its own full-width line below them, two
-            // lines at most and no word broken, else the short heading (TalkBack still says it in full).
-            Row(Modifier.fillMaxWidth().padding(start = CalloutFit.PAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-                callout.all.firstOrNull()?.let { if (it.isParking) SuggestionSign(it, 18) else GlyphIcon(Glyph.SERVICES, c.goodInk, 18.dp, Modifier.clearAndSetSemantics {}) }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .minTouchSize()
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable(role = Role.Button, onClick = onClose)
-                        .semantics { contentDescription = OnTheWay.CLOSE },
-                    contentAlignment = Alignment.Center,
-                ) { GlyphIcon(Glyph.CLOSE, c.muted, 18.dp) }
+    // The heading part and the rows as measured (px; the rows scroll, so they are measured whole even
+    // when the slot shows none of them): with the slot's room they decide whether the list stays here
+    // or opens as a sheet (OnTheWay.fitsInPlace). Read when a size or the room changes, not per frame.
+    val density = LocalDensity.current.density
+    var headPx by remember { mutableIntStateOf(0) }
+    val rowPx = remember(callout.all.size) { mutableStateListOf<Int>().apply { repeat(callout.all.size) { add(0) } } }
+    val want = minOf(OnTheWay.MIN_LIST_ROWS, callout.all.size)
+    val measured = headPx > 0 && (0 until want).all { rowPx[it] > 0 }
+    val fits = !measured || OnTheWay.fitsInPlace(openMaxDp, headPx / density + LIST_PAD_DP * 2, rowPx.take(want).map { it / density })
+    LaunchedEffect(measured, fits) { if (measured && !fits) onNoRoom() }
+    val shown = measured && fits
+    Frosted(
+        // Not drawn until measured and fitting, so a list with no room for its rows never shows (it opens as a sheet).
+        modifier.widthIn(min = OnTheWay.OPEN_MIN_DP.dp, max = OnTheWay.OPEN_MAX_DP.dp).graphicsLayer { alpha = if (shown) 1f else 0f },
+        RoundedCornerShape(16.dp),
+    ) {
+        Column(capped.padding(vertical = LIST_PAD_DP.dp)) {
+            Column(Modifier.onSizeChanged { headPx = it.height }) {
+                // The sign and Close on the top row; the heading on its own full-width line below them, two
+                // lines at most and no word broken, else the short heading (TalkBack still says it in full).
+                Row(Modifier.fillMaxWidth().padding(start = CalloutFit.PAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+                    callout.all.firstOrNull()?.let { if (it.isParking) SuggestionSign(it, 18) else GlyphIcon(Glyph.SERVICES, c.goodInk, 18.dp, Modifier.clearAndSetSemantics {}) }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .minTouchSize()
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable(role = Role.Button, onClick = onClose)
+                            .semantics { contentDescription = OnTheWay.CLOSE },
+                        contentAlignment = Alignment.Center,
+                    ) { GlyphIcon(Glyph.CLOSE, c.muted, 18.dp) }
+                }
+                val full = OnTheWay.heading(callout)
+                // The line width the full heading last failed at (null: it fits); decided from the text's own layout.
+                var shortAt by remember(full) { mutableStateOf<Int?>(null) }
+                Text(
+                    if (shortAt != null) OnTheWay.shortHeading(callout) else full,
+                    color = c.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = CalloutFit.NAME_MAX_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CalloutFit.PAD_DP.dp)
+                        .padding(bottom = 4.dp)
+                        .semantics { heading(); contentDescription = full },
+                    onTextLayout = { r ->
+                        val box = r.layoutInput.constraints
+                        val width = if (box.hasBoundedWidth) box.maxWidth else Int.MAX_VALUE
+                        if (shortAt == null) {
+                            if (!CalloutFit.headingFits(r.multiParagraph.intrinsics.minIntrinsicWidth, width.toFloat(), r.hasVisualOverflow)) shortAt = width
+                        } else if (!CalloutFit.keepShort(shortAt, width)) {
+                            shortAt = null
+                        }
+                    },
+                )
             }
-            val full = OnTheWay.heading(callout)
-            // The line width the full heading last failed at (null: it fits); decided from the text's own layout.
-            var shortAt by remember(full) { mutableStateOf<Int?>(null) }
-            Text(
-                if (shortAt != null) OnTheWay.shortHeading(callout) else full,
-                color = c.text,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = CalloutFit.NAME_MAX_LINES,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = CalloutFit.PAD_DP.dp)
-                    .padding(bottom = 4.dp)
-                    .semantics { heading(); contentDescription = full },
-                onTextLayout = { r ->
-                    val box = r.layoutInput.constraints
-                    val width = if (box.hasBoundedWidth) box.maxWidth else Int.MAX_VALUE
-                    if (shortAt == null) {
-                        if (!CalloutFit.headingFits(r.multiParagraph.intrinsics.minIntrinsicWidth, width.toFloat(), r.hasVisualOverflow)) shortAt = width
-                    } else if (!CalloutFit.keepShort(shortAt, width)) {
-                        shortAt = null
-                    }
-                },
-            )
             // The rows scroll when the slot is short; the heading and Close stay.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                for (stop in callout.all) {
-                    val said = OnTheWay.said(stop, travelled, units)
-                    val tap = if (onPlace != null && HighwayText.canStop(stop)) {
-                        Modifier
-                            .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }
-                            .clearAndSetSemantics {
-                                contentDescription = said
-                                role = Role.Button
-                                onClick(AheadStop.ACTION) { onPlace(stop); true }
-                            }
-                    } else {
-                        Modifier.clearAndSetSemantics { contentDescription = said }
+                OnTheWayRows(callout, travelled, units, note, onSheet, onPlace) { i, h -> if (i < rowPx.size) rowPx[i] = h }
+            }
+        }
+    }
+}
+
+/**
+ * The open list as a sheet over the map, the way the highway ahead's details open ([HighwaySheet]):
+ * when the callout slot has no room for the list's heading and two rows (OnTheWay.fitsInPlace), e.g.
+ * with the junction view and the full speed column on screen. Same heading, same rows, the same tap
+ * into the add-as-stop choice; Close, Continue, a tap on the scrim and Back close it.
+ */
+@Composable
+fun OnTheWaySheet(
+    callout: OnTheWay.Callout,
+    travelled: Double,
+    units: Units,
+    onClose: () -> Unit,
+    note: String? = null,
+    onSheet: (() -> Unit)? = null,
+    onPlace: ((HighwayStop) -> Unit)? = null,
+) {
+    val c = LocalOrbitColors.current
+    BackHandler(onBack = onClose)
+    val reduced = LocalReduceMotion.current
+    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    val full = OnTheWay.heading(callout)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x4D000000))
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+            .semantics { paneTitle = full },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visibleState = shown,
+            enter = if (reduced) EnterTransition.None else slideInVertically(tween(ReduceMotion.tweenMs(220, reduced))) { it / 4 } + fadeIn(tween(ReduceMotion.tweenMs(220, reduced))),
+        ) {
+            Frosted(
+                Modifier
+                    .systemBarsPadding()
+                    .padding(top = 24.dp, start = 8.dp, end = 8.dp, bottom = 8.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    // Taps on the sheet itself must not reach the scrim.
+                    .pointerInput(Unit) { detectTapGestures { } },
+                RoundedCornerShape(22.dp),
+                tint = highwaySheetFill(c),
+            ) {
+                Column(Modifier.padding(vertical = 12.dp)) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        callout.all.firstOrNull()?.let { if (it.isParking) SuggestionSign(it, 20) else GlyphIcon(Glyph.SERVICES, c.goodInk, 20.dp, Modifier.clearAndSetSemantics {}) }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            full,
+                            color = c.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).semantics { heading(); contentDescription = full },
+                        )
+                        Box(
+                            Modifier
+                                .minTouchSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable(role = Role.Button, onClick = onClose)
+                                .semantics { contentDescription = OnTheWay.CLOSE },
+                            contentAlignment = Alignment.Center,
+                        ) { GlyphIcon(Glyph.CLOSE, c.muted, 20.dp) }
                     }
-                    // As narrow as the card may be beside the car's ring: the name on its own full-width line (two at most),
-                    // then the sign, the distance on one line with its unit, and the tags or brand, muted.
-                    Column(Modifier.fillMaxWidth().heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp)) {
-                        Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = CalloutFit.NAME_MAX_LINES, overflow = TextOverflow.Ellipsis)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                            SuggestionSign(stop, 14)
-                            Text(RouteCardLabel.keepUnits(units.roadDistance(OnTheWay.distanceM(stop, travelled)).toString()), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                            val sub = if (stop.isParking) HighwayText.parkingTags(stop) else if (stop.isPetrol) HighwayText.stationBrand(stop) else null
-                            sub?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        }
+                    Spacer(Modifier.height(4.dp))
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        OnTheWayRows(callout, travelled, units, note, onSheet, onPlace)
                     }
-                }
-                if (note != null) {
-                    Text(
-                        note,
-                        color = c.text,
-                        fontSize = 12.sp,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                if (onSheet != null) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = MinTouch)
-                            .clickable(role = Role.Button, onClick = onSheet)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        GlyphIcon(Glyph.SERVICES, c.accentInk, 16.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(HighwayText.TITLE, color = c.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton("Continue", Modifier.padding(horizontal = 16.dp).fillMaxWidth(), onClick = onClose)
                 }
             }
+        }
+    }
+}
+
+/** The open list's top and bottom padding (dp). */
+private const val LIST_PAD_DP = 4f
+
+/**
+ * The open list's rows, in place or in the sheet: every suggestion by kind (a tap into the add-as-stop
+ * choice), then the charger note and the highway sheet as rows. [onRowSize] gets each suggestion row's
+ * measured height (px) when it changes.
+ */
+@Composable
+private fun OnTheWayRows(
+    callout: OnTheWay.Callout,
+    travelled: Double,
+    units: Units,
+    note: String?,
+    onSheet: (() -> Unit)?,
+    onPlace: ((HighwayStop) -> Unit)?,
+    onRowSize: ((Int, Int) -> Unit)? = null,
+) {
+    val c = LocalOrbitColors.current
+    callout.all.forEachIndexed { i, stop ->
+        val said = OnTheWay.said(stop, travelled, units)
+        val tap = if (onPlace != null && HighwayText.canStop(stop)) {
+            Modifier
+                .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }
+                .clearAndSetSemantics {
+                    contentDescription = said
+                    role = Role.Button
+                    onClick(AheadStop.ACTION) { onPlace(stop); true }
+                }
+        } else {
+            Modifier.clearAndSetSemantics { contentDescription = said }
+        }
+        // As narrow as the card may be beside the car's ring: the name on its own full-width line (two at most),
+        // then the sign, the distance on one line with its unit, and the tags or brand, muted.
+        val sized = if (onRowSize != null) Modifier.onSizeChanged { onRowSize(i, it.height) } else Modifier
+        Column(Modifier.fillMaxWidth().then(sized).heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp)) {
+            Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = CalloutFit.NAME_MAX_LINES, overflow = TextOverflow.Ellipsis)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                SuggestionSign(stop, 14)
+                Text(RouteCardLabel.keepUnits(units.roadDistance(OnTheWay.distanceM(stop, travelled)).toString()), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                val sub = if (stop.isParking) HighwayText.parkingTags(stop) else if (stop.isPetrol) HighwayText.stationBrand(stop) else null
+                sub?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+    }
+    if (note != null) {
+        Text(
+            note,
+            color = c.text,
+            fontSize = 12.sp,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+    if (onSheet != null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = MinTouch)
+                .clickable(role = Role.Button, onClick = onSheet)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon(Glyph.SERVICES, c.accentInk, 16.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(HighwayText.TITLE, color = c.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
