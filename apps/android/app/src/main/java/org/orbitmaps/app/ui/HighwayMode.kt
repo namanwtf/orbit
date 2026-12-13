@@ -346,9 +346,7 @@ private fun MoreChip(more: Int, onExpand: () -> Unit) {
 private fun SuggestionSign(stop: HighwayStop, size: Int) {
     val c = LocalOrbitColors.current
     when {
-        stop.isParking -> Box(Modifier.size((size + 2).dp).clip(RoundedCornerShape(4.dp)).background(c.accentFill).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            Text("P", color = Color.White, fontSize = (size * 0.7f).sp, fontWeight = FontWeight.Bold)
-        }
+        stop.isParking -> ParkingSign((size + 2).dp)
         // Packs built before amenities were indexed have none: the glyph then. Wraps when the card is narrow: every icon stays.
         stop.isService && stop.info.amenities.isNotEmpty() -> FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (a in stop.info.amenities.take(6)) AmenityIcon(a, c.goodInk, size.dp)
