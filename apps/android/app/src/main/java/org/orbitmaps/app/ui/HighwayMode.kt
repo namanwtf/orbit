@@ -30,7 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlin.math.roundToInt
@@ -367,18 +370,11 @@ private fun OnTheWayList(
     val capped = if (openMaxDp != null) Modifier.heightIn(max = openMaxDp.dp) else Modifier
     Frosted(modifier.widthIn(min = OnTheWay.OPEN_MIN_DP.dp, max = OnTheWay.OPEN_MAX_DP.dp), RoundedCornerShape(16.dp)) {
         Column(capped.padding(vertical = 4.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The sign and Close on the top row; the heading on its own full-width line below them, two
+            // lines at most and no word broken, else the short heading (TalkBack still says it in full).
+            Row(Modifier.fillMaxWidth().padding(start = CalloutFit.PAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
                 callout.all.firstOrNull()?.let { if (it.isParking) SuggestionSign(it, 18) else GlyphIcon(Glyph.SERVICES, c.goodInk, 18.dp, Modifier.clearAndSetSemantics {}) }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    OnTheWay.heading(callout),
-                    color = c.text,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
+                Spacer(Modifier.weight(1f))
                 Box(
                     Modifier
                         .minTouchSize()
@@ -388,6 +384,31 @@ private fun OnTheWayList(
                     contentAlignment = Alignment.Center,
                 ) { GlyphIcon(Glyph.CLOSE, c.muted, 18.dp) }
             }
+            val full = OnTheWay.heading(callout)
+            // The line width the full heading last failed at (null: it fits); decided from the text's own layout.
+            var shortAt by remember(full) { mutableStateOf<Int?>(null) }
+            Text(
+                if (shortAt != null) OnTheWay.shortHeading(callout) else full,
+                color = c.text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = CalloutFit.NAME_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CalloutFit.PAD_DP.dp)
+                    .padding(bottom = 4.dp)
+                    .semantics { heading(); contentDescription = full },
+                onTextLayout = { r ->
+                    val box = r.layoutInput.constraints
+                    val width = if (box.hasBoundedWidth) box.maxWidth else Int.MAX_VALUE
+                    if (shortAt == null) {
+                        if (!CalloutFit.headingFits(r.multiParagraph.intrinsics.minIntrinsicWidth, width.toFloat(), r.hasVisualOverflow)) shortAt = width
+                    } else if (!CalloutFit.keepShort(shortAt, width)) {
+                        shortAt = null
+                    }
+                },
+            )
             // The rows scroll when the slot is short; the heading and Close stay.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 for (stop in callout.all) {

@@ -78,6 +78,7 @@ class OnTheWayTest {
         // The charger note moves to the list.
         assertFalse(c.noteShown)
         assertEquals(OnTheWay.PARKING_HEADING, OnTheWay.heading(c))
+        assertEquals(OnTheWay.PARKING_SHORT, OnTheWay.shortHeading(c))
         assertEquals(listOf(p1, p2, service, toll), c.all)
     }
 
@@ -233,5 +234,31 @@ class OnTheWayTest {
             }
         }
         assertTrue("narrowed $narrowed", narrowed > 0)
+    }
+
+    @Test
+    fun theListHeadingGetsTwoFullWidthLinesWithNoWordBrokenElseTheShortOne() {
+        // "Parking near destination" on the 86 dp line of a 110 dp list beside the ring: "destination"
+        // (its longest word, about 80 dp at 14 sp) fits, two lines, nothing cut: drawn in full.
+        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = CalloutFit.textDp(110f), cut = false))
+        // The old row left it about 40 dp beside the sign and Close: "destination" would break mid-word.
+        assertFalse(CalloutFit.headingFits(longestWord = 80f, lineWidth = 40f, cut = false))
+        // Every word fits but they need a third line: cut, so the short heading.
+        assertFalse(CalloutFit.headingFits(longestWord = 30f, lineWidth = 40f, cut = true))
+        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = 80f, cut = false))
+        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = Float.POSITIVE_INFINITY, cut = false))
+        // Off a car park the heading is short already.
+        val c = OnTheWay.rank(highway(stop("services", 5_000.0)), 1_000.0, emptyList(), hasNote = false)!!
+        assertEquals(OnTheWay.HEADING, OnTheWay.heading(c))
+        assertEquals(OnTheWay.HEADING, OnTheWay.shortHeading(c))
+    }
+
+    @Test
+    fun theShortHeadingStaysUntilTheLineIsWiderThanWhereTheFullOneFailed() {
+        assertFalse(CalloutFit.keepShort(null, 200))
+        assertTrue(CalloutFit.keepShort(120, 120))
+        assertTrue(CalloutFit.keepShort(120, 90))
+        // Wider (the list lifted above the ring): the full heading is tried again.
+        assertFalse(CalloutFit.keepShort(120, 121))
     }
 }

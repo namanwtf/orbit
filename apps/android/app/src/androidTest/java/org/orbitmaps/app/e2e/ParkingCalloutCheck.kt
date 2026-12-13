@@ -37,6 +37,12 @@ object ParkingCalloutCheck {
     private val CAR_PARK = By.desc(Pattern.compile("^(?!${Pattern.quote(OnTheWay.PARKING_HEADING)}).*from the destination.*", Pattern.DOTALL))
     private val MORE = By.desc(Pattern.compile("Show \\d+ more suggestions?"))
 
+    /** The card: its words start "Parking near destination: …". */
+    private val CARD = By.descStartsWith("${OnTheWay.PARKING_HEADING}:")
+
+    /** The open list's heading: drawn in full or short ("Parking"), it says the full heading to TalkBack. */
+    private val LIST_HEADING = By.desc(OnTheWay.PARKING_HEADING)
+
     /**
      * Waits (at most [timeoutMs]) until the car is [SLOW_AT_M] from the destination ([remainingM]), slows
      * the drive to 1×, then checks the callout, its list and its choice; [shot] takes the two frames.
@@ -55,7 +61,7 @@ object ParkingCalloutCheck {
         var found: Rect? = null
         Device.waitFor(APPROACH_MS, 250) {
             if (arrived()) return@waitFor true
-            found = read(By.descStartsWith(OnTheWay.PARKING_HEADING), 0) { it.visibleBounds }
+            found = read(CARD, 0) { it.visibleBounds }
             found != null
         }
         val bounds = found
@@ -80,7 +86,7 @@ object ParkingCalloutCheck {
         report.check("ui", "the parking callout has \"+N\" for the other car parks", more != null, if (more != null) "shown" else "not shown", "shown (the destination has several car parks)")
         if (more != null) {
             ui.click(more.x, more.y)
-            val heading = Device.find(By.text(OnTheWay.PARKING_HEADING), 5_000)
+            val heading = Device.find(LIST_HEADING, 5_000)
             // The arrival sheet has the same heading over its own list.
             if (arrived()) return failArrived("the list was checked")
             report.check("ui", "\"+N\" opens the list in place", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen")
@@ -94,7 +100,7 @@ object ParkingCalloutCheck {
                 report.check("ui", "the list has a Close button", close != null, if (close != null) "shown" else "not shown", "shown")
                 if (close != null) {
                     ui.click(close.x, close.y)
-                    val back = Device.find(By.descStartsWith(OnTheWay.PARKING_HEADING), 5_000)
+                    val back = Device.find(CARD, 5_000)
                     if (back == null && arrived()) return failArrived("the list closed")
                     report.check("ui", "Close folds the list back into the callout", back != null, if (back != null) "callout" else "not shown", "the callout again")
                 }

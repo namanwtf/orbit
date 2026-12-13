@@ -22,6 +22,9 @@ object OnTheWay {
     /** The list's heading otherwise. */
     const val HEADING = "On the way"
 
+    /** The car-park heading when [PARKING_HEADING] cannot fit its line budget (TalkBack still says it in full). */
+    const val PARKING_SHORT = "Parking"
+
     const val CLOSE = "Close the list"
 
     /** The open list's narrowest and widest (dp); the slot may make it narrower still. */
@@ -80,6 +83,9 @@ object OnTheWay {
     fun moreSaid(n: Int): String = if (n == 1) "Show 1 more suggestion" else "Show $n more suggestions"
 
     fun heading(c: Callout): String = if (c.parkingFirst) PARKING_HEADING else HEADING
+
+    /** The heading drawn when [heading] does not fit ([CalloutFit.headingFits]); "On the way" is short already. */
+    fun shortHeading(c: Callout): String = if (c.parkingFirst) PARKING_SHORT else HEADING
 
     /**
      * The card as one TalkBack item: as before for the highway ([HighwayText.hudCard]); with a car park
@@ -168,4 +174,19 @@ object CalloutFit {
         available <= 0f -> 0f
         else -> available / natural
     }
+
+    /**
+     * Whether the open list's heading fits its own full-width line of [lineWidth]: its longest word
+     * ([longestWord], same unit) fits on a line, so no word is broken in the middle, and the words took
+     * at most [NAME_MAX_LINES] lines, so nothing was [cut]. When not, the short heading is drawn
+     * ([OnTheWay.shortHeading]). An unbounded line always fits.
+     */
+    fun headingFits(longestWord: Float, lineWidth: Float, cut: Boolean): Boolean = !cut && longestWord <= lineWidth
+
+    /**
+     * Whether the short heading stays at [width], given it was chosen when the full one did not fit at
+     * [shortAt] (null: never). Only a wider line tries the full heading again, so it never flips back
+     * and forth at one width.
+     */
+    fun keepShort(shortAt: Int?, width: Int): Boolean = shortAt != null && width <= shortAt
 }
