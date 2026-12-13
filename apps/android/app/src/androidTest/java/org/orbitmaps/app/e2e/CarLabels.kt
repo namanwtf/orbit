@@ -28,6 +28,10 @@ import java.util.Locale
  * and the camera runs on between them, so where that placement put the box, relative to where
  * the car is drawn now, says little: it is reported ([what]_ring_box), not judged. That the box
  * is written at the follow camera's own point for the fix is unit-tested (MapPuckTest).
+ *
+ * Arrived, the app takes the following car and its boxes away (the map puck alone marks the
+ * position), so the drive test runs this early in the trip, with most of it ahead; should the car
+ * still arrive before the box is read, the check fails as that, not as a box MapLibre lost.
  */
 object CarLabels {
     /** The following car at the camera's focal point (ui/MainScreen: "Your position", dimmed "Your estimated position"). */
@@ -83,8 +87,11 @@ object CarLabels {
         )
     }
 
+    /** The trip is over: the app then takes the following car, and with it the keep-out boxes, away (rightly). */
+    private fun arrived(): Boolean = Device.ui.findObject(By.text("You have arrived")) != null
+
     fun check(report: E2eReport, frames: MapFrames, what: String) {
-        if (Device.ui.findObject(By.text("You have arrived")) != null) {
+        if (arrived()) {
             report.note("$what: names off the car not checked: already arrived")
             return
         }
@@ -115,6 +122,7 @@ object CarLabels {
         val started = SystemClock.uptimeMillis()
         val tries = ArrayList<String>()
         var got: Read? = null
+        var arrivedMeanwhile = false
         var seen = frames.lastDoneFrameStart()
         while (true) {
             val r = read(frames, bounds, ring) ?: run {
@@ -124,6 +132,13 @@ object CarLabels {
             tries += String.format(Locale.ROOT, "+%.1f s %s", (SystemClock.uptimeMillis() - started) / 1000.0, r.outcome)
             got = r
             if (r.box != null) break
+            // Arrived since the following car was found: no box is written any more, so none can be read.
+            // Still a failure (the box was not read), named as what it is.
+            if (arrived()) {
+                arrivedMeanwhile = true
+                tries += "arrived"
+                break
+            }
             if (!nextFrame(frames, seen, PLACED_MS - (SystemClock.uptimeMillis() - started))) break
             seen = frames.lastDoneFrameStart()
         }
@@ -142,10 +157,11 @@ object CarLabels {
         r.diag?.report(report, what)
         report.metric("${what}_names_in_ring_box", if (r.names.isEmpty()) "none" else r.names.take(10).joinToString("; "))
         // Whether the next placements keep the boxes (reported, not judged).
-        report.metric("${what}_keep_out_frames", sample(frames, ring))
+        report.metric("${what}_keep_out_frames", if (arrivedMeanwhile) "not sampled: arrived" else sample(frames, ring))
         report.check(
             "ui", "$what: map names keep off the car and its compass ring", r.box != null && r.names.isEmpty(),
-            if (r.box == null) "no keep-out box over the ring placed" else "${r.names.size} name(s) inside the ring's keep-out box",
+            if (r.box == null && arrivedMeanwhile) "the drive arrived before the ring's keep-out box was read"
+            else if (r.box == null) "no keep-out box over the ring placed" else "${r.names.size} name(s) inside the ring's keep-out box",
             "the ring's keep-out box placed, 0 names inside it",
             "MapLibre's placement: the keep-out layer's box 0, its edges found by halving strips of the map, and the map style's symbols placed inside it, $INSET_DP dp in from its edges, on the first frame whose placement holds the box for the whole read (CarLabels)",
         )
