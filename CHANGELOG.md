@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Navigation: the small blue "P" parking sign in the suggestion box, its list and the arrival sheet no longer shows its letter pushed down and cut off at the bottom (it looked like a small "p"): the "P" now sits in the middle of the sign at every size and every font size setting. A stop's number in the trip's stop list also stays inside its circle with large font sizes, and grows a little with them like the other signs. (2026-12-13)
+
 ## 1.1.61 — 2026-12-13
 
 ### Fixed

@@ -293,6 +293,11 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     // UiAutomator drives the app as a user would in the end-to-end test.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    // Compose UI tests on the device (e2e/SignBadgeTest): a composable drawn on its own and its pixels read.
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    // The empty activity those tests draw in, in the debug app only (never in a release APK).
+    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 /**

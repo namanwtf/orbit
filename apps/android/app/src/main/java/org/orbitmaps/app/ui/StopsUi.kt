@@ -119,9 +119,7 @@ private fun StopRow(
 ) {
     val c = LocalOrbitColors.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(c.accentFill), contentAlignment = Alignment.Center) {
-            Text("$number", color = androidx.compose.ui.graphics.Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
-        }
+        StopNumberBadge(number)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "Stop $number, ${stop.name}" + (detail?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") }) {
             Text(stop.name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
