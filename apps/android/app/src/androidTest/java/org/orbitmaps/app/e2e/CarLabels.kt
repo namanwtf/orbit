@@ -104,6 +104,7 @@ object CarLabels {
         var carY = 0f
         var read = false
         var tookMs = 0L
+        var diag: KeepOutState? = null
         Device.instrumentation.runOnMainSync {
             val map = frames.map ?: return@runOnMainSync
             val style = map.style ?: return@runOnMainSync
@@ -114,6 +115,7 @@ object CarLabels {
             pitch = map.cameraPosition.tilt
             carX = bounds.exactCenterX() - at[0]
             carY = bounds.exactCenterY() - at[1]
+            diag = KeepOutState.read(map, style, frames.view)
             val ring = Expression.eq(Expression.get(LabelKeepOut.BOX_PROP), Expression.literal(0))
             box = edges(frames.view.width.toFloat(), frames.view.height.toFloat()) { l, t, r, b ->
                 map.queryRenderedFeatures(RectF(l, t, r, b), ring, LabelKeepOut.LAYER).isNotEmpty()
@@ -141,13 +143,42 @@ object CarLabels {
         }
         report.metric("${what}_ring_box", placed ?: "not placed")
         report.metric("${what}_ring_box_read_ms", tookMs)
+        diag?.report(report, what)
         report.metric("${what}_names_in_ring_box", if (names.isEmpty()) "none" else names.take(10).joinToString("; "))
+        if (box == null) later(report, frames, what)
         report.check(
             "ui", "$what: map names keep off the car and its compass ring", box != null && names.isEmpty(),
             if (box == null) "no keep-out box over the ring placed" else "${names.size} name(s) inside the ring's keep-out box",
             "the ring's keep-out box placed, 0 names inside it",
             "MapLibre's latest placement: the keep-out layer's box 0, its edges found by halving strips of the map, and the map style's symbols placed inside it, $INSET_DP dp in from its edges (CarLabels)",
         )
+    }
+
+    /** With no box found: the keep-out layer as placed two frames later (diagnostics, bounded by [FRAME_MS]). */
+    private fun later(report: E2eReport, frames: MapFrames, what: String) {
+        val counts = ArrayList<String>()
+        val started = SystemClock.uptimeMillis()
+        var since = started
+        repeat(2) {
+            val drawn = Device.waitFor(FRAME_MS / 2, 250) {
+                if (frames.lastDoneFrameStart() > since) return@waitFor true
+                var underWay = false
+                Device.instrumentation.runOnMainSync { underWay = frames.frameUnderWay() }
+                if (!underWay && frames.quietMs() >= DriveLabels.REPAINT_QUIET_MS) Device.instrumentation.runOnMainSync { frames.map?.triggerRepaint() }
+                false
+            }
+            var got = "no frame"
+            if (drawn) {
+                since = frames.lastDoneFrameStart()
+                Device.instrumentation.runOnMainSync {
+                    val map = frames.map ?: return@runOnMainSync
+                    got = KeepOutState.rendered(map, frames.view) + "; source " +
+                        (map.style?.let { KeepOutState.read(map, it, frames.view).source } ?: "no style")
+                }
+            }
+            counts += String.format(Locale.ROOT, "+%.1f s: %s", (SystemClock.uptimeMillis() - started) / 1000.0, got)
+        }
+        report.metric("${what}_keep_out_later", counts.joinToString(" | "))
     }
 
     /** The map style's symbols (not the app's own layers) placed in [rect]: their class and name. */
