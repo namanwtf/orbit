@@ -1,0 +1,1 @@
+Fixed: the time label on the other route options ("+3 min") is a clean rounded pill again instead of a squashed, blurry oval, by day and by night.
