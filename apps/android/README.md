@@ -470,7 +470,10 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     parks (with their tags) and the highway's places in the card's own list
     (Close or Back folds it; its heading has its own line under the sign and
     Close, "Parking" when "Parking near destination" would not fit two lines
-    whole). Every suggestion, a car park too, taps into the
+    whole; when the slot has no room for the heading and two rows, e.g. with
+    the junction view and the full speed column, the same list opens as a
+    sheet like the highway ahead's, `OnTheWay.fitsInPlace`). Every suggestion,
+    a car park too, taps into the
     same add-as-stop choice. Squeezed beside the car's ring, every kind keeps
     its name on its own line (two at most) and its distance on one line with
     its unit, drawn smaller rather than broken (`CalloutFit`);

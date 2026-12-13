@@ -343,9 +343,11 @@ fun NavigationOverlay(
         if (route != null && hud != null && parking.isNotEmpty()) OnTheWay.parkingStops(parking, route.line, route.cum, hud.travelled) else emptyList()
     }
     val onTheWay = if (hud != null) OnTheWay.rank(highway, hud.travelled, parkingStops, evNote != null) else null
-    // The callout opened in place into its list; closed again by Close, or when there is nothing left to list.
-    var onTheWayOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(onTheWay == null) { if (onTheWay == null) onTheWayOpen = false }
+    // The callout opened into its list: in place, or as a sheet when the slot has no room for its heading and two
+    // rows (OnTheWay.afterLayout); closed again by Close or Back, or when there is nothing left to list.
+    var onTheWayList by remember { mutableStateOf(OnTheWay.ListMode.CLOSED) }
+    val onTheWayOpen = onTheWayList == OnTheWay.ListMode.IN_PLACE
+    LaunchedEffect(onTheWay == null) { if (onTheWay == null) onTheWayList = OnTheWay.ListMode.CLOSED }
     val density = LocalDensity.current.density
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
     // else the route's own path through the junction with the other roads the map knows there (none
@@ -489,7 +491,8 @@ fun NavigationOverlay(
         callout = {
             if (onTheWay != null && hud != null) {
                 OnTheWayCard(
-                    onTheWay, hud.travelled, units, open = onTheWayOpen, onExpand = { onTheWayOpen = it }, modifier = Modifier.hudOrder(HudOrder.ALERTS),
+                    onTheWay, hud.travelled, units, open = onTheWayOpen,
+                    onExpand = { onTheWayList = if (it) OnTheWay.opened(onTheWayList) else OnTheWay.ListMode.CLOSED }, modifier = Modifier.hudOrder(HudOrder.ALERTS),
                     // The charger note goes with the highway, as before.
                     note = evNote.takeIf { highway != null },
                     onOpen = if (highway != null) ({ highwaySheet = true }) else null,
@@ -497,6 +500,7 @@ fun NavigationOverlay(
                     onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
                     // Read from the last layout only while open (no extra layout pass): what the slot leaves before the speed pill or the car.
                     openMaxDp = if (onTheWayOpen) OnTheWay.openRoomDp(geometry.frame, density, 8f * density, OnTheWay.OPEN_MAX_DP * density, CalloutPlacement.MIN_BESIDE_DP * density) else null,
+                    onNoRoom = { onTheWayList = OnTheWay.afterLayout(onTheWayList, fits = false) },
                 )
             }
         },
@@ -552,6 +556,16 @@ fun NavigationOverlay(
         }
     }
 
+    // The list as a sheet (no room for it in the slot): same rows and taps; under the highway sheet it can open.
+    if (onTheWayList == OnTheWay.ListMode.SHEET && onTheWay != null && hud != null && !confirmEnd) {
+        OnTheWaySheet(
+            onTheWay, hud.travelled, units, onClose = { onTheWayList = OnTheWay.ListMode.CLOSED },
+            note = evNote.takeIf { highway != null },
+            onSheet = if (highway != null) ({ highwaySheet = true }) else null,
+            onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
+        )
+    }
+
     if (highwaySheet && highway != null && hud != null && !confirmEnd) {
         HighwaySheet(
             highway, hud.travelled, units, reminded, onRemind = vm::setReminder, onClose = { highwaySheet = false },
@@ -566,18 +580,18 @@ fun NavigationOverlay(
             units,
             onAdd = {
                 highwaySheet = false
-                onTheWayOpen = false
+                onTheWayList = OnTheWay.ListMode.CLOSED
                 vm.aheadStops.add()
             },
             onShowOnMap = onShowPlace?.let { show ->
                 {
                     vm.aheadStops.close()
                     highwaySheet = false
-                    onTheWayOpen = false
+                    onTheWayList = OnTheWay.ListMode.CLOSED
                     show(choice.place.position)
                 }
             },
-            // From the card: the highway sheet on a highway, else the card's own list opened in place.
+            // From the card: the highway sheet on a highway, else the card's own list (in place, or the sheet without room).
             onAllAhead = if (choice.fromCard && highway != null) {
                 {
                     vm.aheadStops.close()
@@ -586,7 +600,7 @@ fun NavigationOverlay(
             } else if (choice.fromCard && onTheWay != null && onTheWay.all.size > 1) {
                 {
                     vm.aheadStops.close()
-                    onTheWayOpen = true
+                    onTheWayList = OnTheWay.opened(onTheWayList)
                 }
             } else {
                 null
