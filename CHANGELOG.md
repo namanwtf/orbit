@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Fixed
 - Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
+- Trips with stops: the destination pin no longer hides a stop's number. When the pin marks the next stop it now shows that stop's number in its head, stop markers are drawn above the destination dot, and a stop right at the destination sits just beside it. The route overview now fits the route into the map you can actually see between the turn card and the trip sheet, however tall they are, and refits when they change size. (2026-12-13)
 
 ## 1.1.59 — 2026-12-12
 

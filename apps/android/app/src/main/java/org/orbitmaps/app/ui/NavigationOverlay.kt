@@ -74,7 +74,20 @@ import org.orbitmaps.app.ui.theme.OrbitMotion
  */
 class HudGeometry {
     var frame: HudFrame? = null
+        set(v) {
+            field = v
+            val free = v?.free
+            if (freeState.value != free) freeState.value = free
+        }
     var origin: Offset = Offset.Zero
+
+    private val freeState = mutableStateOf<Slot?>(null)
+
+    /**
+     * [HudFrame.free] as snapshot state, written only when it changes: the overview camera watches it
+     * (snapshotFlow) to fit the route again when a panel grows or shrinks. Never read in composition.
+     */
+    val free: Slot? get() = freeState.value
 }
 
 /** How long the "New route" cue lingers after a reroute settles, before it eases away. */

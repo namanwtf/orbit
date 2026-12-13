@@ -57,7 +57,9 @@ import java.util.Locale
  *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
  *    park, say), in the route's blue under the route, updated once per fix
  *    while it shows and faded out ([RouteLinkDrawer]) once the car is on it;
- *  - a destination pin while navigating ([PIN], over the destination dot);
+ *  - a destination pin while navigating ([PIN], over the destination dot and the
+ *    stop discs); on a stop (the next one, while a trip has stops) it carries
+ *    that stop's number in its head ([pinNumbered], map/StopMarkers.place);
  *  - in the route preview, a time badge on each other route option
  *    ([RouteBadges]: "+3 min" against the selected one), set with the routes.
  *
@@ -120,6 +122,7 @@ object RouteExtras {
     const val LINK_FADE_MS = 450L
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
+    private const val PIN_NUMBERED = "orbit-destination-pin-image-"
     private const val BADGE_IMAGE = "orbit-route-badge-image"
 
     /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
@@ -144,6 +147,7 @@ object RouteExtras {
     fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
         builder.withImage(CHEVRON_IMAGE, chevron(context))
         builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
+        for (n in 1..StopMarkers.MAX_NUMBER) builder.withImage(PIN_NUMBERED + n, pinNumbered(context, destinationColor(theme), n))
         val b = badge(context, theme)
         builder.withImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
     }
@@ -160,6 +164,9 @@ object RouteExtras {
         for (id in listOf(CROW_FLY, PIN, ROUTE_LINK, RouteBadges.SOURCE)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
+        for (n in 1..StopMarkers.MAX_NUMBER) {
+            if (style.getImage(PIN_NUMBERED + n) == null) style.addImage(PIN_NUMBERED + n, pinNumbered(context, destinationColor(theme), n)).also { added += "image $PIN_NUMBERED$n" }
+        }
         if (style.getImage(BADGE_IMAGE) == null) {
             val b = badge(context, theme)
             style.addImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
@@ -287,8 +294,15 @@ object RouteExtras {
                 above = OrbitStyle.ROUTE_XRAY, added = added,
             )
         }
+        // The plain pin, or with the number of the stop it stands on (feature property "n", set with the data).
         add(style, SymbolLayer(PIN, PIN).withProperties(
-            PropertyFactory.iconImage(PIN_IMAGE),
+            PropertyFactory.iconImage(
+                Expression.switchCase(
+                    Expression.has(StopMarkers.NUMBER),
+                    Expression.concat(Expression.literal(PIN_NUMBERED), Expression.toString(Expression.get(StopMarkers.NUMBER))),
+                    Expression.literal(PIN_IMAGE),
+                ),
+            ),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
@@ -339,6 +353,13 @@ object RouteExtras {
 
     fun point(p: LngLat?): String =
         if (p == null) EMPTY else """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
+
+    /** The pin's feature: a point, with the number of the stop it stands on ([stop], 1..9) when merged; empty for none. */
+    fun pinFeature(p: LngLat?, stop: Int?): String = when {
+        p == null -> EMPTY
+        stop == null || stop !in 1..StopMarkers.MAX_NUMBER -> point(p)
+        else -> """{"type":"Feature","properties":{"${StopMarkers.NUMBER}":$stop},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
+    }
 
     private fun hex(argb: Int) = String.format(Locale.ROOT, "#%06x", argb and 0xFFFFFF)
 
@@ -399,6 +420,25 @@ object RouteExtras {
         c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = android.graphics.Color.parseColor(color) })
         c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f })
         c.drawCircle(14f, 13f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        return bmp
+    }
+
+    /**
+     * The pin on a stop: the same drop, its white centre grown into a disc that holds the stop's
+     * number [n] in the stop markers' colour (map/StopMarkers), so one marker reads as both.
+     */
+    fun pinNumbered(context: Context, color: String, n: Int): Bitmap {
+        val bmp = pin(context, color)
+        val c = Canvas(bmp)
+        c.scale(bmp.width / 28f, bmp.height / 36f)
+        c.drawCircle(14f, 13f, 8.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.parseColor(StopMarkers.DISC)
+            textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textSize = 12f
+        }
+        c.drawText(n.toString(), 14f, 13f - (text.descent() + text.ascent()) / 2f, text)
         return bmp
     }
 }
