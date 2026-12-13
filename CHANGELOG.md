@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
+
 ## 1.1.59 — 2026-12-12
 
 ### Added
@@ -21,7 +24,6 @@ Dates are UTC.
 - 3D map: flyovers now stand up at a believable height (about three floors on a main road) with a soft shadow below, and pillars once your map is updated. While you drive over one, the route and the car ride up on the deck. A route under a bridge or through an underpass stays one continuous, dimmed line instead of zebra-like stripes, with the deck drawn over it. Buildings look calmer: those without a known height are lower, all are slightly see-through, and taller ones are lighter in colour. All of it stays off with 3D buildings off and in battery saver. (2026-12-12)
 
 ### Fixed
-- Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-12)
 - Map packs: when Geofabrik's region index cannot be reached, a pack rebuild now plans with the region list an earlier build kept (at most a week old) instead of stopping, and the index download retries on refused connections too. When no list is at hand, it says that the region list is missing instead of calling the regions unknown. (2026-12-12)
 - Tests: the automated drive check that street names are drawn on the day map no longer judges a moment when the names are still appearing. It now waits until nearly all names on screen were already there a moment before, and looks at the screen once they have faded in; the names must still be placed and drawn as before. (2026-12-12)
 
