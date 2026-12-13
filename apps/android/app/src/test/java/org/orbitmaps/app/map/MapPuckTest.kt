@@ -341,4 +341,39 @@ class MapPuckTest {
             assertEquals("nav $nav following $following arrived $arrived", puck == null, car != null)
         }
     }
+
+    @Test
+    fun thePuckSourceHoldsTheBoxesWhileTheCarIsFollowedAndOnlyTheMarkerOnceArrived() {
+        // What the screen writes per fix (ui/MainScreen: setPuck(mapPuck(), keepOut())), from the same state.
+        val h = hud(800.0)
+        val fix = LngLat(4.9, 52.007)
+        fun write(following: Boolean, arrived: Boolean): String {
+            val puck = MapPuck.decide(true, following, arrived, info, h, 12.0, fix, 242.1, car = true)
+            val car = MapPuck.focalCar(true, following, arrived, info, h, 12.0)
+            return MapController.puckGeoJson(puck, car?.let { LabelKeepOut.At(it, listOf(LabelKeepOut.ring(45.0, 170.0))) })
+        }
+        fun kinds(text: String): List<String> {
+            val o = JSONObject(text)
+            val list = if (o.getString("type") == "FeatureCollection") o.getJSONArray("features").let { a -> List(a.length()) { a.getJSONObject(it) } } else listOf(o)
+            return list.map { it.getJSONObject("properties").optString(OrbitStyle.PUCK_KIND, "marker") }
+        }
+        // Following: the keep-out boxes only (the focal-point car marks the position, no map puck),
+        // and a style load sends them again (MapController.restoreAfterLoad).
+        val following = write(following = true, arrived = false)
+        assertTrue(kinds(following).isNotEmpty())
+        assertTrue(kinds(following).all { it == LabelKeepOut.KIND })
+        assertEquals(following, MapController.restoreAfterLoad(mapOf(OrbitStyle.PUCK to following))[OrbitStyle.PUCK])
+        // Arrived (the camera still nominally following): the browse marker alone, no box, as the
+        // following car is gone too. The e2e run that read "keep-out none" read this: 112 bytes,
+        // the marker with its bearing at the destination, written the moment the drive arrived.
+        val arrived = write(following = true, arrived = true)
+        assertEquals(listOf("marker"), kinds(arrived))
+        assertEquals(MapController.pointFeature(fix, 242.1), arrived)
+        assertEquals(
+            112,
+            MapController.puckGeoJson(MapPuck.browsing(LngLat(4.86963, 52.35645), 242.1), null).length,
+        )
+        // Looking around mid-trip: the car marker alone, no box.
+        assertEquals(listOf(OrbitStyle.PUCK_KIND_CAR), kinds(write(following = false, arrived = false)))
+    }
 }

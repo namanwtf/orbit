@@ -325,6 +325,11 @@ class OrbitE2ETest {
             // Early in the trip, still at 1×, the satellite chip on the turn card opens the satellite panel.
             // Not after the day theme: with ANGLE's slow frames the car can reach the destination by then.
             SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
+            // The map's names keep off the following car and its compass ring (map/LabelKeepOut). Here too, still
+            // at 1× with most of the trip ahead: after the day theme's checks, with ANGLE's slow frames, the car
+            // reached the destination between finding the following car and reading MapLibre's placement (and
+            // arrived, the app rightly takes the car and its boxes away), so the check read nothing to judge.
+            frames?.let { CarLabels.check(report, it, "navigating_night") }
             var speed = 1
             while (speed < args.simSpeed) {
                 // Matched by prefix: the accessibility description can lag one tap behind the label.
@@ -361,8 +366,6 @@ class OrbitE2ETest {
             report.metric("navigating_day_labels_checked_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
             screenshot("navigating-day", "Navigating, day theme: street names and route arrows")
             checkGreyAtCar("navigating_day")
-            // The map's names keep off the following car and its compass ring (map/LabelKeepOut).
-            frames?.let { CarLabels.check(report, it, "navigating_day") }
             // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
             val f = frames
             if (f != null && ui.findObject(By.text("You have arrived")) == null) {
