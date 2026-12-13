@@ -347,6 +347,13 @@ class OrbitE2ETest {
                 Device.find(By.text("${speed}×"), 5_000)
             }
             report.metric("sim_speed", speed)
+            // The final approach goes at 1×, whatever check runs then, so the parking checks below run before the arrival.
+            val drive = viewModel()
+            ParkingCalloutCheck.guardApproach(
+                remainingM = { drive.nav.value.hud?.remainingM },
+                done = { drive.nav.value.arrived || !drive.nav.value.active },
+                slow = { Device.instrumentation.runOnMainSync { drive.setSimulationSpeed(1) } },
+            )
             Thread.sleep(4_000)
             checkThemeApplied(night = true, "navigating_night", searchBar = false)
             screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
@@ -375,7 +382,7 @@ class OrbitE2ETest {
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
             // The final approach: the car parks near the destination as the small callout bottom-left, opened into its list.
-            ParkingCalloutCheck.run(report, 900_000, ::screenshot)
+            ParkingCalloutCheck.run(report, 900_000, { drive.nav.value.hud?.remainingM }, ::screenshot)
         }
 
         report.step("arrive") {

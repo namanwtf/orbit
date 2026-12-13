@@ -195,4 +195,43 @@ class OnTheWayTest {
     fun noFrameYetMeansNoCap() {
         assertNull(OnTheWay.openRoomDp(null, 2f, 16f, 520f, 160f))
     }
+
+    // ---- How the card fits a narrow slot ----
+
+    @Test
+    fun aDistanceIsScaledToFitNeverBroken() {
+        assertEquals(1f, CalloutFit.scale(60f, 73f), 0f)
+        assertEquals(1f, CalloutFit.scale(73f, 73f), 0f)
+        // "10.5 km" at 26 sp wider than the card: drawn smaller on its one line.
+        assertEquals(73f / 80f, CalloutFit.scale(80f, 73f), 1e-6f)
+        assertEquals(1f, CalloutFit.scale(80f, Float.POSITIVE_INFINITY), 0f)
+        assertEquals(0f, CalloutFit.scale(80f, 0f), 0f)
+    }
+
+    @Test
+    fun theNameGetsTwoFullWidthLines() {
+        assertEquals(2, CalloutFit.NAME_MAX_LINES)
+        // The 110 dp slot beside the ring on a 411 dp phone: 86 dp for the name and the distance, the "+N" on the sign's line.
+        assertEquals(86f, CalloutFit.textDp(110f), 0f)
+        assertEquals(CalloutPlacement.MIN_BESIDE_DP - 24f, CalloutFit.MIN_TEXT_DP, 0f)
+        assertEquals(0f, CalloutFit.textDp(10f), 0f)
+    }
+
+    @Test
+    fun besideTheRingTheCardTakesAllTheRoomLeftOfItAndNeverLess() {
+        var narrowed = 0
+        for ((w, h) in listOf(360f to 568f, 360f to 640f, 393f to 803f, 411f to 843f, 411f to 891f, 480f to 800f)) for (turnH in listOf(80f, 132f, 170f)) for (natural in listOf(150f, 220f)) {
+            val car = car(w, h, turnH)
+            val f = layout.frame(w, h, turnH, 64f, 72f, 173f, 48f, 106f, callout = CalloutSize(natural) { 120f }, car = car)
+            val s = f.callout ?: continue
+            assertTrue("text room ${CalloutFit.textDp(s.w)} on ${w}x$h", CalloutFit.textDp(s.w) >= CalloutFit.MIN_TEXT_DP)
+            val keep = car.grow(layout.gap)
+            if (s.w < natural - 0.5f && keep.x - s.x < natural && s.bottom > keep.y) {
+                // Narrowed: to the ring's keep-out exactly, not to some fixed narrower width.
+                assertEquals("${w}x$h", keep.x - s.x, s.w, 0.5f)
+                narrowed++
+            }
+        }
+        assertTrue("narrowed $narrowed", narrowed > 0)
+    }
 }

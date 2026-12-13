@@ -142,3 +142,30 @@ object OnTheWay {
         return ((bottom - top - 1f) / density).coerceAtLeast(0f)
     }
 }
+
+/**
+ * How the on-the-way card fits a narrow slot (beside the car's compass ring it gets only the room left
+ * of the ring, [CalloutPlacement]): every kind has its sign on top, its name on its own full-width
+ * line (at most [NAME_MAX_LINES], cut after that), and its distance on one line with its unit, drawn
+ * smaller rather than broken ([scale]). Pure, unit-tested (OnTheWayTest).
+ */
+object CalloutFit {
+    /** The card's side padding (dp). */
+    const val PAD_DP = 12f
+
+    /** A name gets two lines before it is cut. */
+    const val NAME_MAX_LINES = 2
+
+    /** The least room (dp) the name and the distance get: the narrowest slot beside the ring less the padding. */
+    const val MIN_TEXT_DP = CalloutPlacement.MIN_BESIDE_DP - 2 * PAD_DP
+
+    /** The width (dp) the name line and the distance line get on a card [slotDp] wide. */
+    fun textDp(slotDp: Float): Float = (slotDp - 2 * PAD_DP).coerceAtLeast(0f)
+
+    /** The scale a one-line [natural]-wide distance is drawn at in [available] (same unit): 1 when it fits, smaller when not, never broken. */
+    fun scale(natural: Float, available: Float): Float = when {
+        natural <= 0f || natural <= available -> 1f
+        available <= 0f -> 0f
+        else -> available / natural
+    }
+}
