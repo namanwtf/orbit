@@ -60,6 +60,28 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
             return puck.copy(position = hold.position, bearing = puck.bearing?.let { hold.bearing ?: it })
         }
 
+        /**
+         * Where the follow camera's focal-point car is on the map while it is the one marking the
+         * position (the cases [decide] leaves the map puck out for): navigating, the shown position
+         * the camera follows ([navigating]'s); in a free drive, the drive's shown position. Null when
+         * the map puck marks the position, or no position is known yet. The map's names keep off the
+         * car and its compass ring there (map/LabelKeepOut).
+         */
+        fun focalCar(
+            navActive: Boolean,
+            following: Boolean,
+            arrived: Boolean,
+            route: RouteInfo?,
+            hud: HudState?,
+            speedMps: Double,
+            freeDriveActive: Boolean = false,
+            freeDrivePosition: LngLat? = null,
+        ): LngLat? = when {
+            navActive && following && !arrived -> if (route != null && hud != null) CameraModel.target(route, hud, speedMps).center else null
+            !navActive && freeDriveActive && following -> freeDrivePosition
+            else -> null
+        }
+
         /** Browsing: the GPS fix, pointing where it moves (a dot when standing or without a course). */
         fun browsing(position: LngLat, course: Double?): MapPuck = MapPuck(position, course, dimmed = false)
 

@@ -237,7 +237,8 @@ class MapPuckTest {
         assertEquals(OrbitStyle.CAR_FILTER.replace(" ", ""), car.getJSONArray("filter").toString())
         // The arrow/dot layer never draws the car, so the two never show at once; both dim alike.
         val puck = layers.first { it.getString("id") == OrbitStyle.PUCK }
-        assertEquals("[\"!\",${OrbitStyle.CAR_FILTER}]".replace(" ", ""), puck.getJSONArray("filter").toString())
+        assertEquals(OrbitStyle.ARROW_FILTER.replace(" ", ""), puck.getJSONArray("filter").toString())
+        assertTrue(OrbitStyle.ARROW_FILTER.contains("[\"!\",${OrbitStyle.CAR_FILTER}]"))
         assertFalse(puck.getJSONObject("layout").toString().contains(OrbitStyle.PUCK_CAR))
         assertEquals(puck.getJSONObject("paint").toString(), car.getJSONObject("paint").toString())
     }
@@ -313,5 +314,31 @@ class MapPuckTest {
         // A dot (no trusted heading) stays a dot.
         val dot = MapPuck.navigating(info, hud(500.0, heading = null), 10.0, car = true)
         assertNull(MapPuck.held(dot, hold.copy(fix = hud(500.0, heading = null)), hud(500.0, heading = null))!!.bearing)
+    }
+
+    @Test
+    fun theFocalCarIsWhereTheFollowCameraPutsItOnlyWhileItMarksThePosition() {
+        val h = hud(800.0)
+        // Navigating and following: the shown position the camera follows (the free-look puck's spot).
+        assertEquals(
+            MapPuck.navigating(info, h, 12.0).position,
+            MapPuck.focalCar(navActive = true, following = true, arrived = false, route = info, hud = h, speedMps = 12.0),
+        )
+        // Looking around, arrived, or nothing known yet: the map puck marks the position, nothing here.
+        assertNull(MapPuck.focalCar(navActive = true, following = false, arrived = false, route = info, hud = h, speedMps = 12.0))
+        assertNull(MapPuck.focalCar(navActive = true, following = true, arrived = true, route = info, hud = h, speedMps = 12.0))
+        assertNull(MapPuck.focalCar(navActive = true, following = true, arrived = false, route = info, hud = null, speedMps = 12.0))
+        // A free drive following: the drive's shown position; looking around, none.
+        val shown = LngLat(77.35, 28.57)
+        assertEquals(shown, MapPuck.focalCar(false, true, false, null, null, 20.0, freeDriveActive = true, freeDrivePosition = shown))
+        assertNull(MapPuck.focalCar(false, false, false, null, null, 20.0, freeDriveActive = true, freeDrivePosition = shown))
+        // Browsing: never.
+        assertNull(MapPuck.focalCar(false, true, false, null, null, 0.0))
+        // Exactly when decide leaves the map puck out for the focal car.
+        for (nav in listOf(true, false)) for (following in listOf(true, false)) for (arrived in listOf(true, false)) {
+            val puck = MapPuck.decide(nav, following, arrived, info, h, 12.0, LngLat(4.9, 52.0), null, freeDriveActive = !nav, freeDrivePosition = shown)
+            val car = MapPuck.focalCar(nav, following, arrived, info, h, 12.0, freeDriveActive = !nav, freeDrivePosition = shown)
+            assertEquals("nav $nav following $following arrived $arrived", puck == null, car != null)
+        }
     }
 }

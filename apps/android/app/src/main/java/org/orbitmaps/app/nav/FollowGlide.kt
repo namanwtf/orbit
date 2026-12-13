@@ -58,7 +58,7 @@ class FollowGlide(
     private val headingS: Double = 0.35,
     private val zoomS: Double = 0.8,
     private val blendS: Double = 0.35,
-    private val maxAheadS: Double = 1.25,
+    private val maxAheadS: Double = MAX_AHEAD_S,
 ) {
     /** One frame: where the camera goes and which way the car points (degrees from north). */
     data class Frame(val pose: CameraPose, val puckBearing: Double)
@@ -427,13 +427,13 @@ class FollowGlide(
 
     /** Seconds since the fix the position may still run on for. */
     private fun aheadS(t: Target, nowMs: Long): Double {
-        val cap = maxAheadS * (t.intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS) / 1000.0)
+        val cap = aheadCapS(t.intervalMs, maxAheadS)
         return ((nowMs - fixAtMs) / 1000.0).coerceIn(0.0, cap)
     }
 
     /** The speed the target moves at now: the fix's, until the run-on time is used up. */
     private fun speedNow(t: Target, nowMs: Long): Double {
-        val cap = maxAheadS * (t.intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS) / 1000.0)
+        val cap = aheadCapS(t.intervalMs, maxAheadS)
         return if ((nowMs - fixAtMs) / 1000.0 >= cap) 0.0 else speed
     }
 
@@ -498,6 +498,13 @@ class FollowGlide(
 
         /** Whether the camera stays north-up: the compass toggle, or a mode whose map never turns (on foot). */
         fun northUp(compass: Boolean, mode: TravelMode): Boolean = compass || !mode.headingUp
+
+        /** The position runs on for at most this many fix intervals after a fix. */
+        const val MAX_AHEAD_S = 1.25
+
+        /** Seconds after a fix [intervalMs] apart that the shown position may still run on for. */
+        fun aheadCapS(intervalMs: Int, maxAheadS: Double = MAX_AHEAD_S): Double =
+            maxAheadS * (intervalMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS) / 1000.0)
 
         /** Longest frame step (s): a frame after a long pause does not leap. */
         private const val MAX_FRAME_S = 0.1

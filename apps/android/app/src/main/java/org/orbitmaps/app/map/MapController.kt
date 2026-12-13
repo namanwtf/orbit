@@ -642,6 +642,8 @@ class MapController(
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
+        // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
+        for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
         LaneLayers.addTo(builder, context)
         // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
         PatternBitmaps.addTo(builder, context, look)
@@ -1103,9 +1105,16 @@ class MapController(
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
-    /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
-    fun setPuck(puck: MapPuck?) =
-        put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, if (puck.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = puck.dimmed))
+    /**
+     * Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it.
+     * With [keepOut], the same source also holds the invisible boxes the map's names keep off while the
+     * drive camera follows (map/LabelKeepOut): one write per change, as before.
+     */
+    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) {
+        val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed) }
+        val boxes = LabelKeepOut.features(keepOut)
+        put(OrbitStyle.PUCK, if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes))
+    }
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -1411,6 +1420,14 @@ class MapController(
             val size = (org.orbitmaps.app.nav.CarScale.MIN_DP * density(context)).toInt().coerceAtLeast(1)
             return Bitmap.createScaledBitmap(sprite, size, size, true)
         }
+
+        /**
+         * A keep-out box's image (map/LabelKeepOut): transparent, [wide] by [tall] units of
+         * [LabelKeepOut.UNIT_DP] dp (1 px per dp: MapLibre reads the bitmap's density as its pixel ratio).
+         */
+        fun keepOutImage(wide: Int, tall: Int): Bitmap =
+            Bitmap.createBitmap(wide * LabelKeepOut.UNIT_DP, tall * LabelKeepOut.UNIT_DP, Bitmap.Config.ARGB_8888)
+                .apply { density = android.util.DisplayMetrics.DENSITY_DEFAULT }
 
         fun puckDot(context: Context): Bitmap {
             val size = (26 * density(context)).toInt()

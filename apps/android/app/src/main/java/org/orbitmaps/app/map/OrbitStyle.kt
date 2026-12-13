@@ -186,6 +186,31 @@ object OrbitStyle {
     /** Matches the puck feature that is the car: it has a bearing and its [PUCK_KIND] is [PUCK_KIND_CAR]. */
     internal const val CAR_FILTER = """["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]]"""
 
+    /** Matches the arrow or dot puck feature: neither the car ([CAR_FILTER]) nor a keep-out box (map/LabelKeepOut). */
+    internal const val ARROW_FILTER = """["all",["!",$CAR_FILTER],["!=",["get","$PUCK_KIND"],"${LabelKeepOut.KIND}"]]"""
+
+    /**
+     * The keep-out boxes (map/LabelKeepOut): transparent images, each scaled ([LabelKeepOut.SIZE_PROP]) and
+     * moved on screen ([LabelKeepOut.OFFSET_PROP]) onto its area, upright and unturned in the viewport.
+     * Always placed, never drawing anything, and taking part in collisions (no padding): the label layers
+     * below place their names off them.
+     */
+    private fun keepOutLayer(): JSONObject =
+        JSONObject().put("id", LabelKeepOut.LAYER).put("type", "symbol").put("source", PUCK)
+            .put("filter", JSONArray("""["==",["get","$PUCK_KIND"],"${LabelKeepOut.KIND}"]"""))
+            .put(
+                "layout",
+                JSONObject()
+                    .put("icon-image", JSONArray("""["get","${LabelKeepOut.IMAGE_PROP}"]"""))
+                    .put("icon-size", JSONArray("""["get","${LabelKeepOut.SIZE_PROP}"]"""))
+                    .put("icon-offset", JSONArray("""["get","${LabelKeepOut.OFFSET_PROP}"]"""))
+                    .put("icon-rotation-alignment", "viewport")
+                    .put("icon-pitch-alignment", "viewport")
+                    .put("icon-padding", 0)
+                    .put("icon-allow-overlap", true)
+                    .put("icon-ignore-placement", false),
+            )
+
     /** As the navigation HUD's puck: dimmed while the position is estimated (GPS lost). */
     private fun puckPaint(): JSONObject =
         JSONObject().put("icon-opacity", JSONArray("""["case",["==",["get","$ESTIMATED"],true],${PuckLook.DIMMED_ALPHA},1]"""))
@@ -592,8 +617,11 @@ object OrbitStyle {
                 .put("paint", JSONObject().put("circle-radius", 13).put("circle-color", "#ef4444").put("circle-opacity", 0.25)),
             JSONObject().put("id", DESTINATION).put("type", "circle").put("source", DESTINATION)
                 .put("paint", JSONObject().put("circle-radius", 7).put("circle-color", "#ef4444").put("circle-stroke-color", "#ffffff").put("circle-stroke-width", 2.5)),
+            // Invisible boxes over the follow car's compass ring and the drive screen's panels, placed
+            // before every label layer below so that names keep off them (map/LabelKeepOut).
+            keepOutLayer(),
             JSONObject().put("id", PUCK).put("type", "symbol").put("source", PUCK)
-                .put("filter", JSONArray("""["!",$CAR_FILTER]"""))
+                .put("filter", JSONArray(ARROW_FILTER))
                 .put(
                     "layout",
                     JSONObject()
@@ -609,8 +637,9 @@ object OrbitStyle {
                         // building-3d extrusions).
                         .put("icon-rotation-alignment", "map")
                         .put("icon-pitch-alignment", "viewport")
+                        // Always drawn, and names keep off it (they are placed after it).
                         .put("icon-allow-overlap", true)
-                        .put("icon-ignore-placement", true),
+                        .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
             // The top-down car lies flat on the road (pitch alignment = map), like the compass ring
@@ -627,7 +656,7 @@ object OrbitStyle {
                         .put("icon-rotation-alignment", "map")
                         .put("icon-pitch-alignment", "map")
                         .put("icon-allow-overlap", true)
-                        .put("icon-ignore-placement", true),
+                        .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
         )
