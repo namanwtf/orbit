@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Navigation: parking near your destination is now one of the suggestions on the way, in the same small box bottom-left above the trip bar as fuel and service areas, instead of a large card under the turn instruction. Near the destination the nearest car park takes that box, with its distance to your destination and "+2" when there are more; tap the car park to see the detour and add it as a stop or show it on the map, or tap "+2" to see every car park, with the highway places that were showing there before. Elsewhere on a motorway the box can also show "+N" now, opening the other places ahead right there. (2026-12-13)
+
 ### Fixed
 - Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
 - The app's own drive test now checks that map names stay off your car only once the map has actually placed the clear zone around it, so the check runs on every test drive instead of passing or failing by timing. (2026-12-13)

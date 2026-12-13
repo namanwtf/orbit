@@ -102,7 +102,9 @@ the full drive (`OrbitE2ETest`), then [shorter scenarios](#scenarios)
 2. map in the **day** and **night** themes;
 3. offline search (`Vondelp` → *Vondelpark*), **Directions**, route options;
 4. **Simulate**: turn card in night and day, simulation at 4×, to arrival;
-   by day, the street and place names on the map while driving;
+   by day, the street and place names on the map while driving; on the
+   final approach, the car parks near the destination as a suggestion in the
+   callout bottom-left, opened into its list;
 5. **Done**, then the Home button.
 
 Screenshots at each of these moments go to `/sdcard/orbit-e2e/screenshots/`
@@ -122,6 +124,7 @@ checks and screenshots, then each test's tables).
 | App | No "Orbit isn't responding" (an ANR): a dialog on screen fails the step; an `ANR in org.orbitmaps.app.debug` in a test's log fails that test (run-e2e.sh). Another app's dialog (on the emulator, usually "Quickstep isn't responding" after boot) is closed with Wait and listed as `system_dialogs_closed`; for the run such dialogs are turned off (`hide_error_dialogs`) and the home screen is given time to settle first | none of Orbit's |
 | UI | Navigating, after the night-to-day switch: the app's live map style (MapLibre's loaded style, its background layer) is the day style | within 19 s |
 | UI | Navigating by day at the follow camera's zoom (15 at 4×): the map style's names placed in view (MapLibre's rendered symbol features; the route chevrons and the car not counted) and drawn (`DriveLabelInk`: the labels' grey inside cells where a name is placed and none of the app's layers, off the app's panels (their accessibility bounds, and cells at least half grey with their neighbours: the turn card's dark glass reaches past its node) and the compass ring around the car; only while the open map is light, since on a dark map everything is that grey). Frame: `navigating-day` | ≥ 5 placed at zoom ≥ 14.5; name ink in ≥ 5 cells of 12 dp, at luminance ≥ 0.6 |
+| UI | Final approach: the car parks near the destination as a suggestion on the way (the same callout as fuel and service areas), bottom-left above the trip bar (left half, lower half, not full width); a tap on the car park opens the add-a-stop choice (closed with Cancel); its "+N" opens the list in place (the car parks, at least two), Close folds it back into the callout. Not seen before the arrival (none mapped near the destination, or the approach went by between looks), or only one car park (no "+N"): a note. Frames: `parking-callout`, `parking-list` | shown |
 | Privacy | Peers of every TCP/UDP socket of the app's uid, sampled from `/proc/net/{tcp,tcp6,udp,udp6}` every 0.5 s for the whole run | only the pack server's IP (10.0.2.2) and loopback |
 | Privacy | Connections opened during the simulated drive (offline part) | 0 |
 | Privacy | Bytes sent by the app's uid during the drive (`TrafficStats`; idle keep-alive connections are closed just before, so their teardown is not counted) | 0 |

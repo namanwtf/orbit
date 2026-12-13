@@ -323,6 +323,17 @@ fun NavigationOverlay(
     val aheadUndo by vm.aheadStops.undo.collectAsStateWithLifecycle()
     val notice by vm.highwayNotice.collectAsStateWithLifecycle()
     val parking = RoadAhead.parking(parkingOptions, hud?.remainingM, arrived = false)
+    // The suggestions on the way (ui/OnTheWay), one system for the bottom-left callout: the car parks on the final
+    // approach become suggestions like the places on the highway (placed on the rest of the route once, when they
+    // appear, not per fix), and one ranking decides the card; what loses it is behind its "+N".
+    val parkingStops = remember(route, parking) {
+        if (route != null && hud != null && parking.isNotEmpty()) OnTheWay.parkingStops(parking, route.line, route.cum, hud.travelled) else emptyList()
+    }
+    val onTheWay = if (hud != null) OnTheWay.rank(highway, hud.travelled, parkingStops, evNote != null) else null
+    // The callout opened in place into its list; closed again by Close, or when there is nothing left to list.
+    var onTheWayOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(onTheWay == null) { if (onTheWay == null) onTheWayOpen = false }
+    val density = LocalDensity.current.density
     // guidance-core's schematic for forks and exits (one object per step, mapped once),
     // else the route's own path through the junction with the other roads the map knows there (none
     // where the map says no other road meets a plain turn: that card would only repeat the turn).
@@ -460,12 +471,19 @@ fun NavigationOverlay(
         },
         // The hazard notes go with the pill: under it, nearest first (else beside it); one child each.
         notes = { for (n in notes) DriveNoteView(n, Modifier.hudOrder(HudOrder.SPEED).slideToPlace(still)) },
-        // Bottom-left above the trip bar: services, fuel and tolls ahead on the motorway, kept off the car and its ring.
+        // Bottom-left above the trip bar, kept off the car and its ring: the suggestions on the way (OnTheWay), the car
+        // parks near the destination first on the final approach, else services, fuel and tolls ahead on the motorway.
         callout = {
-            if (highway != null && hud != null) {
-                HighwayCard(
-                    highway, hud.travelled, units, onOpen = { highwaySheet = true }, modifier = Modifier.hudOrder(HudOrder.ALERTS), note = evNote,
+            if (onTheWay != null && hud != null) {
+                OnTheWayCard(
+                    onTheWay, hud.travelled, units, open = onTheWayOpen, onExpand = { onTheWayOpen = it }, modifier = Modifier.hudOrder(HudOrder.ALERTS),
+                    // The charger note goes with the highway, as before.
+                    note = evNote.takeIf { highway != null },
+                    onOpen = if (highway != null) ({ highwaySheet = true }) else null,
+                    // Every kind, a car park too: the add-as-stop choice, the detour worked out on the tap.
                     onPlace = { vm.aheadStops.open(it, HighwayText.placeName(it), fromCard = true) },
+                    // Read from the last layout only while open (no extra layout pass): what the slot leaves before the speed pill or the car.
+                    openMaxDp = if (onTheWayOpen) OnTheWay.openRoomDp(geometry.frame, density, 8f * density, OnTheWay.OPEN_MAX_DP * density, CalloutPlacement.MIN_BESIDE_DP * density) else null,
                 )
             }
         },
@@ -491,8 +509,8 @@ fun NavigationOverlay(
             // The alerts start at the top, under the turn card (the speed pill follows them in portrait).
             PriorityStack(Modifier.hudOrder(HudOrder.ALERTS), gap = 8.dp, onShown = { detailsOnScreen = SAT_PRIORITY in it }, fitReserve = fitReserve, fill = setOf(SAT_PRIORITY)) {
                 // Top to bottom (composition order; priority only decides what is left out when there is no
-                // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card, then the
-                // other cards below it. The junction picture and the GPS line are on the turn card; the highway card is the callout.
+                // room): the satellite panel (opened by the user or the trip's start) comes right under the turn card. The junction
+                // picture and the GPS line are on the turn card; the highway card and the car parks near the destination are the callout.
                 if (gpsDetails) {
                     SatellitePanel(
                         snapshot = { gnss.value },
@@ -504,7 +522,6 @@ fun NavigationOverlay(
                         modifier = Modifier.priority(SAT_PRIORITY),
                     )
                 }
-                if (parking.isNotEmpty()) ParkingList(parking, units, Modifier.priority(4))
             }
         },
     )
@@ -536,19 +553,27 @@ fun NavigationOverlay(
             units,
             onAdd = {
                 highwaySheet = false
+                onTheWayOpen = false
                 vm.aheadStops.add()
             },
             onShowOnMap = onShowPlace?.let { show ->
                 {
                     vm.aheadStops.close()
                     highwaySheet = false
+                    onTheWayOpen = false
                     show(choice.place.position)
                 }
             },
+            // From the card: the highway sheet on a highway, else the card's own list opened in place.
             onAllAhead = if (choice.fromCard && highway != null) {
                 {
                     vm.aheadStops.close()
                     highwaySheet = true
+                }
+            } else if (choice.fromCard && onTheWay != null && onTheWay.all.size > 1) {
+                {
+                    vm.aheadStops.close()
+                    onTheWayOpen = true
                 }
             } else {
                 null

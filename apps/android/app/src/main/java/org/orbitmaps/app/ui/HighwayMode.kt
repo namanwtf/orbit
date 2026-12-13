@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -124,11 +125,23 @@ object HighwayText {
         append("Show highway ahead")
     }
 
-    /** The name a place ahead goes by as a stop: a service area's or a station's (toll gates are passed, not stopped at). */
-    fun placeName(stop: HighwayStop): String = if (stop.isService) serviceName(stop.feature) else stationName(stop)
+    /** The name a place ahead goes by as a stop: a service area's, a station's or a car park's (toll gates are passed, not stopped at). */
+    fun placeName(stop: HighwayStop): String = when {
+        stop.isService -> serviceName(stop.feature)
+        stop.isParking -> RoadAhead.label(stop.feature)
+        stop.isToll -> tollName(stop.feature)
+        else -> stationName(stop)
+    }
 
-    /** Places on the list that can be tapped to add as a stop: service areas, petrol and charging stations. */
-    fun canStop(stop: HighwayStop): Boolean = stop.isService || stop.isPetrol
+    /** Places on the list that can be tapped to add as a stop: service areas, petrol and charging stations, car parks. */
+    fun canStop(stop: HighwayStop): Boolean = stop.isService || stop.isPetrol || stop.isParking
+
+    /** A car park's tags ("Paid · Underground"), or null with none. */
+    fun parkingTags(stop: HighwayStop): String? = RoadAhead.parkingTags(stop.feature).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+    /** "Q-Park, 300 metres from the destination, Paid · Underground". */
+    fun parkingCard(stop: HighwayStop, toDestinationM: Double, units: Units): String =
+        listOfNotNull(placeName(stop), "${units.distance(toDestinationM).spoken()} from the destination", parkingTags(stop)).joinToString(", ")
 
     /** The reminder line shown in the turn card: "Helong Service Area in 2.0 km", "Helong Service Area: exit in 500 m". */
     fun notice(p: ServiceReminders.Prompt, units: Units): String = when (p.stage) {
@@ -181,86 +194,235 @@ fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
 }
 
 /**
- * Highway mode on the HUD, bottom-left: the next service area (green: what it
- * offers, its name, the distance), else the next petrol or charging station
- * within [HighwayAhead.CARD_PETROL_M] (grey: its name, the distance), over
- * the next toll gate (blue: its name and distance), then [note] (an electric
- * car's last charger in range) when there is one. Only the parts that
- * exist are drawn; with none, nothing. Tap for the [HighwaySheet].
+ * The suggestions on the way ([OnTheWay]) on the HUD, bottom-left above the trip bar: one card for
+ * every kind, ranked by [OnTheWay.rank]. Closed, it shows [callout]'s top suggestions drawn by kind:
+ * a service area (green: what it offers, its name, the distance), a petrol or charging station (grey:
+ * its icon, name, the distance), a car park near the destination (the "P" sign, its name, its
+ * distance to the destination, its tags muted), the next toll gate (blue: its name and distance), then
+ * [note] (an electric car's last charger in range) when it is on the card; "+N" when the list has
+ * more. A tap on a place is the add-as-stop choice ([onPlace]); "+N" opens the list in place
+ * ([onExpand]), as does a tap elsewhere on the card when there is no [onOpen] (the [HighwaySheet]).
+ * Open, it is the full list (each place again a tap into the choice; the note and the highway
+ * sheet as rows of their own) with Close, scrolling within [openMaxDp].
  */
 @Composable
-fun HighwayCard(
-    state: HighwayAhead,
+fun OnTheWayCard(
+    callout: OnTheWay.Callout,
     travelled: Double,
     units: Units,
-    onOpen: () -> Unit,
+    open: Boolean,
+    onExpand: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     note: String? = null,
-    /** A tap on the service area or station shown: the add-as-stop choice (the toll gate and note still open the sheet). */
+    /** A tap on the card outside its places: the highway sheet, when on a highway. */
+    onOpen: (() -> Unit)? = null,
+    /** A tap on a place: the add-as-stop choice (the toll gate and note still open the sheet). */
     onPlace: ((HighwayStop) -> Unit)? = null,
+    openMaxDp: Float? = null,
+) {
+    if (open && callout.all.isNotEmpty()) {
+        OnTheWayList(callout, travelled, units, onClose = { onExpand(false) }, modifier, note, onOpen, onPlace, openMaxDp)
+        return
+    }
+    val c = LocalOrbitColors.current
+    val said = OnTheWay.cardSaid(callout, travelled, units, note)
+    val more = callout.more.size
+    val cardTap = onOpen ?: if (more > 0) ({ onExpand(true) }) else null
+    Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
+        Box {
+            Column(
+                Modifier
+                    .then(if (cardTap != null) Modifier.clickable(role = Role.Button, onClickLabel = if (onOpen != null) "Show highway ahead" else OnTheWay.moreSaid(more), onClick = cardTap) else Modifier)
+                    .semantics { contentDescription = said },
+            ) {
+                callout.shown.forEachIndexed { i, stop ->
+                    // Room at the top right of the first row for the "+N" button over it.
+                    val end = if (i == 0 && more > 0) 44.dp else 12.dp
+                    when {
+                        stop.isService -> Column(Modifier.fillMaxWidth().background(serviceTint()).placeTap(stop, travelled, units, onPlace).padding(start = 12.dp, end = end, top = 8.dp, bottom = 8.dp)) {
+                            val amenities = stop.info.amenities
+                            // Packs built before amenities were indexed have none: no empty row then.
+                            if (amenities.isNotEmpty()) {
+                                // Wraps when the card is narrowed beside the car's compass ring (CalloutPlacement): every icon stays.
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for (a in amenities.take(6)) AmenityIcon(a, c.goodInk, 16.dp)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            Text(HighwayText.serviceName(stop.feature), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            BigDistance(units, OnTheWay.distanceM(stop, travelled), 26f)
+                        }
+                        stop.isToll -> Row(
+                            Modifier.fillMaxWidth().background(tollTint()).heightIn(min = MinTouch).padding(start = 12.dp, end = end, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GlyphIcon(Glyph.TOLL, c.accentInk, 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(HighwayText.tollName(stop.feature), color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                BigDistance(units, OnTheWay.distanceM(stop, travelled), 18f)
+                            }
+                        }
+                        // A petrol or charging station, or a car park: its sign, its name, the distance (a car park's to the destination).
+                        else -> Column(Modifier.fillMaxWidth().background(stationTint()).placeTap(stop, travelled, units, onPlace).padding(start = 12.dp, end = end, top = 8.dp, bottom = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SuggestionSign(stop, 16)
+                                Spacer(Modifier.width(6.dp))
+                                Text(HighwayText.placeName(stop), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            BigDistance(units, OnTheWay.distanceM(stop, travelled), 26f)
+                            // A car park's tags, muted, one line: the card stays as small as the station's.
+                            if (stop.isParking) HighwayText.parkingTags(stop)?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+                // Electric car: "Last charger in range: Ionity Hub, 34 km" (ev/ChargingPlan), one calm line
+                // (up to four when the card is narrowed beside the car's compass ring).
+                if (note != null && callout.noteShown) {
+                    Text(
+                        note,
+                        color = c.text,
+                        fontSize = 12.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            // "+N": the rest of the suggestions, opened in place. Its own 48 dp button over the first row's corner.
+            OnTheWay.moreText(more)?.let { text ->
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .minTouchSize()
+                        .clickable(role = Role.Button) { onExpand(true) }
+                        .clearAndSetSemantics {
+                            contentDescription = OnTheWay.moreSaid(more)
+                            role = Role.Button
+                            onClick { onExpand(true); true }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text,
+                        color = c.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.inset).padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A suggestion's sign by kind: "P" for a car park, the fuel or charging icon for a station, the service or toll glyph. Decorative. */
+@Composable
+private fun SuggestionSign(stop: HighwayStop, size: Int) {
+    val c = LocalOrbitColors.current
+    when {
+        stop.isParking -> Box(Modifier.size((size + 2).dp).clip(RoundedCornerShape(4.dp)).background(c.accentFill).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            Text("P", color = Color.White, fontSize = (size * 0.7f).sp, fontWeight = FontWeight.Bold)
+        }
+        stop.isService -> GlyphIcon(Glyph.SERVICES, c.goodInk, size.dp, Modifier.clearAndSetSemantics {})
+        stop.isToll -> GlyphIcon(Glyph.TOLL, c.accentInk, size.dp, Modifier.clearAndSetSemantics {})
+        else -> AmenityIcon(if (stop.isFuel) Amenity.FUEL else Amenity.CHARGING, c.text, size.dp)
+    }
+}
+
+/** The callout opened in place: every suggestion as a row by kind, the note and the highway sheet as rows, Close. */
+@Composable
+private fun OnTheWayList(
+    callout: OnTheWay.Callout,
+    travelled: Double,
+    units: Units,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    note: String?,
+    onSheet: (() -> Unit)?,
+    onPlace: ((HighwayStop) -> Unit)?,
+    openMaxDp: Float?,
 ) {
     val c = LocalOrbitColors.current
-    val service = state.nextService(travelled)
-    val toll = state.nextToll(travelled)
-    // With no service area ahead, a petrol or charging station soon takes its place.
-    val petrol = if (service == null) state.nextPetrol(travelled)?.takeIf { it.at - travelled <= HighwayAhead.CARD_PETROL_M } else null
-    if (service == null && toll == null && petrol == null && note == null) return
-    val said = listOfNotNull(note?.let { "$it." }, HighwayText.hudCard(service, toll, travelled, units, petrol)).joinToString(" ")
-    Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
-        Column(
-            Modifier
-                .clickable(role = Role.Button, onClickLabel = "Show highway ahead", onClick = onOpen)
-                .semantics { contentDescription = said },
-        ) {
-            if (service != null) {
-                Column(Modifier.fillMaxWidth().background(serviceTint()).placeTap(service, travelled, units, onPlace).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    val amenities = service.info.amenities
-                    // Packs built before amenities were indexed have none: no empty row then.
-                    if (amenities.isNotEmpty()) {
-                        // Wraps when the card is narrowed beside the car's compass ring (CalloutPlacement): every icon stays.
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (a in amenities.take(6)) AmenityIcon(a, c.goodInk, 16.dp)
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    Text(HighwayText.serviceName(service.feature), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    BigDistance(units, service.at - travelled, 26f)
-                }
-            }
-            if (petrol != null) {
-                Column(Modifier.fillMaxWidth().background(stationTint()).placeTap(petrol, travelled, units, onPlace).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AmenityIcon(if (petrol.isFuel) Amenity.FUEL else Amenity.CHARGING, c.text, 16.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(HighwayText.stationName(petrol), color = c.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    BigDistance(units, petrol.at - travelled, 26f)
-                }
-            }
-            if (toll != null) {
-                Row(
-                    Modifier.fillMaxWidth().background(tollTint()).heightIn(min = MinTouch).padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GlyphIcon(Glyph.TOLL, c.accentInk, 18.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(HighwayText.tollName(toll.feature), color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        BigDistance(units, toll.at - travelled, 18f)
-                    }
-                }
-            }
-            // Electric car: "Last charger in range: Ionity Hub, 34 km" (ev/ChargingPlan), one calm line
-            // (up to four when the card is narrowed beside the car's compass ring).
-            if (note != null) {
+    val capped = if (openMaxDp != null) Modifier.heightIn(max = openMaxDp.dp) else Modifier
+    Frosted(modifier.widthIn(min = OnTheWay.OPEN_MIN_DP.dp, max = OnTheWay.OPEN_MAX_DP.dp), RoundedCornerShape(16.dp)) {
+        Column(capped.padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                callout.all.firstOrNull()?.let { SuggestionSign(it, 18) }
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    note,
+                    OnTheWay.heading(callout),
                     color = c.text,
-                    fontSize = 12.sp,
-                    maxLines = 4,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).semantics { heading() },
                 )
+                Box(
+                    Modifier
+                        .minTouchSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Button, onClick = onClose)
+                        .semantics { contentDescription = OnTheWay.CLOSE },
+                    contentAlignment = Alignment.Center,
+                ) { GlyphIcon(Glyph.CLOSE, c.muted, 18.dp) }
+            }
+            // The rows scroll when the slot is short; the heading and Close stay.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                for (stop in callout.all) {
+                    val said = OnTheWay.said(stop, travelled, units)
+                    val tap = if (onPlace != null && HighwayText.canStop(stop)) {
+                        Modifier
+                            .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }
+                            .clearAndSetSemantics {
+                                contentDescription = said
+                                role = Role.Button
+                                onClick(AheadStop.ACTION) { onPlace(stop); true }
+                            }
+                    } else {
+                        Modifier.clearAndSetSemantics { contentDescription = said }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = MinTouch).then(tap).padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SuggestionSign(stop, 16)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val sub = if (stop.isParking) HighwayText.parkingTags(stop) else if (stop.isPetrol) HighwayText.stationBrand(stop) else null
+                            sub?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(units.roadDistance(OnTheWay.distanceM(stop, travelled)).toString(), color = c.muted, fontSize = 13.sp, maxLines = 1)
+                    }
+                }
+                if (note != null) {
+                    Text(
+                        note,
+                        color = c.text,
+                        fontSize = 12.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().background(stationTint()).padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                if (onSheet != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MinTouch)
+                            .clickable(role = Role.Button, onClick = onSheet)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlyphIcon(Glyph.SERVICES, c.accentInk, 16.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(HighwayText.TITLE, color = c.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }
@@ -268,12 +430,12 @@ fun HighwayCard(
 
 /**
  * A place on the HUD card as its own 48 dp button: the add-as-stop choice, with its own TalkBack
- * words ("Indraprastha CNG station, 4.8 kilometres, fuel station"). Without [onPlace], nothing changes.
+ * words ("Indraprastha CNG station, 4.8 kilometres, fuel station"; a car park's distance to the
+ * destination). Without [onPlace], nothing changes.
  */
 private fun Modifier.placeTap(stop: HighwayStop, travelled: Double, units: Units, onPlace: ((HighwayStop) -> Unit)?): Modifier {
     if (onPlace == null || !HighwayText.canStop(stop)) return this
-    val d = stop.at - travelled
-    val said = if (stop.isService) HighwayText.serviceCard(stop, d, units, reminded = null) else HighwayText.stationCard(stop, d, units)
+    val said = OnTheWay.said(stop, travelled, units)
     return this
         .heightIn(min = MinTouch)
         .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }

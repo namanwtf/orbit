@@ -463,7 +463,12 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     (`a=pfctrsh;fuel=…;ev=…`, see `infra/README.md`); packs built before
     that show the card and sheet without amenity icons until they are
     rebuilt. No crowding level: there is no open data for it;
-  - parking near the destination on the final approach;
+  - parking near the destination on the final approach, as one more suggestion
+    on the way (`ui/OnTheWay`, unit-tested): within 1 km of the destination the
+    nearest car park takes the highway card's place bottom-left (the "P" sign,
+    its name, its distance to the destination, its tags), and "+N" opens the
+    other car parks and the highway's places in the card's own list. Every
+    suggestion, a car park too, taps into the same add-as-stop choice;
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
     turns in quick succession), heading-up, within 400 m: for forks and exits
     guidance-core's schematic (the route through the junction highlighted, the

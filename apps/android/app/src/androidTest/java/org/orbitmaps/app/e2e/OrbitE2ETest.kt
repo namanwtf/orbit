@@ -41,7 +41,8 @@ import java.util.regex.Pattern
  *
  *  first start → Offline regions → download the test region from the pack
  *  server → map (day, night) → offline search → route options → simulated
- *  drive with the turn card (night, day) → arrival → leave navigation → home.
+ *  drive with the turn card (night, day) → parking callout on the final
+ *  approach → arrival → leave navigation → home.
  *
  * Along the way:
  *  - battery: map frames (MapLibre's own counter) and UI frames (dumpsys
@@ -373,6 +374,8 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
+            // The final approach: the car parks near the destination as the small callout bottom-left, opened into its list.
+            ParkingCalloutCheck.run(report, 900_000, ::screenshot)
         }
 
         report.step("arrive") {
