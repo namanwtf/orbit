@@ -123,7 +123,8 @@ object RouteExtras {
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
     private const val PIN_NUMBERED = "orbit-destination-pin-image-"
-    private const val BADGE_IMAGE = "orbit-route-badge-image"
+    /** The time badge's pill image ([badge]), added on each style load by [install]. */
+    const val BADGE_IMAGE = "orbit-route-badge-image"
 
     /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
@@ -142,20 +143,25 @@ object RouteExtras {
     /**
      * The chevron and the theme's pin, given to the style before it loads
      * ([Style.Builder.withImage]), like the puck's: added to the loaded style
-     * they would be one more change to it right after the load.
+     * they would be one more change to it right after the load. The time
+     * badge's stretchable pill goes in with [install] instead: MapLibre (13.8)
+     * keeps the stretch zones and content box given to the builder but adds
+     * its images to the loaded style without them, so the pill would be scaled
+     * whole round the text (a squashed, blurred oval; map/LaneLayers' panels too).
      */
     fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
         builder.withImage(CHEVRON_IMAGE, chevron(context))
         builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
         for (n in 1..StopMarkers.MAX_NUMBER) builder.withImage(PIN_NUMBERED + n, pinNumbered(context, destinationColor(theme), n))
-        val b = badge(context, theme)
-        builder.withImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
     }
 
     /**
      * Adds the sources and layers to a freshly loaded [style] (a no-op for
-     * those already there; the images too, normally given by [addImages]).
-     * Each source starts as [EMPTY], as the controller expects.
+     * those already there; the images too, normally given by [addImages]),
+     * and the time badge's pill with its stretch zones and content box
+     * ([Style.addImage] keeps them; each load, so a theme's style gets its own
+     * pill). The badge source is still empty then, so no badge is drawn before
+     * its pill is there. Each source starts as [EMPTY], as the controller expects.
      */
     fun install(style: Style, theme: MapTheme, context: Context) {
         val added = ArrayList<String>()
@@ -312,11 +318,12 @@ object RouteExtras {
         add(style, SymbolLayer(RouteBadges.SOURCE, RouteBadges.SOURCE).withProperties(
             PropertyFactory.textField(Expression.get(RouteBadges.TEXT)),
             PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
-            PropertyFactory.textSize(13f),
+            PropertyFactory.textSize(BadgePill.TEXT_SIZE),
             PropertyFactory.textColor(if (theme == MapTheme.NIGHT) "#e5e7eb" else "#111827"),
             PropertyFactory.iconImage(BADGE_IMAGE),
-            PropertyFactory.iconTextFit(Property.ICON_TEXT_FIT_BOTH),
-            PropertyFactory.iconTextFitPadding(arrayOf(3f, 8f, 3f, 8f)),
+            // The width only: the pill keeps its height, so its ends stay round (map/BadgePill).
+            PropertyFactory.iconTextFit(BadgePill.TEXT_FIT),
+            PropertyFactory.iconTextFitPadding(BadgePill.TEXT_PADDING_DP.toTypedArray()),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
@@ -385,23 +392,27 @@ object RouteExtras {
     /** A stretchable image: its bitmap, the parts that stretch and where the text goes. */
     class Stretchy(val bitmap: Bitmap, val stretchX: List<ImageStretches>, val stretchY: List<ImageStretches>, val content: ImageContent)
 
-    /** The time badge's pill (white by day, dark at night, a thin rim), stretched round its text. */
+    /**
+     * The time badge's pill (white by day, dark at night, a thin rim inside its edge), drawn from
+     * [BadgePill]: its flat middle stretches round the text, its round ends never do.
+     */
     fun badge(context: Context, theme: MapTheme): Stretchy {
-        val d = density(context)
-        val r = (10 * d).coerceAtLeast(4f)
-        val size = (r * 2 + 4 * d).toInt().coerceAtLeast(12)
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val g = BadgePill.of(density(context))
+        val bmp = Bitmap.createBitmap(g.size, g.size, Bitmap.Config.ARGB_8888)
+        // MapLibre reads the pixel ratio from the bitmap's density: one sprite pixel per screen pixel.
+        bmp.density = g.densityDpi
         val c = Canvas(bmp)
         val night = theme == MapTheme.NIGHT
-        val inset = d.coerceAtLeast(1f)
-        val rect = android.graphics.RectF(inset, inset, size - inset, size - inset)
-        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0xF21F2937.toInt() else 0xF7FFFFFF.toInt() })
+        fun rect(b: BadgePill.Box) = android.graphics.RectF(b.left, b.top, b.right, b.bottom)
+        c.drawRoundRect(rect(g.body), g.radius, g.radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (if (night) BadgePill.NIGHT_FILL else BadgePill.DAY_FILL).toInt() })
         c.drawRoundRect(
-            rect, r, r,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0x33FFFFFF else 0x26000000; style = Paint.Style.STROKE; strokeWidth = inset },
+            rect(g.rimLine), g.rimRadius, g.rimRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (if (night) BadgePill.NIGHT_RIM else BadgePill.DAY_RIM).toInt(); style = Paint.Style.STROKE; strokeWidth = g.rim },
         )
-        val mid = listOf(ImageStretches(r, size - r))
-        return Stretchy(bmp, mid, mid, ImageContent(r / 2, r / 2, size - r / 2, size - r / 2))
+        val (a, b) = g.stretch
+        val mid = listOf(ImageStretches(a, b))
+        val k = g.content
+        return Stretchy(bmp, mid, mid, ImageContent(k.left, k.top, k.right, k.bottom))
     }
 
     /** Orbit's destination pin: a drop in [color] with a white rim and centre, its tip on the destination. */
