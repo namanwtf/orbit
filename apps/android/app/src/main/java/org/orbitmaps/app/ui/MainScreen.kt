@@ -112,8 +112,7 @@ import org.orbitmaps.app.map.MapStack
 import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
-import org.orbitmaps.app.map.setDestinationPin
-import org.orbitmaps.app.map.setStopMarkers
+import org.orbitmaps.app.map.setStopsAndPin
 import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrackSegments
@@ -433,12 +432,6 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // The pin: the route's destination, else the place whose card is open.
         LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
-        // Numbered markers on the stops before the destination (map/StopMarkers); while navigating
-        // only those still to reach, numbered as in the whole trip.
-        LaunchedEffect(c, routing.stops, nav.trip.done, nav.active) {
-            val first = if (nav.active) nav.trip.done + 1 else 1
-            c?.setStopMarkers(routing.stops.mapIndexed { i, s -> (first + i) to s.position })
-        }
         FlyToCard(card, ready = c != null) { place, zoom ->
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
@@ -644,8 +637,22 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // One frame, so the HUD has laid the overview sheet out and its frame is current.
             withFrameNanos { }
             val inset = with(density) { 24.dp.toPx() }
-            val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
-            c.fit(rest, pad, ReduceMotion.fitMs(700, still))
+            // Fitted now, and again once a panel that grew or shrank (the sheet's stops, the turn card)
+            // settles, unless the user has moved the map since.
+            var fitted: Slot? = null
+            var first = true
+            var moves = 0
+            snapshotFlow { hudGeometry.free }.collectLatest { free ->
+                if (!first) {
+                    if (c.userCameraMoves != moves || !OverviewPadding.moved(fitted, free, density.density)) return@collectLatest
+                    delay(OverviewPadding.SETTLE_MS)
+                }
+                val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset, density.density)
+                c.fit(rest, pad, ReduceMotion.fitMs(700, still))
+                fitted = free
+                moves = c.userCameraMoves
+                first = false
+            }
         }
         // Back to following after 15 s, unless "Stay in overview" pinned it; the count ticks once a second.
         LaunchedEffect(overview, overviewTimer) {
@@ -682,7 +689,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // cells once, then per glide frame (FollowGlideLoop), else per fix (map/RouteTrail).
         LaunchedEffect(c, nav.active, nav.route) { c?.setTrail(if (nav.active) nav.route else null) }
         LaunchedEffect(c, nav.active, nav.hud) { nav.hud?.let { h -> if (nav.active) c?.trailFix(nav.route?.line, h.travelled) } }
-        LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
+        // Numbered markers on the stops before the destination, with the pin (map/StopMarkers.place): while
+        // navigating only the stops still to reach, numbered as in the whole trip; the pin on a stop shows its number.
+        LaunchedEffect(c, routing.stops, nav.trip.done, nav.active, navDestination, routing.destination) {
+            val first = if (nav.active) nav.trip.done + 1 else 1
+            c?.setStopsAndPin(routing.stops.mapIndexed { i, s -> (first + i) to s.position }, if (nav.active) navDestination else null, routing.destination?.position)
+        }
         LaunchedEffect(c, routing.routes) {
             if (c == null || routing.routes.isEmpty() || nav.active) return@LaunchedEffect
             // Wait one frame, then for the sheet to come to rest at its height, so the route is fitted
@@ -831,7 +843,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         if (car == null) {
                             m.flyTo(p, 15.0, ReduceMotion.cameraMs(600, still))
                         } else {
-                            val pad = overviewPadding(hudGeometry, m.view.width.toFloat(), m.view.height.toFloat(), with(density) { 48.dp.toPx() })
+                            val pad = overviewPadding(hudGeometry, m.view.width.toFloat(), m.view.height.toFloat(), with(density) { 48.dp.toPx() }, density.density)
                             m.fit(listOf(car, p), pad, ReduceMotion.fitMs(700, still))
                         }
                     }
@@ -959,18 +971,9 @@ internal object FirstFix {
         !cardFlies && !userMovedMap && !routeShown && !freeDrive
 }
 
-/** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
-internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float): IntArray {
-    val f = g.frame?.free ?: return intArrayOf(inset.toInt(), (mapH * 0.3f).toInt(), inset.toInt(), (mapH * 0.2f).toInt())
-    // Each side at most 40 % of the map, so the route always gets at least a fifth of it.
-    fun side(v: Float, dim: Float) = v.coerceIn(0f, dim * 0.4f).toInt()
-    return intArrayOf(
-        side(g.origin.x + f.x + inset, mapW),
-        side(g.origin.y + f.y + inset, mapH),
-        side(mapW - (g.origin.x + f.right) + inset, mapW),
-        side(mapH - (g.origin.y + f.bottom) + inset, mapH),
-    )
-}
+/** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area (ui/OverviewPadding). */
+internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float, dp: Float): IntArray =
+    OverviewPadding.of(g.frame?.free, g.origin.x, g.origin.y, mapW, mapH, inset, dp)
 
 /**
  * Browsing: search on top, route preview at the bottom, map buttons between

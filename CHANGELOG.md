@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Fixed
 - Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
+- Trips with stops: the destination pin no longer hides a stop's number. When the pin marks the next stop it now shows that stop's number in its head, stop markers are drawn above the destination dot, and a stop right at the destination sits just beside it. The route overview now fits the route into the map you can actually see between the turn card and the trip sheet, however tall they are, and refits when they change size. (2026-12-13)
 - The app's own drive test now checks that map names stay off your car only once the map has actually placed the clear zone around it, so the check runs on every test drive instead of passing or failing by timing. (2026-12-13)
 - The app's own drive test checks that map names stay off your car early in the test drive, while the car is still on its way: run near the end, the car could reach the destination mid-check, when the app rightly stops keeping names off it, and the check failed for that. (2026-12-13)
 
