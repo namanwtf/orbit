@@ -12,6 +12,10 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Navigation: parking near your destination is now one of the suggestions on the way, in the same small box bottom-left above the trip bar as fuel and service areas, instead of a large card under the turn instruction. Near the destination the nearest car park takes that box, with its distance to your destination and "+2" when there are more; tap the car park to see the detour and add it as a stop or show it on the map, or tap "+2" to see every car park, with the highway places that were showing there before. Elsewhere on a motorway the box can also show "+N" now, opening the other places ahead right there. (2026-12-13)
+- Navigation: the suggestion box bottom-left (parking, fuel, service areas, tolls) is easier to read when it is squeezed beside your car: the name gets its own line (two if needed), the distance always stays on one line with its unit, and "+2" sits next to the sign instead of cutting the name short. A car park's tags (paid, underground…) are now in the list that "+2" opens, and that list's heading has its own line under the sign and Close, shortened to "Parking" when the list is narrow (TalkBack still says "Parking near destination"). The Back button closes that list too. (2026-12-13)
+
 ### Fixed
 - Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
 - Trips with stops: the destination pin no longer hides a stop's number. When the pin marks the next stop it now shows that stop's number in its head, stop markers are drawn above the destination dot, and a stop right at the destination sits just beside it. The route overview now fits the route into the map you can actually see between the turn card and the trip sheet, however tall they are, and refits when they change size. (2026-12-13)

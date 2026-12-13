@@ -41,14 +41,14 @@ data class HudFrame(
     /** Map buttons (overview, re-center) left of the rail; null when they do not fit. */
     val buttons: Slot?,
     /**
-     * Column for alerts and panels (satellites, parking): in portrait only the part its content
+     * Column for alerts and panels (the satellite panel): in portrait only the part its content
      * really covers (under the turn card, above the speed pill).
      */
     val stack: Slot,
     /** Everything the column may use (its measuring box): it ends above the callout. */
     val stackBox: Slot,
     /**
-     * The along-the-route callout (the highway card: next services, fuel, toll), bottom-left just above
+     * The along-the-route callout (the highway card: next services, fuel, toll; on the final approach the car parks near the destination: [OnTheWay]), bottom-left just above
      * the trip pill, never over the follow car and its compass ring ([CalloutPlacement]); null when there
      * is none or it waits for room (the speed pill and the hazard notes come first).
      */
@@ -73,11 +73,11 @@ class CalloutSize(val width: Float, val heightAt: (Float) -> Float)
  *
  * Portrait: turn card on top, trip pill at the bottom, and between them the
  * trip rail on the right edge, map buttons left of the rail at the bottom,
- * the alert column (satellites, parking) right under the turn card, and the
+ * the alert column (the satellite panel) right under the turn card, and the
  * speed pill top-left directly below that column's content, with the hazard
  * notes under it. The column is measured first (its content height is given
  * to [frame]) and the speed pill follows it. The bottom-left above the trip
- * pill holds the along-the-route callout (the highway card), kept clear of
+ * pill holds the along-the-route callout (the highway card, or the car parks near the destination on the final approach), kept clear of
  * the follow car and its compass ring.
  *
  * Landscape (wider than tall and at least 480 dp): turn card, alert column,

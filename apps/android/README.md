@@ -463,7 +463,17 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     (`a=pfctrsh;fuel=…;ev=…`, see `infra/README.md`); packs built before
     that show the card and sheet without amenity icons until they are
     rebuilt. No crowding level: there is no open data for it;
-  - parking near the destination on the final approach;
+  - parking near the destination on the final approach, as one more suggestion
+    on the way (`ui/OnTheWay`, unit-tested): within 1 km of the destination the
+    nearest car park takes the highway card's place bottom-left (the "P" sign,
+    its name, its distance to the destination), and "+N" opens the other car
+    parks (with their tags) and the highway's places in the card's own list
+    (Close or Back folds it; its heading has its own line under the sign and
+    Close, "Parking" when "Parking near destination" would not fit two lines
+    whole). Every suggestion, a car park too, taps into the
+    same add-as-stop choice. Squeezed beside the car's ring, every kind keeps
+    its name on its own line (two at most) and its distance on one line with
+    its unit, drawn smaller rather than broken (`CalloutFit`);
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
     turns in quick succession), heading-up, within 400 m: for forks and exits
     guidance-core's schematic (the route through the junction highlighted, the
@@ -495,8 +505,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     per-frame work); Settings › Navigation › **Line to destination**, on by default;
   - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
     regions) closes; on the arrival screen Back is Done; while "End navigation?"
-    shows, Back keeps going; a panel you opened closes (the satellite panel, then
-    the overview), but a panel that opened by itself or is not on screen never takes
+    shows, Back keeps going; a panel you opened closes (the open suggestion list
+    bottom-left, the satellite panel, then the overview), but a panel that opened by itself or is not on screen never takes
     the Back; otherwise Back asks "End navigation?". Ending keeps the destination so
     Directions can be asked again from where you are;
   - arrival screen with distance driven, trip time and average speed, and parking
