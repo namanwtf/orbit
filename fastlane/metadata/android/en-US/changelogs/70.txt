@@ -1,0 +1,3 @@
+- While driving, tap a fuel, CNG, charging or service stop ahead to see the detour and add it as a stop, with Undo.
+- 3D map: flyovers stand at a real height with a shadow; the route and car ride up on the deck; underpass routes stay one continuous line; calmer buildings.
+- The highway-ahead sheet is solid, so the map no longer shows through it.
