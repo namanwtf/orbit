@@ -1,0 +1,135 @@
+package org.orbitmaps.app.map
+
+import org.orbitmaps.app.geo.LngLat
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Screen areas the map's own names (street, place and POI labels, the style's icons) keep off while
+ * the drive camera follows: the car with its compass ring, which the drive screen draws over the map
+ * at the camera's focal point (ui/CompassRing), and the drive screen's floating panels and buttons.
+ * MapLibre sees neither, so they are told to it as invisible boxes: symbols of the [LAYER] layer in the
+ * position puck's source ([OrbitStyle.PUCK]), all at the car's point on the map, each moved by a screen
+ * offset (icon-offset, viewport-aligned) onto its area.
+ *
+ * The layer sits above every label layer, so the label engine places these first; they always place
+ * (icon-allow-overlap) and do take part in collisions (icon-ignore-placement off), so a name that
+ * would touch one is put elsewhere along its road, or left out while it would be covered. The app's
+ * route arrows, lanes, stops and pins ignore placement and are drawn as before.
+ *
+ * While following, the car stays on the focal point and the panels stay where they are on screen, so
+ * the offsets hold however the camera moves, turns or tilts: the boxes are written with the puck's
+ * data once per GPS fix at most (not at all while the car stands), never per frame. Between two fixes
+ * the camera glides at most one fix's travel from the point they were written for: a few dp at the
+ * follow camera's speed-based zoom, inside [MARGIN_DP]. MapLibre keeps a box at the size given here
+ * where it is drawn at the padded viewport's centre, which is exactly the car's spot (FollowFocus).
+ */
+object LabelKeepOut {
+    /** The puck-source feature property value ([OrbitStyle.PUCK_KIND]) of a keep-out box. */
+    const val KIND = "keep-out"
+
+    /** The layer of invisible boxes. */
+    const val LAYER = "orbit-keep-out"
+
+    /** Feature properties: the box's image, its size (icon-size) and its offset from the car (icon-offset). */
+    const val IMAGE_PROP = "img"
+    const val SIZE_PROP = "s"
+    const val OFFSET_PROP = "o"
+
+    /** The boxes' short side in their images (dp): small, transparent images; icon-size scales them up. */
+    const val UNIT_DP = 8
+
+    /** Long side to short side of the images, each way: a box is covered by one or two of them. */
+    val ASPECTS = listOf(1, 2, 4, 8)
+
+    /** Clear space round the compass ring (dp each side): the same 170 dp square the e2e labels check keeps clear when flat. */
+    const val MARGIN_DP = 10.0
+
+    /** Clear space round a panel (dp each side), so a name never touches its edge. */
+    const val PANEL_MARGIN_DP = 4.0
+
+    /**
+     * The ring lies on the tilted map (rotationX = pitch), seen in perspective: its near half grows
+     * a little as it leans back. Share of the ring's side added per unit of sin(pitch).
+     */
+    const val PERSPECTIVE_GROWTH = 0.1
+
+    /** Heights are rounded up to this many dp, so a slight tilt rewrites nothing. */
+    const val STEP_DP = 10.0
+
+    /** A box in dp, relative to the car's point on screen: [x], [y] its top-left corner (x right, y down). */
+    data class Box(val x: Double, val y: Double, val w: Double, val h: Double) {
+        val right: Double get() = x + w
+        val bottom: Double get() = y + h
+    }
+
+    /** One keep-out symbol: image [image] at icon-size [size], its centre [dx], [dy] dp from the car's point. */
+    data class Tile(val image: String, val size: Double, val dx: Double, val dy: Double)
+
+    /** What to keep labels off: the car's point on the map, and the boxes round it. */
+    data class At(val position: LngLat, val boxes: List<Box>)
+
+    /** The image of a box [wide] by [tall] units ([UNIT_DP]). */
+    fun imageName(wide: Int, tall: Int): String = "$LAYER-${wide}x$tall"
+
+    /** Every image the style is given, as units wide by tall: 1:1, then the wide and the tall ones. */
+    val IMAGES: List<Pair<Int, Int>> = ASPECTS.map { it to 1 } + ASPECTS.drop(1).map { 1 to it }
+
+    /**
+     * The compass ring round the car ([ringDp] across, flat) as drawn on a map tilted [pitchDeg]:
+     * as wide as the ring, as tall as its foreshortened, slightly perspective-grown footprint, with
+     * [MARGIN_DP] round it. Flat it is the 170 dp square; at the drive's 45° about 170 × 140 dp.
+     */
+    fun ring(pitchDeg: Double, ringDp: Double): Box {
+        val p = Math.toRadians(pitchDeg.coerceIn(0.0, 85.0))
+        val w = ringDp + 2 * MARGIN_DP
+        val h = ceil((ringDp * min(1.0, cos(p) + PERSPECTIVE_GROWTH * sin(p)) + 2 * MARGIN_DP) / STEP_DP - 1e-9) * STEP_DP
+        return Box(-w / 2, -h / 2, w, h)
+    }
+
+    /** A panel at [x], [y] (top-left), [w] × [h] dp relative to the car's point, with [PANEL_MARGIN_DP] round it. */
+    fun panel(x: Double, y: Double, w: Double, h: Double): Box =
+        Box(x - PANEL_MARGIN_DP, y - PANEL_MARGIN_DP, w + 2 * PANEL_MARGIN_DP, h + 2 * PANEL_MARGIN_DP)
+
+    /**
+     * The symbols covering [b]: of the longest image ([ASPECTS]) that fits its shape, scaled to its
+     * short side, as many as its length needs, spread evenly from end to end (two overlap where the
+     * length is no multiple). A box under 1 dp either way needs none.
+     */
+    fun tiles(b: Box): List<Tile> {
+        if (b.w < 1.0 || b.h < 1.0) return emptyList()
+        val wide = b.w >= b.h
+        val short = min(b.w, b.h)
+        val long = max(b.w, b.h)
+        val aspect = ASPECTS.last { it <= long / short + 1e-9 }
+        val tileLong = short * aspect
+        val n = maxOf(1, ceil(long / tileLong - 1e-9).toInt())
+        val step = if (n == 1) 0.0 else (long - tileLong) / (n - 1)
+        val image = if (wide) imageName(aspect, 1) else imageName(1, aspect)
+        val size = short / UNIT_DP
+        val cx = b.x + b.w / 2
+        val cy = b.y + b.h / 2
+        return (0 until n).map { i ->
+            val along = (if (wide) b.x else b.y) + tileLong / 2 + i * step
+            if (wide) Tile(image, size, along, cy) else Tile(image, size, cx, along)
+        }
+    }
+
+    /** The GeoJSON features of [at]'s boxes; none without boxes. */
+    fun features(at: At?): List<String> {
+        if (at == null) return emptyList()
+        val coord = String.format(Locale.ROOT, "[%.6f,%.6f]", at.position.lon, at.position.lat)
+        return at.boxes.flatMap(::tiles).map { t ->
+            // icon-offset is in the image's units, times icon-size.
+            String.format(
+                Locale.ROOT,
+                """{"type":"Feature","properties":{"${OrbitStyle.PUCK_KIND}":"$KIND","$IMAGE_PROP":"%s","$SIZE_PROP":%.3f,"$OFFSET_PROP":[%.3f,%.3f]},"geometry":{"type":"Point","coordinates":%s}}""",
+                t.image, t.size, t.dx / t.size, t.dy / t.size, coord,
+            )
+        }
+    }
+}

@@ -850,21 +850,22 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 81 |
-  | Inside a region | 79 (85 with the world base) |
-  | Online map, outside regions, with the world base | 87 |
-  | Region edge + online map + world base | 107 |
-  | Border of two downloaded regions + world base | 107 |
-  | Busiest possible view (full + two light sets + world base) | 129 |
-  | A full set per source, for comparison | 139 for two sources |
+  | Before (one source) | 82 |
+  | Inside a region | 80 (86 with the world base) |
+  | Online map, outside regions, with the world base | 88 |
+  | Region edge + online map + world base | 108 |
+  | Border of two downloaded regions + world base | 108 |
+  | Busiest possible view (full + two light sets + world base) | 130 |
+  | A full set per source, for comparison | 140 for two sources |
 
   (The full set has both building layers, one of them hidden, the flyover
   decks with their shadow and pillars and the bridge shadow, and the four country-border layers, of which
   one view shows one or two; a hidden layer is not laid out or drawn. Inside
   a region its own set leaves out the two border layers only the world base
-  draws. Of the 81, 23 are the
+  draws. Of the 82, 24 are the
   runtime layers: the route on its three levels and its see-through copy,
-  the alternatives, the destination and the puck; a level with no part of
+  the alternatives, the destination, the boxes the map's names keep off
+  while driving (`map/LabelKeepOut.kt`) and the puck; a level with no part of
   the route on it draws nothing.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):

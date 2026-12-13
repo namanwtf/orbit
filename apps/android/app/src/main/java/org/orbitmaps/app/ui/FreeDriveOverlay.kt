@@ -28,6 +28,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,6 +92,8 @@ fun FreeDriveHost(
     northUp: Boolean,
     onCompass: () -> Unit,
     carAtFocus: Boolean = true,
+    /** Where the panels went, for the map's names to keep off them (ui/DriveKeepOut). */
+    panels: DrivePanels? = null,
 ) {
     val drive by vm.freeDrive.ui.collectAsStateWithLifecycle()
     val country by vm.country.collectAsStateWithLifecycle()
@@ -203,7 +208,7 @@ fun FreeDriveHost(
         }
         // Right edge: the compass, and re-center once the map is panned (ui/DriveButtons).
         val shown = DriveButtons.of(following, overview = false, northUp = northUp)
-        Column(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.align(Alignment.CenterEnd).onGloballyPositioned { panels?.put("buttons", it.boundsInRoot()) }, verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
             if (shown.compass) CompassButton(cameraBearing, DriveButtons.compassLabel(following, northUp), onCompass)
             if (shown.locate) HudButton(Glyph.LOCATE, "Re-center on your position") { onFollowing(true) }
         }
@@ -211,6 +216,7 @@ fun FreeDriveHost(
         // is ahead (kept off the car and its compass ring), the road being driven centred (ui/RoadNamePill), and Stop.
         FreeDriveLayout(
             focalY = focalY.floatValue,
+            panels = panels,
             chip = {
                 Frosted(Modifier, RoundedCornerShape(18.dp)) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -253,6 +259,7 @@ fun FreeDriveHost(
 @Composable
 private fun FreeDriveLayout(
     focalY: Float,
+    panels: DrivePanels?,
     chip: @Composable () -> Unit,
     speed: @Composable () -> Unit,
     notes: @Composable () -> Unit,
@@ -262,7 +269,8 @@ private fun FreeDriveLayout(
 ) {
     val bars = androidx.compose.foundation.layout.WindowInsets.systemBars
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
-    androidx.compose.ui.layout.Layout(contents = listOf(chip, speed, notes, ahead, road, stop), modifier = Modifier.fillMaxSize()) { m, c ->
+    val placed = Modifier.onGloballyPositioned { panels?.origin = it.positionInRoot() }
+    androidx.compose.ui.layout.Layout(contents = listOf(chip, speed, notes, ahead, road, stop), modifier = Modifier.fillMaxSize().then(placed)) { m, c ->
         val w = c.maxWidth
         val h = c.maxHeight
         val gap = 8.dp.toPx()
@@ -303,6 +311,14 @@ private fun FreeDriveLayout(
         val taken = listOfNotNull(corner?.pill) + (corner?.notes ?: emptyList())
         aheadSlot = aheadSlot?.takeIf { s -> taken.none { it.overlaps(s.grow(gap)) } }
         val aheadP = aheadSlot?.let { s -> aheadM?.measure(androidx.compose.ui.unit.Constraints(maxWidth = s.w.toInt().coerceAtLeast(0), maxHeight = h)) }
+        // What the map's names keep off (ui/DriveKeepOut), as placed below.
+        panels?.laidOut = listOfNotNull(
+            stopP?.let { Slot(0f, stopY.toFloat(), it.width.toFloat(), it.height.toFloat()) },
+            roadP?.let { Slot(((w - it.width) / 2).toFloat(), roadY.toFloat(), it.width.toFloat(), it.height.toFloat()) },
+            chipP?.let { Slot((w - it.width).toFloat(), 0f, it.width.toFloat(), it.height.toFloat()) },
+            aheadSlot?.let { s -> aheadP?.let { Slot(s.x, s.bottom - it.height, it.width.toFloat(), it.height.toFloat()) } },
+            corner?.pill,
+        ) + (corner?.notes ?: emptyList())
         layout(w, h) {
             stopP?.place(0, stopY)
             roadP?.place((w - roadP.width) / 2, roadY)

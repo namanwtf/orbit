@@ -361,6 +361,8 @@ class OrbitE2ETest {
             report.metric("navigating_day_labels_checked_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
             screenshot("navigating-day", "Navigating, day theme: street names and route arrows")
             checkGreyAtCar("navigating_day")
+            // The map's names keep off the following car and its compass ring (map/LabelKeepOut).
+            frames?.let { CarLabels.check(report, it, "navigating_day") }
             // Frame rate while the car moves: MapLibre caps it at 30 fps (20 in battery saver).
             val f = frames
             if (f != null && ui.findObject(By.text("You have arrived")) == null) {

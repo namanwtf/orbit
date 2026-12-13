@@ -221,6 +221,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     var simSpeed by remember { mutableIntStateOf(1) }
     val navActive by rememberUpdatedState(nav.active)
     val hudGeometry = remember { HudGeometry() }
+    // Free drive's panels as laid out, for the map's names to keep off them (ui/DriveKeepOut).
+    val drivePanels = remember { DrivePanels() }
     /** The follow camera's last move: none while the car is held at a stop. */
     val followCamera = remember { FollowCamera() }
     /** The follow camera and car between fixes, frame by frame along the route (nav/FollowGlide). */
@@ -286,6 +288,27 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             freeDriveLost = drive.gpsLost,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
+    }
+    // While the focal-point car is drawn, the map's names keep off it, its compass ring and the drive
+    // screen's panels (map/LabelKeepOut, ui/DriveKeepOut): written with the puck, once per fix at most.
+    fun keepOut(m: MapController): org.orbitmaps.app.map.LabelKeepOut.At? {
+        val car = MapPuck.focalCar(
+            navActive = nav.active,
+            following = FollowHandover.focalCar(following, followSettled.value),
+            arrived = nav.arrived,
+            route = nav.route,
+            hud = nav.hud,
+            speedMps = nav.speed,
+            freeDriveActive = drive.active,
+            freeDrivePosition = drive.shown?.position,
+        ) ?: return null
+        val w = m.view.width.toFloat()
+        val h = m.view.height.toFloat()
+        val panels = if (compact) emptyList() else if (nav.active) DriveKeepOut.hudPanels(hudGeometry) else drivePanels.all()
+        return DriveKeepOut.of(
+            car, camPitch.floatValue.toDouble(), w / 2, org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h.toInt()).toFloat(),
+            w, h, panels, m.view.resources.displayMetrics.density,
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -481,7 +504,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
             // A free drive works the same way, with the car (never the arrow) when looking around.
             if (FollowHandover.focalCar(following, followSettled.value)) freeLookHold = null
-            c.setPuck(mapPuck())
+            c.setPuck(mapPuck(), keepOut(c))
         }
         // Following again (Re-center, the overview over, a drive starting): the map car marks the position
         // until a frame the map drew has the camera's focal point on it, or a few seconds at most
@@ -841,6 +864,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 northUp = northUp,
                 onCompass = onCompass,
                 carAtFocus = followSettled.value,
+                panels = drivePanels,
             )
         } else if (transit.open) {
             TransitScreen(vm.transit, units, onWalk = vm::walkToTransitStop)
