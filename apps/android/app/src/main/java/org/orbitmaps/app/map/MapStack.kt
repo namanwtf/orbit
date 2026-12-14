@@ -76,13 +76,18 @@ data class RegionTiles(
     val url: String,
     /** Changes when the file is replaced (an update), not when the region is re-read. */
     val key: String,
+    /**
+     * The map has data everywhere in [box] (a region cut to its box, [org.orbitmaps.app.packs.RegionPack.fillsBox]);
+     * false for a state or country extract, whose box also covers its neighbours.
+     */
+    val fillsBox: Boolean = false,
 ) {
     companion object {
         /** The region's map, or null when its map file is not on the phone (a search-only region, a download in progress). */
         fun of(region: InstalledRegion): RegionTiles? {
             val file = region.file(PackKind.MAP) ?: return null
             val box = Box.of(region.pack.bbox) ?: return null
-            return RegionTiles(region.pack.id, box, "pmtiles://file://${file.absolutePath}", "${file.absolutePath}|${file.lastModified()}")
+            return RegionTiles(region.pack.id, box, "pmtiles://file://${file.absolutePath}", "${file.absolutePath}|${file.lastModified()}", region.pack.fillsBox)
         }
     }
 }
@@ -195,11 +200,10 @@ data class MapStack(val sources: List<StackSource>) {
  *     region (or zoomed out), else [LayerSet.LIGHT] for the strip past the
  *     region's edge;
  *  3. the regions intersecting the view, each its own source. The primary
- *     region (holding the centre: the active region first, else the
- *     smallest; in Private mode with the centre outside every region, the
- *     one with most of the view) gets [LayerSet.FULL]; neighbours get
- *     [LayerSet.LIGHT]. Regions are left out where the online map is
- *     primary, which draws the same data everywhere.
+ *     region (holding the centre, [atCentre]; in Private mode with the
+ *     centre outside every region, the one with most of the view) gets
+ *     [LayerSet.FULL]; neighbours get [LayerSet.LIGHT]. Regions are left out
+ *     where the online map is primary, which draws the same data everywhere.
  *
  * At most [MAX_EDGE_SOURCES] light sets (the online edge included, most of
  * the view first) are drawn besides the full one, which bounds the layer
@@ -239,8 +243,7 @@ object MapStacking {
         val c = center ?: LngLat((view.west + view.east) / 2, (view.south + view.north) / 2)
         val zoomedOut = zoom != null && zoom < LOCAL_MIN_ZOOM
         val inView = inputs.regions.filter { it.box.intersects(view) || it.box.contains(c) }
-        val holding = inView.filter { it.box.contains(c) }
-        val atCentre = holding.firstOrNull { it.id == inputs.active } ?: holding.minByOrNull { it.box.area }
+        val atCentre = atCentre(inView.filter { it.box.contains(c) }, inputs.active)
 
         if (online != null) {
             // Zoomed out, or the centre outside every region: the online map is the map, the world
@@ -266,6 +269,20 @@ object MapStacking {
         val edges = neighbours(inView, primary, view, MAX_EDGE_SOURCES)
         return MapStack(listOfNotNull(world(LayerSet.UNDER)) + edges.reversed().map { region(it, LayerSet.LIGHT) } + region(primary, LayerSet.FULL))
     }
+
+    /**
+     * The region drawn in full at the centre, of those whose box holds it ([holding]): a region whose
+     * map fills its box ([RegionTiles.fillsBox]) first, then the [active] one, then the smallest box.
+     *
+     * A box holding the centre does not mean the map has data there. A state's extract is cut to the
+     * state, not to its box: Haryana's box holds Noida and East Delhi, where its map has no roads,
+     * buildings or names. Drawn in full there (as the active region, it came first), it draws nothing,
+     * and Delhi NCR, which has the data, gets the edge layers only: roads and water, no buildings,
+     * names, points of interest, rail lines or paths. A region cut to its box has data wherever its
+     * box holds the centre, so it is never the wrong one to draw in full.
+     */
+    fun atCentre(holding: List<RegionTiles>, active: String?): RegionTiles? =
+        holding.minWithOrNull(compareBy<RegionTiles>({ !it.fillsBox }, { it.id != active }, { it.box.area }))
 
     /** Source id of a region's map: a new file (an update) is a new source. */
     fun regionSourceId(r: RegionTiles): String = "omt-region-${r.id}-${Integer.toHexString(r.key.hashCode())}"

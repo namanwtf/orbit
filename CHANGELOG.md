@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Map: with Delhi NCR and a state or country region both downloaded, parts of Delhi NCR outside that state (such as Noida) could lose their buildings, street names and places and show only roads; Delhi NCR is now drawn in full wherever it covers the map. (2026-12-14)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

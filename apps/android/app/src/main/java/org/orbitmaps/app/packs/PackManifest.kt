@@ -210,6 +210,13 @@ data class RegionPack(
     val supersededBy: List<String> = emptyList(),
     /** When the files were built ("2026-12-06T09:14:00Z", UTC; "built_at"); null in older manifests. See [builtDate]. */
     val builtAt: String? = null,
+    /**
+     * How the region's map was cut from its source ("source"."clip" in packs.json): [CLIP_BOX] for a
+     * hand-made region cut to its box (Delhi NCR, Amsterdam), "none" or "polygon" for a catalogue
+     * extract of a state or country, whose box is only the extract's bounding box. Null in older
+     * manifests and installs. See [fillsBox].
+     */
+    val clip: String? = null,
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -223,6 +230,15 @@ data class RegionPack(
 
     /** Replaced by smaller regions ([supersededBy]): never offered for a new download or an update. */
     val superseded: Boolean get() = supersededBy.isNotEmpty()
+
+    /**
+     * The region's map has data everywhere in its box: a hand-made region cut to its box ([clip] is
+     * [CLIP_BOX]). A catalogue extract (a state, a country) does not: its box also covers the
+     * neighbours around it, where it has no roads, buildings or names (Haryana's box holds Noida and
+     * East Delhi). Installs from before [clip] was kept: a region outside the world catalogue (no
+     * [continent], no [parent]), as every box-cut region of packs.json is.
+     */
+    val fillsBox: Boolean get() = clip?.let { it == CLIP_BOX } ?: (continent == null && parent == null)
 
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
@@ -262,6 +278,7 @@ data class RegionPack(
             .also { o -> if (countries.isNotEmpty()) o.put("countries", JSONArray(countries)) }
             .also { o -> if (supersededBy.isNotEmpty()) o.put("superseded_by", JSONArray(supersededBy)) }
             .also { o -> if (builtAt != null) o.put("built_at", builtAt) }
+            .also { o -> if (clip != null) o.put("source", JSONObject().put("clip", clip)) }
     }
 
     companion object {
@@ -269,6 +286,9 @@ data class RegionPack(
         private val SLUG = Regex("[a-z0-9]+(-[a-z0-9]+)*")
         private val ID = Regex("[a-z0-9][a-z0-9_-]{0,63}")
         private val BUILT = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
+
+        /** [clip] of a region cut to its box. */
+        const val CLIP_BOX = "bbox"
 
         /**
          * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
@@ -324,6 +344,7 @@ data class RegionPack(
                 countries = strings(o.opt("countries")).mapNotNull(::parseCountry).distinct(),
                 supersededBy = parseSupersededBy(o.opt("superseded_by"), o.getString("id")),
                 builtAt = parseBuilt(o.opt("built_at")),
+                clip = parseSlug(o.optJSONObject("source")?.opt("clip")),
             )
         }
     }
