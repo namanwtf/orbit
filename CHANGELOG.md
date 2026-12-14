@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- With Delhi NCR and a state such as Haryana both downloaded, in Noida and East Delhi (inside the state's box but outside the state) the category chips, the first offline search results, speed limits and cameras, free drive and public transport used the state's map, which has nothing there; Delhi NCR's is now used wherever it covers you, and the state's again once you leave it. (2026-12-14)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

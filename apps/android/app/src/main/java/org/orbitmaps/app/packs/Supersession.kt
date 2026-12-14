@@ -22,6 +22,10 @@ import java.util.Locale
  *  - Where an old region and a part that replaces it both hold a point, the
  *    part is used ([prefer], [switchActive]): it is smaller and newer. The old
  *    region still serves everywhere no part on the phone covers.
+ *
+ * [switchActive] also keeps the active region off a state or country extract
+ * where a region cut to its box holds the position ([RegionPack.fillsBox]):
+ * the extract's box covers its neighbours, where it has no data.
  */
 object Supersession {
     /** The regions that can be offered for download: every region not [RegionPack.superseded]. */
@@ -49,27 +53,68 @@ object Supersession {
 
     /**
      * [holding] (regions that all hold one point) best first: a region that
-     * another of them replaces comes last, then the smallest box first (a
-     * city before its province before its country).
+     * another of them replaces comes last, then a region cut to its box
+     * ([RegionPack.fillsBox]: its map has data at the point) before an
+     * extract whose box only bounds it, then the smallest box first (a city
+     * before its province before its country).
      */
     fun prefer(holding: List<RegionPack>): List<RegionPack> {
         if (holding.size < 2) return holding
         val replaced = replacedAmong(holding)
-        return holding.sortedWith(compareBy<RegionPack> { it.id in replaced }.thenBy { RegionSuggest.areaKm2(it) })
+        return holding.sortedWith(compareBy<RegionPack>({ it.id in replaced }, { !it.fillsBox }, { RegionSuggest.areaKm2(it) }))
     }
 
     /**
-     * Which installed region to make active at a position: [holding] are the
-     * installed regions (with a map) that hold it. Null keeps [current]: it
-     * still holds the position and no region of [holding] replaces it. Else
-     * the best of [holding] ([prefer]), unless that is [current] already.
+     * Which installed region to make active at a position [at]: [holding] are
+     * the installed regions (with a map) whose box holds it. Null keeps
+     * [current]: it still holds the position, no region of [holding] replaces
+     * it, and either it is cut to its box, or no region cut to its box holds
+     * [at] by [ENTER_BOX_CUT_M] or more, or the user picked it ([chosen], see
+     * below). Else the best of [holding] ([prefer]), unless that is [current]
+     * already.
+     *
+     * A state's extract is cut to the state, not to its box: Haryana's box
+     * holds Noida and East Delhi, where its map, places, road features and
+     * timetables have nothing. With it active there, offline search, the
+     * category chips, speed limits and cameras, free drive and transit read
+     * Haryana's empty data while Delhi NCR, which has it, is on the phone. So
+     * a region cut to its box that holds the position takes over, as the map
+     * already draws it in full there (map/MapStacking.atCentre). Back outside
+     * its box the state becomes active again (it is the only one holding the
+     * position). [ENTER_BOX_CUT_M] keeps a position wandering along the box's
+     * edge from switching to and fro: each switch reloads the road features.
+     *
+     * [chosen]: the user made [current] active ("Show on map" in Offline
+     * regions). As before, it stays while its box holds the position (unless a
+     * part replaces it); the switch to a region cut to its box waits until the
+     * active region changes on its own. [at] null skips the edge margin.
      */
-    fun switchActive(current: RegionPack?, holding: List<RegionPack>): RegionPack? {
+    fun switchActive(current: RegionPack?, holding: List<RegionPack>, at: LngLat? = null, chosen: Boolean = false): RegionPack? {
         if (holding.isEmpty()) return null
-        val ranked = prefer(holding)
-        if (current != null && holding.any { it.id == current.id } && holding.none { replaces(it, current) }) return null
-        return ranked.first().takeIf { it.id != current?.id }
+        if (current != null && holding.any { it.id == current.id } && holding.none { replaces(it, current) }) {
+            if (chosen || current.fillsBox) return null
+            val boxCut = holding.filter { it.fillsBox && (at == null || insideBy(it.bbox, at) >= ENTER_BOX_CUT_M) }
+            if (boxCut.isEmpty()) return null
+            return prefer(boxCut).first()
+        }
+        return prefer(holding).first().takeIf { it.id != current?.id }
     }
+
+    /** How far inside its box a region cut to its box must hold the position to take over from an active extract (metres). */
+    const val ENTER_BOX_CUT_M = 300.0
+
+    /** Metres from [p] to the nearest edge of box [b] (west, south, east, north); 0 or less outside. Plain arithmetic, no polygon. */
+    fun insideBy(b: List<Double>, p: LngLat): Double {
+        // A box across the antimeridian (west > east): measured on its own side of it.
+        val across = b[0] > b[2]
+        val east = if (across) b[2] + 360 else b[2]
+        val lon = if (across && p.lon < b[0]) p.lon + 360 else p.lon
+        val dLon = minOf(lon - b[0], east - lon) * METRES_PER_DEGREE * Math.cos(Math.toRadians(p.lat))
+        val dLat = minOf(p.lat - b[1], b[3] - p.lat) * METRES_PER_DEGREE
+        return minOf(dLon, dLat)
+    }
+
+    private const val METRES_PER_DEGREE = 111_195.0
 
     /**
      * What Switch offers for [installed], a region the manifest now marks

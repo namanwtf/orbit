@@ -1132,17 +1132,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The active region follows the position: it stays while it holds [p],
-     * unless a region that replaces it (a part of a split region,
-     * packs/Supersession) holds [p] too; else the best installed region
-     * holding [p] becomes active (a part before the old region, then the
-     * smallest).
+     * unless a region that replaces it (a part of a split region) or a region
+     * cut to its box (Delhi NCR inside Haryana's box) holds [p] too; else the
+     * best installed region holding [p] becomes active (packs/Supersession.switchActive).
+     * Box tests only: nothing is read from disk per fix but for the regions whose box holds [p].
      */
     private fun maybeSwitchRegion(p: LngLat) {
         val current = activeRegion.value
-        val holding = _packs.value.installed.filter { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) }
-        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }) ?: return
+        val holding = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.MAP) != null }
+        val chosen = current != null && current.pack.id == chosenRegion
+        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }, p, chosen) ?: return
         store.update { it.copy(activeRegion = next.id) }
     }
+
+    /** The region the user made active with "Show on map" ([activate]); in memory only (packs/Supersession.switchActive). */
+    private var chosenRegion: String? = null
 
     fun onMapCenter(p: LngLat) {
         _mapCenter.value = p
@@ -1527,6 +1531,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun activate(id: String) {
+        chosenRegion = id
         store.update { it.copy(activeRegion = id) }
         _screen.value = Screen.MAP
     }

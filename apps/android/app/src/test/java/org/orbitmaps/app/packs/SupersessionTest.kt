@@ -245,11 +245,101 @@ class SupersessionTest {
         // In Groningen only the old region holds the position: it stays active (and works) there.
         assertNull(Supersession.switchActive(nl, listOf(nl)))
         assertEquals(nl, Supersession.switchActive(utrecht, listOf(nl)))
-        // Unrelated overlaps keep the existing rule: the active region stays while it holds the position.
+        // Unrelated overlaps of extracts (none cut to its box: this Amsterdam has a continent) keep the
+        // existing rule: the active region stays while it holds the position.
         assertNull(Supersession.switchActive(nl, listOf(nl, amsterdam)))
         // No active region: the best one holding the position.
         assertEquals(amsterdam, Supersession.switchActive(null, listOf(nl, noordHolland, amsterdam)))
         assertNull(Supersession.switchActive(nl, emptyList()))
+    }
+
+    // ---- A region cut to its box inside a state's box --------------------------------
+
+    /** Delhi NCR as packs.json lists it: cut to its box (76.8–77.6 E, 28.3–28.9 N). */
+    private val ncr = RegionPack(
+        id = "delhi-ncr", name = "Delhi NCR", bbox = listOf(76.8, 28.3, 77.6, 28.9), center = listOf(77.2, 28.6), version = "20261212",
+        files = mapOf(PackKind.MAP to PackFile("delhi-ncr.pmtiles", 200 * mb, sha)), country = "IN", clip = RegionPack.CLIP_BOX,
+    )
+
+    /** Haryana's extract: cut to the state, but its box (74.44–77.62 E) also holds Noida and East Delhi. */
+    private val haryana = RegionPack(
+        id = "india-northern-zone-haryana", name = "Haryana", bbox = listOf(74.44, 27.63, 77.62, 30.95), center = listOf(76.0, 29.2), version = "20261212",
+        files = mapOf(PackKind.MAP to PackFile("india-northern-zone-haryana.pmtiles", 300 * mb, sha)),
+        country = "IN", continent = "asia", parent = "india-northern-zone", clip = "none",
+    )
+    private val noida = LngLat(77.39, 28.57)
+    private val panipat = LngLat(76.97, 29.39)
+    private val chandigarh = LngLat(76.78, 30.73)
+
+    private fun holding(p: LngLat, vararg r: RegionPack) = r.filter { RegionLocator.boxContains(it.bbox, p.lon, p.lat) }
+
+    @Test
+    fun inNoidaWithTheStateActiveDelhiNcrBecomesActive() {
+        assertTrue(ncr.fillsBox)
+        assertFalse(haryana.fillsBox)
+        // The owner's phone: Haryana active (its box holds Noida), Delhi NCR installed too.
+        assertEquals(listOf(haryana, ncr), holding(noida, haryana, ncr))
+        assertEquals(ncr, Supersession.switchActive(haryana, holding(noida, haryana, ncr), noida))
+        // Region.json written before the cut was kept (no "source"): Delhi NCR is outside the catalogue, Haryana is not.
+        val ncrOld = ncr.copy(clip = null)
+        val haryanaOld = haryana.copy(clip = null)
+        assertEquals(ncrOld, Supersession.switchActive(haryanaOld, listOf(haryanaOld, ncrOld), noida))
+        // Delhi NCR active: it stays (in Gurugram too, where Haryana has the data as well).
+        assertNull(Supersession.switchActive(ncr, holding(noida, haryana, ncr), noida))
+        assertNull(Supersession.switchActive(ncr, holding(LngLat(77.03, 28.46), haryana, ncr), LngLat(77.03, 28.46)))
+        // No active region, or one elsewhere: Delhi NCR, cut to its box, before the state.
+        assertEquals(ncr, Supersession.switchActive(null, holding(noida, haryana, ncr), noida))
+        assertEquals(ncr, Supersession.switchActive(belgium, holding(noida, haryana, ncr), noida))
+        assertEquals(listOf(ncr, haryana), Supersession.prefer(listOf(haryana, ncr)))
+    }
+
+    @Test
+    fun inHaryanaOutsideDelhiNcrTheStateStaysOrBecomesActive() {
+        // Panipat: Haryana proper, outside Delhi NCR's box.
+        assertEquals(listOf(haryana), holding(panipat, haryana, ncr))
+        assertNull(Supersession.switchActive(haryana, holding(panipat, haryana, ncr), panipat))
+        // Driving out of Delhi NCR towards Chandigarh: the state takes over once Delhi NCR's box is left.
+        assertEquals(haryana, Supersession.switchActive(ncr, holding(panipat, haryana, ncr), panipat))
+        assertEquals(haryana, Supersession.switchActive(ncr, holding(chandigarh, haryana, ncr), chandigarh))
+    }
+
+    @Test
+    fun alongDelhiNcrsEdgeTheActiveStateDoesNotSwitchToAndFro() {
+        // 100 m inside Delhi NCR's west edge (76.8 E), in Haryana: the state stays; 1 km inside, Delhi NCR takes over.
+        val metre = 1 / (111_195.0 * Math.cos(Math.toRadians(28.6)))
+        val nearEdge = LngLat(76.8 + 100 * metre, 28.6)
+        val wellInside = LngLat(76.8 + 1_000 * metre, 28.6)
+        assertEquals(100.0, Supersession.insideBy(ncr.bbox, nearEdge), 1.0)
+        assertNull(Supersession.switchActive(haryana, holding(nearEdge, haryana, ncr), nearEdge))
+        assertEquals(ncr, Supersession.switchActive(haryana, holding(wellInside, haryana, ncr), wellInside))
+        // Delhi NCR active at the edge stays while its box holds the position (the rule for any active region).
+        assertNull(Supersession.switchActive(ncr, holding(nearEdge, haryana, ncr), nearEdge))
+        assertTrue(Supersession.insideBy(ncr.bbox, panipat) < 0)
+    }
+
+    @Test
+    fun aRegionTheUserMadeActiveStaysWhileItHoldsThePosition() {
+        // "Show on map" on Haryana while in Noida: kept, as any region holding the position was before.
+        assertNull(Supersession.switchActive(haryana, holding(noida, haryana, ncr), noida, chosen = true))
+        // Picked, but its box does not hold the position: the region that does, as before.
+        assertEquals(ncr, Supersession.switchActive(belgium, holding(noida, haryana, ncr), noida, chosen = true))
+        // A part still replaces its old region, picked or not (unchanged).
+        assertEquals(utrecht, Supersession.switchActive(netherlandsOnPhone, listOf(netherlandsOnPhone, utrecht), utrechtCity, chosen = true))
+    }
+
+    @Test
+    fun splitRegionsKeepTheirRuleWithARegionCutToItsBoxAround() {
+        // Amsterdam cut to its box inside Noord-Holland's box, the old Netherlands on the phone too.
+        val ams = amsterdam.copy(continent = null, clip = RegionPack.CLIP_BOX)
+        val nl = netherlandsOnPhone
+        val all = listOf(nl, noordHolland, ams)
+        // The old region gives way to its part outside Amsterdam's box, as before.
+        assertEquals(utrecht, Supersession.switchActive(nl, listOf(nl, utrecht), utrechtCity))
+        assertNull(Supersession.switchActive(utrecht, listOf(nl, utrecht), utrechtCity))
+        // At Centraal the region cut to its box has the data: it is the one made active, from either.
+        assertEquals(ams, Supersession.switchActive(nl, all, centraal))
+        assertEquals(ams, Supersession.switchActive(noordHolland, all, centraal))
+        assertEquals(listOf("amsterdam", "netherlands-noord-holland", "netherlands"), Supersession.prefer(all).map { it.id })
     }
 
     private lateinit var root: File
