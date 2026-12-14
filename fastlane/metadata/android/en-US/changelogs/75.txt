@@ -1,0 +1,2 @@
+Fixed: with Delhi NCR and a state region both downloaded, Noida and other parts of Delhi NCR draw their buildings, street names and places again.
+Fixed: indoors, an old position now shows as a grey dot and says how old it is, and moves as soon as the phone knows a newer position.
