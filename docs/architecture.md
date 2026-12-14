@@ -457,7 +457,16 @@ GPS only: `location/GpsLocationProvider` uses `LocationManager`'s GPS
 provider (no Play Services fused location, never the network provider). The
 rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing with a
 5 m distance filter (10 s in battery saver), nothing in the background
-unless navigating. Between the fixes and the map sits a small pipeline of
+unless navigating. While browsing, the app also listens to the passive
+provider: fixes other apps or the system obtained anyway (a maps app's fix
+indoors) reach the map without Orbit starting a scan, waking a radio or
+sending anything; such a fix, like the last-known cache, never replaces a
+newer or current GPS fix (`location/PositionAge.prefer`). A position with no
+fix for a minute is drawn as an old one, a grey dot without direction
+(`location/StaleWatch`, one check scheduled when it would turn old, no
+ticking timer); while it is old the browse request drops its distance
+filter so the first GPS fix comes through even where the phone was.
+Between the fixes and the map sits a small pipeline of
 plain Kotlin classes (`location/fusion/`, one `Positioner` per stream,
 browsing and navigating), unit-tested with synthetic fix sequences:
 

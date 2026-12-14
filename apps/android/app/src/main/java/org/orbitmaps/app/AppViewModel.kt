@@ -348,6 +348,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The browse stream has delivered a live fix since it last started (location/FixDistance.recent). */
     private var browseTracking = false
+
+    /**
+     * How old the shown position is (location/StaleWatch): one check at the moment it would turn old,
+     * which first reads the fixes the phone already has ([offerKnownFix]); no timer that ticks.
+     */
+    private val shownFix = org.orbitmaps.app.location.StaleWatch(
+        now = System::currentTimeMillis,
+        schedule = { ms, action -> viewModelScope.launch { delay(ms); action() }.let { job -> { job.cancel() } } },
+        onDue = { gps.lastKnown()?.let(::offerKnownFix) },
+    )
+
+    /** The browse map's position is old (no fix for a minute or more, as indoors): the dot is drawn grey. */
+    val positionStale: StateFlow<Boolean> = shownFix.stale
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
@@ -685,6 +698,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var legEndTrip: TripStops? = null
     private var browseJob: Job? = null
     private var browseInterval = 0L
+    /** The browse stream takes every GPS fix, not only those a few metres apart: while the shown position is old. */
+    private var browseEveryFix = false
     private var searchJob: Job? = null
     /** A query opened from a link or shared text: offline only, online search offered (search/LinkQuery). */
     private val linkQuery = org.orbitmaps.app.search.LinkQuery()
@@ -889,6 +904,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (failing) _message.value = "Could not save your tracks: the phone's storage may be full. Orbit keeps trying."
             }
         }
+        // Every shown position, from any source, dates the position the map shows (location/StaleWatch).
+        viewModelScope.launch {
+            _location.collect { loc ->
+                if (loc != null) shownFix.note(stampOf(loc, live = loc.provider != org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER))
+            }
+        }
         // Feed every shown position into the track recorder; a no-op unless recording, so it
         // wakes no GPS and does no work otherwise (it only thins the stream the map already uses).
         // A simulated drive is never recorded (tracks/RecordFeed); the altitude is the real fix's.
@@ -908,6 +929,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { updateBrowseLocation() }
         }
+        // While the shown position is old the browse stream takes every GPS fix, not only those a few metres apart.
+        viewModelScope.launch { positionStale.collect { updateBrowseLocation() } }
         // A recording keeps going with the screen off: its own location foreground service while it
         // captures, unless guidance's service already runs (tracks/RecordingKeepAlive). Re-checked when
         // Orbit comes back on screen, in case Android refused to start it from the background.
@@ -1006,6 +1029,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         org.orbitmaps.app.location.LocationAccessText.answered(gps.access())?.let { _message.value = it }
     }
 
+    /**
+     * "Show my position" was tapped, before the map goes to [location]: an old position is replaced by
+     * a newer fix the phone already has, if any ([offerKnownFix]); one still old is said so, with its age
+     * (location/LocateFeedback.stale). The map still goes there.
+     */
+    fun locateTapped() {
+        if (browseJob?.isActive != true) return
+        if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
+        if (shownFix.stale.value) {
+            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()) }
+        }
+    }
+
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
     fun noPositionToShow() {
         org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let { _message.value = it }
@@ -1055,34 +1091,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!want) {
             browseJob?.cancel()
             browseJob = null
+            shownFix.watch(false)
             return
         }
         val saver = store.value.batterySaver || _powerSave.value
         val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
-        if (browseJob?.isActive == true && browseInterval == interval) return
+        // While the shown position is old, the first GPS fix must come through even where the phone was.
+        val everyFix = positionStale.value
+        if (browseJob?.isActive == true && browseInterval == interval && browseEveryFix == everyFix) return
         browseJob?.cancel()
         browseInterval = interval
+        browseEveryFix = everyFix
         browsePositioner.reset()
         browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
             // moment browsing starts, so the first-run region guess appears within a second wherever a
             // recent fix exists instead of waiting tens of seconds for a cold GPS fix. The live stream
-            // below refines it. Only when nothing is shown yet, so it never overrides a real position.
-            if (_location.value == null) {
-                gps.lastKnown()?.let { seed ->
-                    noteRealFix(seed.latitude, seed.longitude, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
-                    if (_location.value == null) {
-                        val p = browsePositioner.update(seed.toFix())
-                        _location.value = shownLocation(p, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy)
-                        maybeSwitchRegion(p.position)
-                    }
-                }
-            }
-            gps.locationUpdates(interval).collect { loc ->
+            // below refines it. Only when nothing is shown yet, or what is shown is old and the cache
+            // has a newer fix (location/PositionAge.prefer): it never overrides a current position.
+            if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
+            shownFix.watch(true)
+            // Fixes other apps or the system obtain anyway (passive: it only listens, nothing is started
+            // or sent), for indoors where the GPS sees no sky; they never replace a current GPS fix.
+            launch { gps.passiveUpdates(interval).collect(::offerKnownFix) }
+            gps.locationUpdates(interval, everyFix).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
                 noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+                shownFix.note(stampOf(loc, live = true))
                 browseTracking = true
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
@@ -3007,6 +3044,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */
     private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState = ShownHud.of(fresh, previous, p)
+
+    /** [loc] as the old-position check weighs it (location/PositionAge.Stamp), timed on the monotonic clock when it can be. */
+    private fun stampOf(loc: Location, live: Boolean) = org.orbitmaps.app.location.PositionAge.Stamp(
+        org.orbitmaps.app.location.PositionAge.fixTimeMs(loc.time, loc.elapsedRealtimeNanos, System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()),
+        loc.takeIf { it.hasAccuracy() }?.accuracy,
+        live,
+    )
+
+    /**
+     * A fix the phone already had (the last-known cache, or another app's heard passively), shown on
+     * the browse map when it is better than what is shown (location/PositionAge.prefer: newer, and never
+     * over a current GPS fix). A jump of a kilometre or more starts the positioner afresh there
+     * (PositionAge.restartsPositioning), so it is never held as standing still, and the region follows. A
+     * cached GPS fix near the shown one only renews its age (standing still the browse stream skips
+     * fixes; the deadband keeps the dot and the map as they are). Never
+     * recorded in a track (tracks/RecordFeed.CACHED_PROVIDER).
+     */
+    private fun offerKnownFix(loc: Location) {
+        if (_nav.value.active || freeDrive.active) return
+        val live = loc.provider == android.location.LocationManager.GPS_PROVIDER
+        val stamp = stampOf(loc, live)
+        if (!org.orbitmaps.app.location.PositionAge.prefer(shownFix.newest, stamp, System.currentTimeMillis())) return
+        noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+        val shown = _location.value?.let { LngLat(it.longitude, it.latitude) }
+        if (org.orbitmaps.app.location.PositionAge.restartsPositioning(shown?.let { org.orbitmaps.app.geo.haversine(it, LngLat(loc.longitude, loc.latitude)) })) browsePositioner.reset()
+        val p = browsePositioner.update(loc.toFix())
+        shownFix.note(stamp)
+        if (p.held && _location.value != null) return
+        _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy).apply {
+            if (!live) provider = org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER
+        }
+        maybeSwitchRegion(p.position)
+    }
 
     /**
      * A platform location for the puck and route requests: the shown position, with a bearing only when there
