@@ -290,6 +290,34 @@ class PackManifestTest {
     }
 
     @Test
+    fun readsHowTheRegionWasCutAndKeepsItInstalled() {
+        fun with(source: String) = PackManifest.parse(manifest().replace("\"version\":\"20261128\",", "\"version\":\"20261128\",\"source\":$source,")).regions.single()
+        // Delhi NCR as packs.json lists it: cut to its box, so its map has data everywhere in it.
+        val ncr = with("""{"provider":"openstreetmap.fr","urls":["https://example.org/delhi.osm.pbf"],"clip":"bbox","fallback":false}""")
+        assertEquals("bbox", ncr.clip)
+        assertTrue(ncr.fillsBox)
+        // Kept in region.json (the clip only), and read back the same.
+        assertEquals("""{"clip":"bbox"}""", ncr.toJson().getJSONObject("source").toString())
+        assertEquals(ncr, RegionPack.fromJson(ncr.toJson()))
+        // A state extract (Haryana: its box also holds Noida, where it has no data) does not fill its box.
+        val state = PackManifest.parse(
+            manifest(id = "india-northern-zone-haryana").replace("\"version\":\"20261128\",", "\"version\":\"20261128\",\"continent\":\"asia\",\"parent\":\"india-northern-zone\",\"source\":{\"clip\":\"none\"},"),
+        ).regions.single()
+        assertEquals("none", state.clip)
+        assertFalse(state.fillsBox)
+        assertFalse(with("""{"clip":"polygon"}""").fillsBox)
+        // No clip (older manifests and installs): a region outside the world catalogue is a box cut, a catalogue one is not.
+        val plain = PackManifest.parse(manifest()).regions.single()
+        assertNull(plain.clip)
+        assertFalse(plain.toJson().has("source"))
+        assertTrue(plain.fillsBox)
+        assertFalse(plain.copy(continent = "asia").fillsBox)
+        assertFalse(plain.copy(parent = "india-northern-zone").fillsBox)
+        // Malformed: ignored, never an error.
+        listOf("\"bbox\"", "{}", "{\"clip\":5}", "{\"clip\":\"Not A Slug\"}", "null").forEach { v -> assertNull(v, with(v).clip) }
+    }
+
+    @Test
     fun rejectsOddRegionIds() {
         assertThrows(IllegalArgumentException::class.java) { PackManifest.parse(manifest(id = "../x")) }
     }

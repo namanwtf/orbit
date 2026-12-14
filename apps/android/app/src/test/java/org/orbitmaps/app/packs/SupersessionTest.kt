@@ -264,8 +264,10 @@ class SupersessionTest {
         root.deleteRecursively()
     }
 
+    /** On the phone as the app writes it: region.json keeps the catalogue's continent and parent. */
     private fun installed(pack: RegionPack): InstalledRegion =
-        RoutingFixtures.region(root, pack.id, pack.bbox, name = pack.name).let { it.copy(pack = it.pack.copy(parent = pack.parent)) }
+        RoutingFixtures.region(root, pack.id, pack.bbox, name = pack.name)
+            .let { it.copy(pack = it.pack.copy(continent = pack.continent, parent = pack.parent)) }
 
     @Test
     fun routingUsesThePartForATripInsideItAndTheOldRegionAcrossParts() {

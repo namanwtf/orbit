@@ -824,8 +824,10 @@ just that one):
      downloaded neighbours counts as inside: `Box.covers` checks the union);
   3. every **downloaded region** whose box intersects the view, each its own
      source (`omt-region-<id>-<file hash>`, so an updated file is a new
-     source), the region holding the centre on top (the active region first,
-     else the smallest). Where the online map is the primary source (centre
+     source), the region holding the centre on top (a region cut to its box
+     first, since its map has data everywhere in it; then the active region,
+     else the smallest: a state's extract is not cut to its box, and Haryana's
+     box holds Noida, where its map has nothing to draw). Where the online map is the primary source (centre
      outside every region, or zoomed out) regions are left out: it draws the
      same data.
 
