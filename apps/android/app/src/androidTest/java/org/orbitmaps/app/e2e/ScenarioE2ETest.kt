@@ -123,6 +123,10 @@ import java.util.regex.Pattern
  *  - [routeBadge]: route options to a place with other routes than the selected
  *    one: each other route's time badge rendered as a rounded pill (read back
  *    from MapLibre and from the screen's pixels), by day and night.
+ *  - [regionCutToItsBoxDrawnInFull]: a wider extract with nothing at the Dam
+ *    ([WideRegion]) as the active region; the tilted, turned street-zoom map
+ *    there still draws the test region's buildings, street names and points of
+ *    interest, by day and night.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -1478,6 +1482,74 @@ class ScenarioE2ETest {
     // ---- Shared steps -------------------------------------------------------------
 
     /** Runs [block], keeps the screen and view tree on failure, writes metrics-<test>.json and fails on any failed check. */
+    // ---- 5b. A region cut to its box under a wider extract -------------------------
+
+    /** Template layers that draw street names, points of interest and house numbers (never in an edge source's set). */
+    private val nameLayers = listOf(
+        "road-label", "road-label-major", "waterway-label", "water-label", "housenumber",
+        "poi-z13", "poi-z14", "poi-drive-z14", "poi-z15", "poi-z16", "poi-drive-z16", "poi-z17",
+    )
+
+    /** Street names, points of interest and house numbers drawn on screen now, waiting up to 15 s for the first. */
+    private fun namesSoon(): Int {
+        var n = 0
+        Device.waitFor(15_000, 500) { nameLayers.sumOf { drawn(it) }.also { n = it } > 0 }
+        return n
+    }
+
+    /**
+     * The owner's map in Noida, on the test region: a second downloaded region whose box holds the
+     * whole test region but whose map has nothing there ([WideRegion], as Haryana's box holds Noida
+     * while its map has no data there) is the active region. The browse map, tilted and turned at
+     * street zoom as in the owner's picture, by day and by night, must still draw the test region in
+     * full: buildings standing up, street names and points of interest (read back from MapLibre),
+     * from the test region's source. Before the fix the wide extract was drawn in full and the test
+     * region as an edge source: roads and water only. The wide extract is removed afterwards.
+     */
+    @Test
+    fun regionCutToItsBoxDrawnInFull() = scenario {
+        val region = ensureRegion()
+        val root = app.packs.directory
+        try {
+            report.step("wide extract") {
+                if (!WideRegion.holds(Decks3d.CITY)) throw StepFailed("the wide extract's box does not hold ${Decks3d.CITY}")
+                val wide = WideRegion.install(root)
+                val listed = app.packs.installed().any { it.pack.id == wide.id && it.file(PackKind.MAP) != null }
+                report.check("app", "the wide extract is installed with its map", listed, listed, "true")
+                report.metric("test_region_box", region.pack.bbox.joinToString(","))
+                // The active region, as the owner's state pack was.
+                app.settings.update { it.copy(activeRegion = wide.id) }
+            }
+            openLink()
+            report.step("browse map") {
+                s.click(By.desc("Close place card"), "Close on the place card")
+                s.need(By.desc("Search places"), 10_000, "the search box on the map")
+                report.metric("active_region", model().activeRegion.value?.pack?.id ?: "none")
+            }
+            for (night in listOf(false, true)) {
+                val t = if (night) "night" else "day"
+                report.step("the city by $t") {
+                    theme(night)
+                    placeCamera(Decks3d.CITY, STREET_ZOOM, Decks3d.CITY_BEARING, org.orbitmaps.app.map.Map3d.MAX_PITCH)
+                    val buildings = drawnSoon(org.orbitmaps.app.map.Buildings.EXTRUDED)
+                    val names = namesSoon()
+                    val full = onMap { f -> (f.map?.style?.getLayer(org.orbitmaps.app.map.Buildings.EXTRUDED) as? org.maplibre.android.style.layers.FillExtrusionLayer)?.sourceId }
+                    report.metric("city_${t}_full_source", full ?: "none")
+                    report.metric("city_${t}_style_layers", onMap { f -> f.map?.style?.layers?.size } ?: 0)
+                    report.metric("city_${t}_style_sources", onMap { f -> f.map?.style?.sources?.size } ?: 0)
+                    s.screenshot("city-$t", "The Dam at street zoom, tilted and turned, by $t, with a wider extract active whose map has nothing here")
+                    report.check("ui", "city by $t: buildings drawn", buildings > 0, buildings, "> 0 building-3d features drawn")
+                    report.check("ui", "city by $t: street names and points of interest drawn", names > 0, names, "> 0 name, point of interest or house number features drawn")
+                    report.check("app", "city by $t: drawn in full from the test region", full != null && !full.contains(WideRegion.ID), full ?: "none", "the test region's source, not ${WideRegion.ID}'s")
+                }
+            }
+        } finally {
+            WideRegion.remove(root)
+            app.settings.update { it.copy(activeRegion = region.pack.id) }
+            vm?.refreshRegions()
+        }
+    }
+
     // ---- 6. Signboard ------------------------------------------------------------
 
     /**
@@ -2016,6 +2088,9 @@ class ScenarioE2ETest {
         /** The worlds' city overview and street frames. */
         const val WORLD_CITY_ZOOM = 12.0
         const val WORLD_STREET_ZOOM = 16.0
+
+        /** [regionCutToItsBoxDrawnInFull]: the owner's close view in Noida (street zoom, tilted and turned). */
+        const val STREET_ZOOM = 17.5
 
         /** The browsing GPS interval (location/GpsLocationProvider.BROWSE_INTERVAL_MS). */
         const val BROWSE_GPS_MIN_MS = 5_000L
