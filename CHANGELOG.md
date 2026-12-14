@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- Tests: two emulator checks that failed now and then are steady again. The grey "old position" dot check now reads the screen once the map has drawn the change (a slow test phone took seconds per frame, so it read the frame before), with the same colour limits. The parking "+2" check taps "+2" again only when the box had moved off that spot at the moment of the tap (the box makes way for the speed sign and its notes), and still fails if the list does not open on a tap that landed. (2026-12-14)
 - Indoors, where GPS can't see the sky, the blue dot no longer pretends an old position is current: it greys out, says how old it is when you tap "Show my position", and moves as soon as the phone knows a newer position. (2026-12-14)
 
 ### In progress

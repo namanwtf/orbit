@@ -11,6 +11,7 @@ import androidx.test.uiautomator.Until
 import org.orbitmaps.app.ui.OnTheWay
 import org.orbitmaps.app.ui.RoadAhead
 import java.util.regex.Pattern
+import kotlin.math.abs
 
 /**
  * The car parks near the destination on the final approach of the simulated drive, as a person sees
@@ -86,11 +87,12 @@ object ParkingCalloutCheck {
         if (more == null && arrived()) return failArrived("\"+N\" was found")
         report.check("ui", "the parking callout has \"+N\" for the other car parks", more != null, if (more != null) "shown" else "not shown", "shown (the destination has several car parks)")
         if (more != null) {
-            ui.click(more.x, more.y)
-            val heading = Device.find(LIST_HEADING, 5_000)
+            val opened = tapMore(more, ::arrived)
+            report.metric("parking_more_taps", opened.taps.size)
             // The arrival sheet has the same heading over its own list.
             if (arrived()) return failArrived("the list was checked")
-            report.check("ui", "\"+N\" opens the list", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen")
+            val heading = opened.heading
+            report.check("ui", "\"+N\" opens the list", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen", opened.taps.joinToString("; "))
             if (heading != null) {
                 // In place in the callout slot, or as a sheet over the map when the slot has no room for the
                 // heading and two rows (the junction view and the full speed column on this approach): either
@@ -153,6 +155,46 @@ object ParkingCalloutCheck {
         start()
     }
 
+    /** At most this many taps on "+N", each after the last one missed it ([MoreTap.missed]). */
+    private const val MORE_TAPS = 3
+
+    /** The list's heading after the taps on "+N" (null: no list), and what each tap found. */
+    private class Opened(val heading: UiObject2?, val taps: List<String>)
+
+    /**
+     * Taps "+N" (read at [first]) and waits for the list's heading. The callout gives way on screen
+     * when it has no room or the speed pill or a hazard note needs its place (ui/HudLayout: "the
+     * callout waits"), and on this approach it comes and goes: the car parks are suggested from
+     * 1 000 m, yet the callout was first on screen at 720 to 745 m in every run. A tap made after "+N"
+     * was read can so land where the callout no longer is (jobs 151768555524 and 151804482376: no
+     * list after the tap, the callout's car park found and tapped a moment later). So "+N" is read
+     * again right after the tap: when it was no longer there ([MoreTap.missed]) and no list came, the
+     * tap was not on it and it is tapped again once it is back. When it was still there, the app
+     * ignored a tap on its "+N": no other tap, the check fails.
+     */
+    private fun tapMore(first: Point, arrived: () -> Boolean): Opened {
+        val taps = mutableListOf<String>()
+        var at: Point = first
+        repeat(MORE_TAPS) { n ->
+            Device.ui.click(at.x, at.y)
+            val after: Point? = read(MORE, 0) { it.visibleCenter }
+            val heading = Device.find(LIST_HEADING, 5_000)
+            val where = "tap ${n + 1} at ${at.x},${at.y}"
+            if (heading != null) {
+                taps += "$where: list open"
+                return Opened(heading, taps)
+            }
+            if (!MoreTap.missed(at, after)) {
+                taps += "$where: \"+N\" still there right after it, no list"
+                return Opened(null, taps)
+            }
+            taps += "$where: \"+N\" ${if (after == null) "gone" else "moved to ${after.x},${after.y}"} right after it, no list"
+            if (arrived()) return Opened(null, taps)
+            at = read(MORE, 10_000) { it.visibleCenter } ?: return Opened(null, taps + "\"+N\" not back within 10 s")
+        }
+        return Opened(null, taps)
+    }
+
     /** Taps the trip bar's simulation speed button until it says 1× (4× → 1×, 2× → 4× → 1×). */
     /**
      * The car parks on screen whole (each row is at least a 48 dp button; one shown less than 40 dp tall
@@ -192,4 +234,18 @@ object ParkingCalloutCheck {
             }
         }
     }
+}
+
+/**
+ * Whether a tap on the parking callout's "+N" missed it, from where "+N" was when tapped ([tapped],
+ * its centre) and where it was read right after the tap ([after], null: not on screen). Only asked
+ * when no list opened. Gone or moved: the callout gave way (or moved) under the finger, so the tap
+ * was not on "+N". Still there: the tap was on it. Pure, tested by ParkingMoreTapTest.
+ */
+object MoreTap {
+    /** A centre read again this close (px) is the same place: the bounds are whole pixels, rounded the same way. */
+    const val SAME_PX = 2
+
+    fun missed(tapped: Point, after: Point?): Boolean =
+        after == null || abs(after.x - tapped.x) > SAME_PX || abs(after.y - tapped.y) > SAME_PX
 }
