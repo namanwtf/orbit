@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Fixed
 - Map: with Delhi NCR and a state or country region both downloaded, parts of Delhi NCR outside that state (such as Noida) could lose their buildings, street names and places and show only roads; Delhi NCR is now drawn in full wherever it covers the map. (2026-12-14)
+- Indoors, where GPS can't see the sky, the blue dot no longer pretends an old position is current: it greys out, says how old it is when you tap "Show my position", and moves as soon as the phone knows a newer position. (2026-12-14)
 
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

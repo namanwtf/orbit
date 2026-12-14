@@ -127,6 +127,10 @@ import java.util.regex.Pattern
  *    ([WideRegion]) as the active region; the tilted, turned street-zoom map
  *    there still draws the test region's buildings, street names and points of
  *    interest, by day and night.
+ *  - [stalePosition]: fed GPS, then none (indoors): the browse dot turns into
+ *    the grey old-position dot within about a minute (read back from the puck's
+ *    source and the screen's pixels), by day and night; "Show my position" says
+ *    how old it is; fixes again and the dot is blue.
  *
  * Each test installs the region through PackStore when it is missing (the
  * drive test normally installed it already through the UI), resets the
@@ -1722,6 +1726,94 @@ class ScenarioE2ETest {
         }
     }
 
+    // ---- 9. The position when the GPS goes quiet -----------------------------------
+
+    /**
+     * The blue dot after the GPS goes quiet, as indoors: fed GPS at Centraal ([MockGps]), then no fix
+     * at all ([MockGps.silence]). Within about a minute of the last fix the browse dot turns into the
+     * old-position dot: grey, no direction (the app's state, the puck's source and the screen's pixels
+     * where the dot is, [StaleDotCheck]), by day and by night. "Show my position" still goes there and
+     * says how old the position is. A fix again and the dot is live (blue) again.
+     */
+    @Test
+    fun stalePosition() = scenario {
+        ensureRegion()
+        report.step("mock gps") {
+            val g = MockGps(Device.instrumentation.targetContext)
+            gps = g
+            val err = g.start(TestFix(start, null, 0.0))
+            report.check("app", "test GPS provider", err == null, err ?: "on", "on", "LocationManager test provider for \"gps\"")
+            if (err != null) throw StepFailed("GPS fixes cannot be fed: $err")
+        }
+        openLink()
+        report.step("browse map") {
+            s.click(By.desc("Close place card"), "Close on the place card")
+            s.need(By.desc("Search places"), 10_000, "the search box on the map")
+        }
+        val m = model()
+        val f = s.frames ?: throw StepFailed("no map view")
+        val at = report.step("live dot") {
+            if (!Device.waitFor(30_000, 250) { m.location.value != null }) throw StepFailed("no GPS position within 30 s from the fed GPS")
+            val here = m.location.value!!.let { LngLat(it.longitude, it.latitude) }
+            placeCamera(here, STALE_ZOOM)
+            val live = StaleDotCheck.read(f, here)
+            report.check("app", "the dot is current while fixes come", !m.positionStale.value, m.positionStale.value, "false")
+            report.check("ui", "the live dot is blue on screen", live?.second?.live == true, live?.second?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core")
+            here
+        }
+        report.step("GPS goes quiet") {
+            gps!!.silence()
+            val quiet = SystemClock.uptimeMillis()
+            val old = Device.waitFor(STALE_WAIT_MS, 1_000) { m.positionStale.value }
+            report.metric("stale_after_ms", SystemClock.uptimeMillis() - quiet)
+            report.check(
+                "app", "the dot turns old without fixes", old, if (old) "after ${(SystemClock.uptimeMillis() - quiet) / 1000} s" else "still current",
+                "within ${STALE_WAIT_MS / 1000} s of the last fix", "location/PositionAge: a minute without a fix",
+            )
+            if (!old) throw StepFailed("the dot never turned old although no fix came for ${STALE_WAIT_MS / 1000} s")
+        }
+        report.step("grey dot by day") { staleDotOnScreen(f, at, "day", "dot") }
+        report.step("Show my position") {
+            s.click(By.desc("Show my position"), "Show my position")
+            val said = Device.find(By.textStartsWith(STALE_MESSAGE_START), 10_000)?.text
+            report.check("ui", "Show my position says how old the position is", said != null, said ?: "no message", "\"$STALE_MESSAGE_START … ago. …\"")
+            s.screenshot("message", "Show my position on an old position: the map goes there and says how old it is: ${said ?: "no message"}")
+            if (said == null) throw StepFailed("no message saying how old the position is")
+        }
+        report.step("grey dot by night") {
+            theme(night = true)
+            val dark = Device.waitFor(60_000, 500) { StyleTheme.backgroundLuminance(f)?.let { it <= 0.3 } == true }
+            report.check("ui", "night map for the old dot", dark, dark, "true", "the live style's background luminance ≤ 0.3")
+            staleDotOnScreen(f, at, "night", "dot-night")
+        }
+        report.step("GPS back") {
+            gps!!.resume()
+            val back = Device.waitFor(30_000, 500) { !m.positionStale.value }
+            report.check("app", "the dot is current again with the first fix", back, if (back) "current" else "still old", "within 30 s of fixes again")
+            placeCamera(at, STALE_ZOOM)
+            val live = StaleDotCheck.read(f, at)
+            report.check("ui", "the dot is blue again on screen", live?.second?.live == true, live?.second?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core")
+            s.screenshot("dot-live-again", "Fixes again: the dot is current and blue")
+        }
+    }
+
+    /** The old-position dot at [at] on the [what] map: in the puck's source, grey on screen, then the frame [shot]. */
+    private fun staleDotOnScreen(f: MapFrames, at: LngLat, what: String, shot: String) {
+        placeCamera(at, STALE_ZOOM)
+        var inSource = -1
+        Device.instrumentation.runOnMainSync {
+            inSource = f.map?.style?.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(org.orbitmaps.app.map.OrbitStyle.PUCK)
+                ?.querySourceFeatures(org.maplibre.android.style.expressions.Expression.eq(org.maplibre.android.style.expressions.Expression.get(org.orbitmaps.app.map.OrbitStyle.STALE), true))?.size ?: -1
+        }
+        report.check("app", "the puck is the old-position dot ($what)", inSource >= 1, inSource, "≥ 1", "puck source features with ${org.orbitmaps.app.map.OrbitStyle.STALE}=true")
+        val read = StaleDotCheck.read(f, at)
+        report.check(
+            "ui", "the old dot is grey on screen, no blue ($what)", read?.second?.stale == true, read?.second?.describe() ?: "no screenshot", "≥ 60 % grey, no blue",
+            read?.let { String.format(Locale.ROOT, "screen pixels at the dot's core, %.0f,%.0f px", it.first.x, it.first.y) } ?: "",
+        )
+        s.screenshot(shot, "No GPS fix for a minute: the position drawn as an old one, a grey dot with no direction, on the $what map")
+    }
+
     private fun pointOf(geo: String): LngLat = Regex("""q=(-?[\d.]+),(-?[\d.]+)""").find(geo)?.let { LngLat(it.groupValues[2].toDouble(), it.groupValues[1].toDouble()) }
         ?: LngLat(0.0, 0.0)
 
@@ -2091,6 +2183,15 @@ class ScenarioE2ETest {
 
         /** [regionCutToItsBoxDrawnInFull]: the owner's close view in Noida (street zoom, tilted and turned). */
         const val STREET_ZOOM = 17.5
+
+        /** The stale position test's map zoom: streets round the dot. */
+        const val STALE_ZOOM = 16.0
+
+        /** How long the stale position test waits for the dot to turn old after the last fix: a minute (PositionAge) and some. */
+        const val STALE_WAIT_MS = 100_000L
+
+        /** The start of what "Show my position" says on an old position (location/LocateFeedback.stale). */
+        const val STALE_MESSAGE_START = "Showing where you were"
 
         /** The browsing GPS interval (location/GpsLocationProvider.BROWSE_INTERVAL_MS). */
         const val BROWSE_GPS_MIN_MS = 5_000L

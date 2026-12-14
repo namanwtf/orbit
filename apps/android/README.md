@@ -1504,8 +1504,10 @@ installer store it there later. Without timetables the sheet says
 
 ## Positioning
 
-GPS only (`LocationManager`, no Play Services fused provider), with a small
-pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
+GPS only (`LocationManager`, no Play Services fused provider; while browsing
+it also listens, at no cost, to fixes other apps obtained, and greys the dot
+when the position is a minute old or more: see docs/architecture.md,
+Positioning), with a small pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
 unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
 low-accuracy urban fixes, a road driven twice):
 

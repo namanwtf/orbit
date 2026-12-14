@@ -160,6 +160,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val basemap by vm.basemap.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val location by vm.location.collectAsStateWithLifecycle()
+    // No fix for a minute or more (indoors): the browse dot is drawn grey (location/PositionAge).
+    val positionStale by vm.positionStale.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val nav by vm.nav.collectAsStateWithLifecycle()
     // Free drive (drive/): driving with no destination; its own HUD over the same map.
@@ -285,6 +287,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             freeDrivePosition = drive.shown?.position,
             freeDriveHeading = drive.puckHeading,
             freeDriveLost = drive.gpsLost,
+            browseStale = positionStale,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
     }
@@ -498,7 +501,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         BordersEffect(c)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
+        LaunchedEffect(c, location, positionStale, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
@@ -906,6 +909,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     sheet = sheet,
                     onRequestLocation = onRequestLocation,
                     onLocate = {
+                        // An old position: a newer one the phone has, else it says how old it is (location/LocateFeedback).
+                        vm.locateTapped()
                         val loc = vm.location.value
                         if (loc == null) {
                             if (!hasPermission) onRequestLocation() else vm.noPositionToShow()

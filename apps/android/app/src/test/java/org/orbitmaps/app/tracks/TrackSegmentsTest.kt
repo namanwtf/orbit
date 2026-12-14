@@ -105,6 +105,12 @@ class TrackSegmentsTest {
     }
 
     @Test
+    fun positionsFromAnotherAppsOrACachedFixAreNotRecorded() {
+        // Indoors the map may show a fix heard passively or read from the cache: coarse or old, never a track point.
+        assertNull(RecordFeed.point(1.0, 2.0, false, 0.0, 1_000, RecordFeed.CACHED_PROVIDER, simulating = false))
+    }
+
+    @Test
     fun altitudeOfTheRealFixReachesTheTrack() {
         // The shown position gets the altitude of the GPS fix it was built from…
         val sample = AltitudeSample(10_000, 42.5)

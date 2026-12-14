@@ -641,6 +641,7 @@ class MapController(
         val builder = Style.Builder().fromJson(composed.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
+            .withImage(OrbitStyle.PUCK_DOT_STALE, puckDotStale(context))
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
         for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
@@ -1338,7 +1339,7 @@ class MapController(
 
         /** The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out boxes, if any. */
         internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?): String {
-            val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed) }
+            val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed, stale = it.stale) }
             val boxes = LabelKeepOut.features(keepOut)
             return if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes)
         }
@@ -1361,11 +1362,12 @@ class MapController(
 
         fun lineFeature(line: List<LngLat>): String = GeoJsonText.lineFeature(line)
 
-        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false): String {
+        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false): String {
             val props = buildList {
                 if (bearing != null) add(String.format(Locale.ROOT, "\"bearing\":%.1f", bearing))
                 if (kind != null) add("\"kind\":\"$kind\"")
                 if (estimated) add("\"${OrbitStyle.ESTIMATED}\":true")
+                if (stale) add("\"${OrbitStyle.STALE}\":true")
             }.joinToString(",")
             return """{"type":"Feature","properties":{$props},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
         }
@@ -1442,5 +1444,27 @@ class MapController(
             c.drawCircle(r, r, r * 0.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3B82F6.toInt() })
             return bmp
         }
+
+        /**
+         * The browse dot while the position is old (location/PositionAge): the [puckDot] in grey, the
+         * same size, with a muted halo for its accuracy ring. A thin dark rim keeps the white ring apart
+         * from a light day map; the white ring keeps it apart from the night map.
+         */
+        fun puckDotStale(context: Context): Bitmap {
+            val size = (26 * density(context)).toInt()
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val r = size / 2f
+            c.drawCircle(r, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_HALO })
+            c.drawCircle(r, r, r * 0.62f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_RIM })
+            c.drawCircle(r, r, r * 0.55f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+            c.drawCircle(r, r, r * 0.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_CORE })
+            return bmp
+        }
+
+        /** The old-position dot's colours ([puckDotStale]): a slate grey core, a darker rim, a faint grey halo. */
+        const val STALE_CORE = 0xFF6B7280.toInt()
+        const val STALE_RIM = 0x994B5563.toInt()
+        const val STALE_HALO = 0x406B7280
     }
 }

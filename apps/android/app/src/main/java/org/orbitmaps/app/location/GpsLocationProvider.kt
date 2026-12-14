@@ -30,6 +30,12 @@ import kotlinx.coroutines.flow.emptyFlow
  * and nothing at all when the app is in the background and neither navigating
  * nor recording a track, or on a screen that does not show the position
  * ([browseWanted]).
+ *
+ * While browsing, [passiveUpdates] also listens to the passive provider: it
+ * hears the fixes other apps or the system obtained anyway (a maps app's fix
+ * indoors, where the GPS sees no sky). Listening starts no scan, wakes no
+ * radio, costs no battery and sends nothing anywhere; Orbit itself still asks
+ * the GPS alone for positions.
  */
 class GpsLocationProvider(private val context: Context) : NavigationLocationProviding {
     private val manager: LocationManager? = context.getSystemService(LocationManager::class.java)
@@ -101,12 +107,18 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
      */
     fun altitudeAt(timeMs: Long): Double? = AltitudeSample.near(lastAltitude, timeMs)
 
-    override fun locationUpdates(intervalMillis: Long): Flow<Location> {
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> = locationUpdates(intervalMillis, everyFix = false)
+
+    /**
+     * GPS fixes every [intervalMillis]. Browsing skips those within a few metres of the last one
+     * ([minDistanceM]) unless [everyFix]: while the shown position is old (location/PositionAge), the
+     * first fix the GPS gets must come through even where the phone was, or the dot would stay grey.
+     */
+    fun locationUpdates(intervalMillis: Long, everyFix: Boolean): Flow<Location> {
         val lm = manager ?: return emptyFlow()
         if (!hasPermission()) return emptyFlow()
         val interval = intervalMillis.coerceAtLeast(MIN_INTERVAL_MS)
-        // Browsing tolerates a few metres of jitter; navigation wants every fix.
-        val minDistance = if (interval >= BROWSE_INTERVAL_MS) 5f else 0f
+        val minDistance = minDistanceM(interval, everyFix)
         return callbackFlow {
             // All four methods are implemented: on API < 30 they are abstract on the platform interface.
             val listener = object : LocationListener {
@@ -147,8 +159,56 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
         }
     }
 
+    /**
+     * The fixes other apps or the system obtain anyway, heard through the passive provider while
+     * someone collects this (the browse stream's lifetime), at most one per [intervalMillis]. It only
+     * listens: no scan, no radio woken, nothing sent. The GPS's own fixes are left out (the GPS stream
+     * delivers them), so what arrives is another app's or the system's fix: a fused or network one
+     * where the GPS sees no sky.
+     */
+    fun passiveUpdates(intervalMillis: Long): Flow<Location> {
+        val lm = manager ?: return emptyFlow()
+        if (!hasPermission()) return emptyFlow()
+        val interval = intervalMillis.coerceAtLeast(BROWSE_INTERVAL_MS)
+        return callbackFlow {
+            // All four methods are implemented: on API < 30 they are abstract on the platform interface.
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (passiveWanted(location.provider)) trySend(location)
+                }
+
+                override fun onProviderEnabled(provider: String) {}
+
+                override fun onProviderDisabled(provider: String) {}
+
+                @Deprecated("Platform callback, unused")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            }
+            try {
+                lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, interval, 0f, listener, Looper.getMainLooper())
+            } catch (e: SecurityException) {
+                Log.w(TAG, "passive updates unavailable: ${e.message}")
+                close()
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "No passive provider: ${e.message}")
+                close()
+            }
+            awaitClose { runCatching { lm.removeUpdates(listener) } }
+        }
+    }
+
     companion object {
         private const val TAG = "OrbitGps"
+
+        /**
+         * The GPS request's distance filter: browsing tolerates a few metres of jitter (5 m), navigation
+         * wants every fix (0), and so does browsing while the shown position is old ([everyFix]). The
+         * filter only thins what is delivered to Orbit; the GPS works the same either way.
+         */
+        fun minDistanceM(intervalMs: Long, everyFix: Boolean): Float = if (intervalMs >= BROWSE_INTERVAL_MS && !everyFix) 5f else 0f
+
+        /** Whether a fix the passive provider heard from [provider] is one [passiveUpdates] passes on: not the GPS's own. */
+        fun passiveWanted(provider: String?): Boolean = provider != LocationManager.GPS_PROVIDER
 
         /** How old the GPS provider's cached fix may be and still open a live stream (30 s). */
         const val STREAM_SEED_MAX_AGE_MS = 30_000L
