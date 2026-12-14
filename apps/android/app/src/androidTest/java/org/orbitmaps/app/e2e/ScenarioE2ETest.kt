@@ -1756,9 +1756,9 @@ class ScenarioE2ETest {
             if (!Device.waitFor(30_000, 250) { m.location.value != null }) throw StepFailed("no GPS position within 30 s from the fed GPS")
             val here = m.location.value!!.let { LngLat(it.longitude, it.latitude) }
             placeCamera(here, STALE_ZOOM)
-            val live = StaleDotCheck.read(f, here)
+            val live = StaleDotCheck.readUntil(f, here) { it.live }
             report.check("app", "the dot is current while fixes come", !m.positionStale.value, m.positionStale.value, "false")
-            report.check("ui", "the live dot is blue on screen", live?.second?.live == true, live?.second?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core")
+            report.check("ui", "the live dot is blue on screen", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
             here
         }
         report.step("GPS goes quiet") {
@@ -1791,8 +1791,8 @@ class ScenarioE2ETest {
             val back = Device.waitFor(30_000, 500) { !m.positionStale.value }
             report.check("app", "the dot is current again with the first fix", back, if (back) "current" else "still old", "within 30 s of fixes again")
             placeCamera(at, STALE_ZOOM)
-            val live = StaleDotCheck.read(f, at)
-            report.check("ui", "the dot is blue again on screen", live?.second?.live == true, live?.second?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core")
+            val live = StaleDotCheck.readUntil(f, at) { it.live }
+            report.check("ui", "the dot is blue again on screen", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
             s.screenshot("dot-live-again", "Fixes again: the dot is current and blue")
         }
     }
@@ -1806,10 +1806,11 @@ class ScenarioE2ETest {
                 ?.querySourceFeatures(org.maplibre.android.style.expressions.Expression.eq(org.maplibre.android.style.expressions.Expression.get(org.orbitmaps.app.map.OrbitStyle.STALE), true))?.size ?: -1
         }
         report.check("app", "the puck is the old-position dot ($what)", inSource >= 1, inSource, "≥ 1", "puck source features with ${org.orbitmaps.app.map.OrbitStyle.STALE}=true")
-        val read = StaleDotCheck.read(f, at)
+        // Read once MapLibre has drawn the old dot: a frame can take seconds on the emulator (StaleDotCheck.readUntil).
+        val read = StaleDotCheck.readUntil(f, at) { it.stale }
         report.check(
-            "ui", "the old dot is grey on screen, no blue ($what)", read?.second?.stale == true, read?.second?.describe() ?: "no screenshot", "≥ 60 % grey, no blue",
-            read?.let { String.format(Locale.ROOT, "screen pixels at the dot's core, %.0f,%.0f px", it.first.x, it.first.y) } ?: "",
+            "ui", "the old dot is grey on screen, no blue ($what)", read?.result?.stale == true, read?.result?.describe() ?: "no screenshot", "≥ 60 % grey, no blue",
+            read?.let { String.format(Locale.ROOT, "screen pixels at the dot's core, %.0f,%.0f px; %s", it.at.x, it.at.y, it.describeWait()) } ?: "",
         )
         s.screenshot(shot, "No GPS fix for a minute: the position drawn as an old one, a grey dot with no direction, on the $what map")
     }

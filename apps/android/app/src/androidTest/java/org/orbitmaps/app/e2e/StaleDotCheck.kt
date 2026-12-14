@@ -2,6 +2,7 @@ package org.orbitmaps.app.e2e
 
 import android.graphics.Bitmap
 import android.graphics.PointF
+import android.os.SystemClock
 import org.maplibre.android.geometry.LatLng
 import org.orbitmaps.app.geo.LngLat
 import java.util.Locale
@@ -86,5 +87,40 @@ object StaleDotCheck {
         } finally {
             screen.recycle()
         }
+    }
+
+    /** How long [readUntil] waits for a frame that shows the dot asked for. */
+    const val SHOW_WAIT_MS = 30_000L
+
+    /** How often [readUntil] reads the screen again. */
+    private const val POLL_MS = 500L
+
+    /** A read of the dot ([read]), made [waitedMs] after the wait began, with the map [frames] drawn in that time. */
+    class Reading(val at: PointF, val result: Result, val waitedMs: Long, val frames: Int) {
+        fun describeWait(): String = String.format(Locale.ROOT, "read after %.1f s, %d map frame(s) drawn meanwhile", waitedMs / 1000.0, frames)
+    }
+
+    /**
+     * The dot at [p] read from the screen until a read [shows] what is asked, for at most [timeoutMs]:
+     * that read, else the last one (null without a map or a screenshot). The caller judges the result
+     * with the same condition; this only waits for the frame that draws it.
+     *
+     * The puck's new look (old or live again) is in MapLibre's source at once, but it is on the screen
+     * only once MapLibre has drawn a frame of it, and on the CI emulator a frame takes seconds, or
+     * stays under way for longer than the map's rest wait (E2eUi.settle gives up after 20 s). A single
+     * read made right after that wait showed the frame before (job 151804482376: 317 blue px where the
+     * old dot was already in the source, and the screenshot a moment later showed it grey).
+     */
+    fun readUntil(frames: MapFrames, p: LngLat, timeoutMs: Long = SHOW_WAIT_MS, shows: (Result) -> Boolean): Reading? {
+        val start = SystemClock.uptimeMillis()
+        val drawnBefore = frames.frames.get()
+        var last: Pair<PointF, Result>? = null
+        Device.waitFor(timeoutMs, POLL_MS) {
+            val r = read(frames, p)
+            if (r != null) last = r
+            r != null && shows(r.second)
+        }
+        val got = last ?: return null
+        return Reading(got.first, got.second, SystemClock.uptimeMillis() - start, frames.frames.get() - drawnBefore)
     }
 }
