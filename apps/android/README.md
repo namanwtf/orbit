@@ -728,6 +728,28 @@ the old id as its `parent`. The old region's files stay published. Code in
     used even if its box were larger; the old region routes trips no single
     part covers (one across two provinces).
 
+**A region cut to its box inside an extract's box.** A state's or country's
+extract is cut to its border, but its box (all the app tests, per position
+fix) also covers its neighbours: Haryana's box holds Noida and East Delhi,
+where its map, places, road features and timetables have nothing. Where a
+region cut to its box (`RegionPack.fillsBox`: Delhi NCR, Amsterdam) holds the
+position, or the place opened from a link, and the active region is such an
+extract, the region cut to its box becomes active
+(`Supersession.switchActive`), as the map already draws it in full there
+(`MapStacking.atCentre`). So in Noida the category chips, the car screen's
+search, the towns in the downloader search, the first place in offline search
+(every region's index is asked, the active one first), speed limits, cameras
+and the other road features (also along a route), free drive and transit use
+Delhi NCR. Outside its box (Panipat)
+the state becomes active again. Box tests only, nothing read per fix: a
+region cut to its box takes over only once the position is 300 m inside its
+box (`ENTER_BOX_CUT_M`), so a position wandering along the edge does not
+switch to and fro and reload the road features each time. A region the user
+made active with **Show on map** in Offline regions stays while its box holds
+the position, as before (in memory only: after a restart the rule applies).
+Routing does not use the active region: it picks the regions by the trip's
+points (`RoutingRegions.candidates`, then `CrossRegionRouter` across regions).
+
 ### Download helpers
 
 Three Organic Maps / OsmAnd-style shortcuts to the right region, all worked

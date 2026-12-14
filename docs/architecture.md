@@ -174,8 +174,10 @@ No server holds user data. What each call sends is listed in the
    Orbit's styles (exported from the web theme tokens) and bundled glyphs; no
    tile server involved. Outside every region (and not in Private mode) the
    same style is pointed at OpenFreeMap's TileJSON instead.
-3. **Find a place.** The search index of the active region answers every
-   keystroke on the device. Outside Private mode and outside every
+3. **Find a place.** The search index of the active region (the downloaded
+   region the position is in: a region cut to its box, such as Delhi NCR,
+   before a state's extract whose box only bounds it) answers every
+   keystroke on the device, the other downloaded regions' after it. Outside Private mode and outside every
    downloaded region, Photon's online results follow under them, labelled;
    inside a downloaded region the query stays on the phone unless the user
    taps **Search online**; category chips list the nearest places of a kind,

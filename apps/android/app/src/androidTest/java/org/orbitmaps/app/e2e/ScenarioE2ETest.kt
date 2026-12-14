@@ -124,9 +124,10 @@ import java.util.regex.Pattern
  *    one: each other route's time badge rendered as a rounded pill (read back
  *    from MapLibre and from the screen's pixels), by day and night.
  *  - [regionCutToItsBoxDrawnInFull]: a wider extract with nothing at the Dam
- *    ([WideRegion]) as the active region; the tilted, turned street-zoom map
- *    there still draws the test region's buildings, street names and points of
- *    interest, by day and night.
+ *    ([WideRegion]) as the active region; the app makes the test region active
+ *    there (its search, road features and transit), and the tilted, turned
+ *    street-zoom map still draws the test region's buildings, street names and
+ *    points of interest, by day and night.
  *  - [stalePosition]: fed GPS, then none (indoors): the browse dot turns into
  *    the grey old-position dot within about a minute (read back from the puck's
  *    source and the screen's pixels), by day and night; "Show my position" says
@@ -1508,7 +1509,10 @@ class ScenarioE2ETest {
      * street zoom as in the owner's picture, by day and by night, must still draw the test region in
      * full: buildings standing up, street names and points of interest (read back from MapLibre),
      * from the test region's source. Before the fix the wide extract was drawn in full and the test
-     * region as an edge source: roads and water only. The wide extract is removed afterwards.
+     * region as an edge source: roads and water only. With the link's place and the position inside
+     * the test region, which is cut to its box, the app also makes the test region the active one
+     * (packs/Supersession.switchActive: offline search, road features and transit read its data, not
+     * the wide extract's empty one). The wide extract is removed afterwards.
      */
     @Test
     fun regionCutToItsBoxDrawnInFull() = scenario {
@@ -1529,6 +1533,14 @@ class ScenarioE2ETest {
                 s.click(By.desc("Close place card"), "Close on the place card")
                 s.need(By.desc("Search places"), 10_000, "the search box on the map")
                 report.metric("active_region", model().activeRegion.value?.pack?.id ?: "none")
+            }
+            report.step("active region") {
+                // The link's place, else the next position fix, switches it (the regions are read at the start).
+                val m = model()
+                val switched = Device.waitFor(30_000, 500) { m.activeRegion.value?.pack?.id == region.pack.id }
+                val now = m.activeRegion.value?.pack?.id ?: "none"
+                report.metric("active_region_after_switch", now)
+                report.check("app", "the test region, cut to its box, is made active over the wide extract", switched, now, region.pack.id)
             }
             for (night in listOf(false, true)) {
                 val t = if (night) "night" else "day"
