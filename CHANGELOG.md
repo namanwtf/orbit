@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Indoors, where GPS can't see the sky, the blue dot no longer pretends an old position is current: it greys out, says how old it is when you tap "Show my position", and moves as soon as the phone knows a newer position. (2026-12-14)
+
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.

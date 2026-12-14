@@ -21,8 +21,12 @@ import org.orbitmaps.app.nav.RouteInfo
  * the 3D-car setting on, so looking around keeps the same vehicle the follow
  * camera showed however far the map is dragged. Browsing and the walk, cycle and
  * two-wheeler modes keep the arrow/dot.
+ *
+ * [stale] draws the browse dot as an old position (grey, no direction): no new
+ * fix for a minute or more (location/PositionAge), as indoors where the GPS
+ * sees no sky. It is still drawn where the phone last was.
  */
-data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boolean, val car: Boolean = false) {
+data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boolean, val car: Boolean = false, val stale: Boolean = false) {
     /** Where a drag let go of follow: the following car's spot and direction then, and the fix it was drawn for. */
     data class Hold(val position: LngLat, val bearing: Double?, val fix: Any?)
 
@@ -82,8 +86,12 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
             else -> null
         }
 
-        /** Browsing: the GPS fix, pointing where it moves (a dot when standing or without a course). */
-        fun browsing(position: LngLat, course: Double?): MapPuck = MapPuck(position, course, dimmed = false)
+        /**
+         * Browsing: the GPS fix, pointing where it moves (a dot when standing or without a course); an
+         * old position ([stale]) is the grey dot, never an arrow: an old course says nothing about now.
+         */
+        fun browsing(position: LngLat, course: Double?, stale: Boolean = false): MapPuck =
+            MapPuck(position, if (stale) null else course, dimmed = false, stale = stale)
 
         /**
          * The map puck for the current state, or null when the follow camera's
@@ -102,7 +110,7 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
          *    navigation; looking around, the car at the drive's shown position
          *    ([freeDrivePosition], [freeDriveHeading]) — never the browse arrow —
          *    dimmed while its GPS signal is lost ([freeDriveLost]);
-         *  - browsing (and after arrival): the GPS fix.
+         *  - browsing (and after arrival): the GPS fix, grey while it is old ([browseStale]).
          *
          * The map puck is withheld only while the focal car is on screen, so the
          * position is always marked by exactly one of the two — a hand-rotation
@@ -122,12 +130,13 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
             freeDrivePosition: LngLat? = null,
             freeDriveHeading: Double? = null,
             freeDriveLost: Boolean = false,
+            browseStale: Boolean = false,
         ): MapPuck? = when {
             navActive && following && !arrived -> null
             !navActive && freeDriveActive && following -> null
             !navActive && freeDriveActive && freeDrivePosition != null -> freeDrive(freeDrivePosition, freeDriveHeading, car, freeDriveLost)
             navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps, car)
-            else -> browsePosition?.let { browsing(it, browseCourse) }
+            else -> browsePosition?.let { browsing(it, browseCourse, browseStale) }
         }
     }
 }

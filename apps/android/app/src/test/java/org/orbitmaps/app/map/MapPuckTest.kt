@@ -170,6 +170,49 @@ class MapPuckTest {
     }
 
     @Test
+    fun anOldBrowsePositionIsTheGreyDotWithoutDirection() {
+        val fix = LngLat(4.9, 52.0)
+        val old = MapPuck.decide(
+            navActive = false, following = true, arrived = false,
+            route = null, hud = null, speedMps = 0.0,
+            browsePosition = fix, browseCourse = 90.0, browseStale = true,
+        )!!
+        // Still drawn where the phone last was, but grey and with no arrow: an old course says nothing about now.
+        assertEquals(fix, old.position)
+        assertTrue(old.stale)
+        assertNull(old.bearing)
+        assertFalse(old.dimmed)
+        assertFalse(MapPuck.browsing(fix, 90.0).stale)
+        // The feature carries the flag the style draws the grey dot by; a current one does not.
+        val props = JSONObject(MapController.puckGeoJson(old, null)).getJSONObject("properties")
+        assertTrue(props.getBoolean(OrbitStyle.STALE))
+        assertFalse(props.has("bearing"))
+        assertFalse(JSONObject(MapController.puckGeoJson(MapPuck.browsing(fix, 90.0), null)).getJSONObject("properties").has(OrbitStyle.STALE))
+        // Navigating, the old-position look is not used: the trip has its own GPS-lost look.
+        val nav = MapPuck.decide(
+            navActive = true, following = false, arrived = false,
+            route = info, hud = hud(800.0), speedMps = 12.0,
+            browsePosition = fix, browseCourse = 90.0, browseStale = true,
+        )!!
+        assertFalse(nav.stale)
+    }
+
+    @Test
+    fun theStyleDrawsTheGreyDotForAnOldPosition() {
+        val candidates = listOf(File("src/main/assets/styles/orbit-day.json"), File("app/src/main/assets/styles/orbit-day.json"))
+        val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.DAY, null, OrbitStyle.BUNDLED_GLYPHS))
+        val layers = style.getJSONArray("layers")
+        val puck = (0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("id") == OrbitStyle.PUCK }
+        val image = puck.getJSONObject("layout").getJSONArray("icon-image")
+        // The old-position test comes first: an old position never shows the arrow.
+        assertEquals("case", image.getString(0))
+        assertTrue(image.get(1).toString().contains("\"${OrbitStyle.STALE}\""))
+        assertEquals(OrbitStyle.PUCK_DOT_STALE, image.getString(2))
+        assertTrue(image.toString().contains(OrbitStyle.PUCK_ARROW))
+        assertTrue(image.toString().contains(OrbitStyle.PUCK_DOT))
+    }
+
+    @Test
     fun browsingAndAfterArrivalShowTheMapPuck() {
         val fix = LngLat(4.9, 52.0)
         // Not navigating: the GPS fix, pointing where it moves.
