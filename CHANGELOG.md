@@ -13,13 +13,15 @@ Dates are UTC.
 ### Fixed
 - The GPS keeps searching without starting over when the position turns old or a rough position from another app or the network comes in, so after a long journey (a flight, a train) it can get its first fix; Orbit also checks the location far less often. (2026-12-15)
 
-### Changed
-- No GPS (indoors, on a train): instead of the big waiting-for-GPS message, a slim bar beside "Show my position" says "No GPS yet" with Once (one rough position from Wi-Fi and the mobile network) and Always (Orbit asks by itself, at most once a minute, only while the map is open and GPS has no fix); while a rough position is shown the bar says "Rough position ±150 m · network". The (i) on the bar says what it does, and Settings › Privacy has the switch for it. Never in Private mode. (2026-12-15)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.68 — 2026-12-15
+
+### Changed
+- No GPS (indoors, on a train): instead of the big waiting-for-GPS message, a slim bar beside "Show my position" says "No GPS yet" with Once (one rough position from Wi-Fi and the mobile network) and Always (Orbit asks by itself, at most once a minute, only while the map is open and GPS has no fix); while a rough position is shown the bar says "Rough position ±150 m · network". The (i) on the bar says what it does, and Settings › Privacy has the switch for it. Never in Private mode. (2026-12-15)
 
 ## 1.1.67 — 2026-12-15
 
