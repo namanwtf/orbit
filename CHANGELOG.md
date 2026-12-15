@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Added
-- Indoors, while the map waits for GPS, "Show my position" now offers "Use Wi-Fi & mobile network": one tap asks the phone's network location for a rough position, shown as the blue dot with a circle as wide as it may be off ("About here (±150 m) from the network"); GPS takes over as soon as it has a fix. It never happens on its own, and the note under the button says the phone's location service may look up Wi-Fi and cell towers online. (2026-12-15)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.66 — 2026-12-15
+
+### Added
+- Indoors, while the map waits for GPS, "Show my position" now offers "Use Wi-Fi & mobile network": one tap asks the phone's network location for a rough position, shown as the blue dot with a circle as wide as it may be off ("About here (±150 m) from the network"); GPS takes over as soon as it has a fix. It never happens on its own, and the note under the button says the phone's location service may look up Wi-Fi and cell towers online. (2026-12-15)
 
 ## 1.1.65 — 2026-12-14
 
