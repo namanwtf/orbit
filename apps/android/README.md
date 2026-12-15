@@ -1533,17 +1533,26 @@ installer store it there later. Without timetables the sheet says
 GPS only (`LocationManager`, no Play Services fused provider; while browsing
 it also listens, at no cost, to fixes other apps obtained, and greys the dot
 when the position is a minute old or more: see docs/architecture.md,
-Positioning). Indoors, while the map waits for GPS, its message offers **Use Wi-Fi &
-mobile network**: one request to the phone's network location (`location/NetworkLocation`,
-`getCurrentLocation` on Android 11+, one listener removed after the first fix below), 15 s at
-most, only on that tap (never on its own, in the background or while navigating; nothing is
-remembered). Orbit sends nothing; on many phones that service looks the Wi-Fi and cell towers up
-online, and the note under the button says so. The rough position is the live dot with a circle
-as wide as its accuracy (`map/MapPuck.ring`, ≥ 30 m, the `orbit-puck-accuracy` layer), and the
-message says "About here (±150 m) from the network. Waiting for GPS to sharpen it."; it replaces
-an old position but never a GPS fix less than a minute old (`location/NetworkFix.outcome`), the
-positioner starts afresh there, and the first GPS fix replaces it. Without a network location
-(some phones have none) the button is not shown; switched off, the tap says so. With a small
+Positioning). While the browse map has no GPS fix (an old position or none, once the GPS has
+searched 20 s on the map; at once when you tap Show my position), a slim bar beside Show my position says
+**No GPS yet** with the old position's age (`ui/NoGpsBar`, `location/NetworkAuto`), and offers
+**Once** and **Always**. Once is one request to the phone's network location
+(`location/NetworkLocation`, `getCurrentLocation` on Android 11+, one listener removed after the
+first fix below), 15 s at most. Always turns on Settings › Privacy › **Use Wi-Fi & mobile network
+when there is no GPS** (off by default) and asks once now; from then on Orbit asks by itself once
+when the map loses its GPS fix and then at most once a minute while that lasts
+(`location/NetworkAutoWatch`: one scheduled check, no polling), only in the foreground on the browse
+map, never while navigating or in a free drive, never in Private mode (turning it on stops it at
+once), and it stops with the first GPS fix. Orbit sends nothing; on many phones that service looks
+the Wi-Fi and cell towers up online, as the bar's (i) and the setting say. The rough position is the
+live dot with a circle as wide as its accuracy (`map/MapPuck.ring`, ≥ 30 m, the
+`orbit-puck-accuracy` layer), and the bar becomes a quiet label: "Rough position ±150 m · network",
+"GPS still searching". It replaces an old position but never a GPS fix less than a minute old
+(`location/NetworkFix.outcome`), the positioner starts afresh there, and the first GPS fix replaces
+it. A tap moves the map there; a position Orbit asks for by itself only the first time in a stretch
+without GPS, and only when the map was not moved since. × hides the bar until the next old position.
+Without a network location (some phones have none) the bar is not shown and the old position is said
+as before; switched off, Once says so. With a small
 pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
 unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
 low-accuracy urban fixes, a road driven twice):

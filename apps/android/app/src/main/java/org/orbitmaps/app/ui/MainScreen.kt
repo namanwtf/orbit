@@ -149,6 +149,9 @@ import kotlin.math.abs
 /** Where the car sits on screen while following (fraction of the map height). */
 private const val FOCAL_Y = 0.68f
 
+/** Room the "No GPS yet" bar leaves at its right: the 48 dp map buttons and a 12 dp gap. */
+private val NO_GPS_BAR_END = 60.dp
+
 /** The longest the route fit waits for the bottom sheet to settle. */
 private const val SHEET_SETTLE_MS = 900L
 
@@ -339,6 +342,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c.onUserGesture = { kind, zoom ->
                 if (kind == MapGesture.PAN) {
                     userMovedMap = true
+                    // A network position Orbit gets by itself no longer moves the map (location/NetworkAuto.focuses).
+                    vm.networkAuto.panned()
                     // A drag began (the map has not moved yet): leave follow (and the overview) for
                     // free look. While driving, the car goes down on the map at once, exactly where the
                     // following car was drawn, so it stays on its spot on the road under the finger. With the
@@ -953,15 +958,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val msg = message
         // The transient message chip and the download question never draw in the tiny mini-map window.
         if (msg != null && !compact) {
-            // A message about the position may carry a button and stay longer (location/NetworkFix.Note).
+            // What came of a tap on the "No GPS yet" bar stays a little longer (location/NetworkFix.Note).
             val note = messageNote?.takeIf { it.message == msg }
             LaunchedEffect(msg, note?.holdMs) {
                 delay(note?.holdMs ?: org.orbitmaps.app.location.NetworkFix.MESSAGE_MS)
                 vm.dismissMessage()
             }
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
-                val action = note?.action
-                if (action != null) ActionAlertChip(msg, action, note.note, onAction = vm::useNetworkFix) else AlertChip(msg)
+                AlertChip(msg)
             }
         }
 
@@ -1143,14 +1147,21 @@ private fun BrowseOverlay(
                     Spacer(Modifier.weight(1f))
                     bottom()
                 }
-                Spacer(Modifier.weight(1f))
+                // The "No GPS yet" bar beside the buttons, at their foot (ui/NoGpsBar).
+                Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 10.dp), contentAlignment = Alignment.BottomEnd) {
+                    if (!listing) NoGpsBarHost(vm, Modifier.widthIn(max = 420.dp))
+                }
                 Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.BottomEnd) { buttons() }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
                 top()
                 // While results show, they get the room and the buttons step aside.
-                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) { buttons() }
+                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) {
+                    buttons()
+                    // The "No GPS yet" bar at the bottom left, level with "Show my position", clear of the buttons (ui/NoGpsBar).
+                    if (!listing) NoGpsBarHost(vm, Modifier.align(Alignment.BottomStart).padding(end = NO_GPS_BAR_END))
+                }
                 bottom()
             }
         }

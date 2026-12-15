@@ -158,7 +158,18 @@ never draw them, so a region edge does not double the extrusion work.
 | Car screen (Android Auto), no trip | 3 s; fixes within 5 m of the last one are not passed to the car map (`car/CarBrowseFixes`). **Off** while guidance runs (the trip's own stream moves the map) and on again when it ends |
 
 Only the `LocationManager` GPS provider is used (no Play Services fused
-provider, no network location). The GNSS status callback (satellite status,
+provider). The phone's network location (Wi-Fi and cell towers) is asked only
+while the browse map has no GPS fix: one request when you tap **Once** on the
+"No GPS yet" bar, and with **Always** (Settings › Privacy › **Use Wi-Fi &
+mobile network when there is no GPS**, off by default) at most one request
+every 60 s by itself (`location/NetworkAutoWatch`): one delay scheduled at a
+time, none while a current GPS fix is shown, only in the foreground on the
+browse map (never navigating, in a free drive, in the background or in
+Private mode), each request a single `getCurrentLocation` that ends with the
+first position or after 15 s. No wakelock, no alarm, no listener left
+registered. The network provider uses no GNSS and little power (a Wi-Fi scan
+the phone often has cached, and the cell it is already on); with the GPS
+searching anyway, one such request a minute adds little. The GNSS status callback (satellite status,
 no positioning work of its own) is registered only while the navigation
 screen is shown on a real drive (`location/SatelliteFeed`). Not in simulation,
 not in the mini-map window, not with the screen off or in the background. With

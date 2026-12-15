@@ -16,12 +16,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * last-known fix stays current; that read keeps the dot live then.
  *
  * [schedule] runs its action after a delay (ms) and returns a function that cancels it; [now] is
- * the wall clock (fix times are UTC). Call from one thread (the main thread).
+ * the wall clock (fix times are UTC). [onChange] hears the newest fix and whether it is old after
+ * each change (location/NetworkAutoWatch). Call from one thread (the main thread).
  */
 class StaleWatch(
     private val now: () -> Long,
     private val schedule: (delayMs: Long, action: () -> Unit) -> (() -> Unit),
     private val onDue: () -> Unit = {},
+    private val onChange: (newest: PositionAge.Stamp?, old: Boolean) -> Unit = { _, _ -> },
 ) {
     private val _stale = MutableStateFlow(false)
 
@@ -63,6 +65,7 @@ class StaleWatch(
         val t = now()
         val old = n != null && PositionAge.stale(n.timeMs, t)
         _stale.value = watching && old
+        onChange(n, old)
         if (!watching || n == null || old) return
         cancel = schedule(PositionAge.msUntilStale(n.timeMs, t)) {
             cancel = null

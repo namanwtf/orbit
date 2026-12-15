@@ -9,7 +9,7 @@ import org.orbitmaps.app.location.NetworkFix.Availability
 import org.orbitmaps.app.location.NetworkFix.Outcome
 import org.orbitmaps.app.location.PositionAge.Stamp
 
-/** "Use Wi-Fi & mobile network" while the map waits for GPS: when it is offered, what the tap says, and which position wins. */
+/** The phone's network location while the map waits for GPS: when it is offered, what a tap says, and which position wins. */
 class NetworkFixTest {
     private val now = 1_700_000_000_000L
     private val hour = 60 * 60 * 1_000L
@@ -27,17 +27,12 @@ class NetworkFixTest {
     }
 
     @Test
-    fun theOfferKeepsTheMessageAndAddsTheButtonAndTheNote() {
-        val stale = LocateFeedback.stale(16 * hour, gpsOn = true)
-        val note = NetworkFix.offer(stale)
-        // The waiting-for-GPS text stays as it is; the button and the note come under it.
-        assertEquals(stale, note.message)
-        assertEquals("Use Wi-Fi & mobile network", note.action)
-        assertTrue(note.note!!.contains("Orbit sends nothing"))
-        assertTrue(note.note!!.contains("online"))
-        // Up long enough to read and tap; a plain message keeps its 3.5 s.
-        assertEquals(NetworkFix.WITH_ACTION_MS, note.holdMs)
-        assertTrue(note.holdMs > NetworkFix.MESSAGE_MS)
+    fun theNoteSaysWhoGoesOnline() {
+        assertEquals("Use Wi-Fi & mobile network", NetworkFix.ACTION)
+        assertTrue(NetworkFix.NOTE.contains("Orbit sends nothing"))
+        assertTrue(NetworkFix.NOTE.contains("online"))
+        // A result after a tap stays up longer than a plain message.
+        assertTrue(NetworkFix.RESULT_MS > NetworkFix.MESSAGE_MS)
     }
 
     @Test
@@ -48,17 +43,14 @@ class NetworkFixTest {
             NetworkFix.cannot(Availability.OFF),
         )
         assertNull(NetworkFix.cannot(Availability.READY))
-        // No button on these, and up a while.
+        // Up a while.
         val off = NetworkFix.said(NetworkFix.OFF)
-        assertNull(off.action)
+        assertEquals(NetworkFix.OFF, off.message)
         assertEquals(NetworkFix.RESULT_MS, off.holdMs)
     }
 
     @Test
-    fun askingStaysUpUntilTheRequestEnds() {
-        val asking = NetworkFix.said(NetworkFix.ASKING)
-        assertNull(asking.action)
-        assertTrue(asking.holdMs > NetworkFix.TIMEOUT_MS)
+    fun aRequestWaitsFifteenSecondsAtMost() {
         assertEquals("The network gave no position within 15 s. Waiting for GPS.", NetworkFix.TIMED_OUT)
         assertEquals(15_000L, NetworkFix.TIMEOUT_MS)
     }
@@ -81,7 +73,7 @@ class NetworkFixTest {
         assertEquals(Outcome.GPS_CURRENT, NetworkFix.outcome(gps, Stamp(now, 20f, live = false), now))
         // Whatever the candidate claims: the network's fix is never weighed as a GPS one.
         assertEquals(Outcome.GPS_CURRENT, NetworkFix.outcome(gps, Stamp(now, 1f, live = true), now))
-        assertEquals("GPS has your position now.", NetworkFix.result(Outcome.GPS_CURRENT, "20 m"))
+        assertEquals("GPS has your position now.", NetworkFix.result(Outcome.GPS_CURRENT))
     }
 
     @Test
@@ -102,15 +94,15 @@ class NetworkFixTest {
         assertEquals(Outcome.SHOW, NetworkFix.outcome(heard, Stamp(now - 2_000 + 3, 150f, live = false), now))
         // A few ms earlier is the same fix, already on the map.
         assertEquals(Outcome.ALREADY_SHOWN, NetworkFix.outcome(heard, Stamp(now - 2_000 - 3, 150f, live = false), now))
-        assertEquals(NetworkFix.result(Outcome.SHOW, "150 m"), NetworkFix.result(Outcome.ALREADY_SHOWN, "150 m"))
+        assertEquals(NetworkFix.result(Outcome.SHOW), NetworkFix.result(Outcome.ALREADY_SHOWN))
     }
 
     @Test
-    fun theShownPositionSaysHowRoughItIs() {
-        assertEquals("About here (±150 m) from the network. Waiting for GPS to sharpen it.", NetworkFix.result(Outcome.SHOW, "150 m"))
-        assertEquals("About here (±500 ft) from the network. Waiting for GPS to sharpen it.", NetworkFix.approx("500 ft"))
-        assertEquals("About here, from the network. Waiting for GPS to sharpen it.", NetworkFix.approx(null))
-        assertEquals(NetworkFix.NOT_BETTER, NetworkFix.result(Outcome.NOT_BETTER, "150 m"))
+    fun aShownPositionIsSaidByTheBarAndTheOthersByAMessage() {
+        // Shown: the bar says "Rough position ±150 m · network" (ui/NoGpsText.rough), no message.
+        assertNull(NetworkFix.result(Outcome.SHOW))
+        assertNull(NetworkFix.result(Outcome.ALREADY_SHOWN))
+        assertEquals(NetworkFix.NOT_BETTER, NetworkFix.result(Outcome.NOT_BETTER))
     }
 
     @Test

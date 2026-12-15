@@ -6,10 +6,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * The "Use Wi-Fi & mobile network" tap ([NetworkFix]): one request to the phone's network location
- * ([NetworkLocation.once]), what it says while asking and after, and the position handed to the
- * browse map ([show], which applies [NetworkFix.outcome]). One request at a time; a second tap while
- * one is under way does nothing. Nothing is remembered: the next time it asks again.
+ * One request to the phone's network location ([NetworkLocation.once]): **Once** or **Always** on the
+ * "No GPS yet" bar ([NetworkFix], ui/NoGpsBar), or Always by itself ([NetworkAutoWatch], [ask] with
+ * `auto`). The position goes to the browse map ([show], which applies [NetworkFix.outcome]). One request
+ * at a time; asking while one is under way does nothing. Nothing is remembered.
+ *
+ * After a tap, what became of it is said ([say]) unless the position is shown: the bar then says so
+ * itself ("Rough position ±150 m · network"). A request by itself says nothing, whatever comes of it.
+ * [asking] hears when a request starts and ends, so the bar can say it is asking.
  *
  * [browsing] is read when the position comes: a trip or a free drive started meanwhile, and the
  * position is dropped without a word (navigation has its own GPS stream). Call from the main thread.
@@ -20,36 +24,48 @@ class NetworkAsk(
     private val say: (NetworkFix.Note) -> Unit,
     private val browsing: () -> Boolean,
     private val show: (Location) -> NetworkFix.Outcome,
-    /** A fix's accuracy (m) as the user reads distances: "150 m", "500 ft". */
-    private val accuracyText: (Double) -> String,
-    /** The position shown: the map goes there ([NetworkFix.focuses]). */
-    private val focus: (Location) -> Unit = {},
+    /** The position shown: the map may go there ([NetworkFix.focuses]); `auto` for a request by itself. */
+    private val focus: (Location, NetworkFix.Outcome, Boolean) -> Unit = { _, _, _ -> },
+    private val asking: (Boolean) -> Unit = {},
 ) {
     private var job: Job? = null
 
     /** A request is under way. */
-    val asking: Boolean get() = job?.isActive == true
+    val busy: Boolean get() = job?.isActive == true
 
     fun availability(): NetworkFix.Availability = network.availability()
 
-    fun ask() {
-        if (asking) return
+    /** One request; [auto] for one Orbit makes by itself (Always): silent. Whether a request started. */
+    fun ask(auto: Boolean = false): Boolean {
+        if (busy) return false
         NetworkFix.cannot(network.availability())?.let {
-            say(NetworkFix.said(it))
-            return
+            if (!auto) say(NetworkFix.said(it))
+            return false
         }
-        say(NetworkFix.said(NetworkFix.ASKING))
+        asking(true)
         job = scope.launch {
-            val loc = network.once(NetworkFix.TIMEOUT_MS)
-            if (!browsing()) return@launch
-            if (loc == null) {
-                say(NetworkFix.said(NetworkFix.TIMED_OUT))
-                return@launch
+            val mine = coroutineContext[Job]
+            try {
+                val loc = network.once(NetworkFix.TIMEOUT_MS)
+                if (!browsing()) return@launch
+                if (loc == null) {
+                    if (!auto) say(NetworkFix.said(NetworkFix.TIMED_OUT))
+                    return@launch
+                }
+                val outcome = show(loc)
+                if (NetworkFix.focuses(outcome)) focus(loc, outcome, auto)
+                if (!auto) NetworkFix.result(outcome)?.let { say(NetworkFix.said(it)) }
+            } finally {
+                // A request cancelled for a newer one: that one still asks.
+                if (job == null || job === mine) asking(false)
             }
-            val outcome = show(loc)
-            if (NetworkFix.focuses(outcome)) focus(loc)
-            val accuracy = loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()?.let(accuracyText)
-            say(NetworkFix.said(NetworkFix.result(outcome, accuracy)))
         }
+        return true
+    }
+
+    /** Stops a request under way (Orbit left the map, Private mode on); nothing is said. */
+    fun cancel() {
+        job?.cancel()
+        job = null
     }
 }

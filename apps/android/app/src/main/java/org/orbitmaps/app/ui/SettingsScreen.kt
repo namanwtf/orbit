@@ -460,6 +460,8 @@ private fun buildGroups(
             )
             // The offline-first switches, all off by default (ui/OnlineSettings, privacy/OnlinePolicy).
             addAll(onlineSwitchEntries(s, vm))
+            // The phone's network location while GPS has no fix (the "No GPS yet" bar's Always; ui/NoGpsBar).
+            add(networkWhenNoGpsEntry(s, vm))
             add(
                 SettingsEntry(listOf("Went online", "network", "requests", "servers", "log", "online", "privacy", "data")) {
                     WentOnlineRow(onWentOnline)
@@ -485,7 +487,7 @@ private fun buildGroups(
             )
         },
         Glyph.LOCK,
-        "Private mode, online switches, went online, map cache",
+        "Private mode, online switches, network location, went online, map cache",
     )
 
     // Every release build has the updater (BuildConfig.UPDATER: official and test channel); debug builds do not.

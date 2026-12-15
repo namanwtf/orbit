@@ -45,6 +45,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RoadStretch
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.ui.NoGpsText
 import org.orbitmaps.app.geo.pointAlong
 import org.orbitmaps.app.geo.projectOnLine
 import org.orbitmaps.app.map.StopMarkers
@@ -1813,16 +1814,19 @@ class ScenarioE2ETest {
         }
     }
 
-    // ---- 10. A rough position from the network, on the user's tap ---------------------
+    // ---- 10. A rough position from the network: the "No GPS yet" bar, Once and Always ---------
 
     /**
-     * Indoors, the network's position only when asked (location/NetworkFix): fed GPS at Centraal, then
+     * No GPS, and the phone's network location (location/NetworkAuto, ui/NoGpsBar): fed GPS at Centraal, then
      * none ([MockGps.silence]) until the dot is old. The phone has a network location ([MockNetworkLocation],
-     * silent until the tap). "Show my position" says how old the position is and offers "Use Wi-Fi & mobile
-     * network" with its note; nothing is asked of the network before the tap. The tap: one request, the
-     * network answers ±150 m about 140 m away, and the map shows the live (blue) dot there with a circle as
-     * wide as that on the ground, and says so ("About here (±150 m) from the network…"). By day, then, the
-     * dot old again, the same by night. The GPS stays silent all along: no GPS fix comes into it.
+     * silent until asked). In Private mode "Show my position" only says how old the position is, as before, and
+     * no bar shows. Private mode off: the slim "No GPS yet" bar shows by itself, clear of the map buttons, with
+     * **Once**, **Always** and the (i) note; nothing is asked of the network before a tap. **Once**: one request,
+     * the network answers ±150 m about 140 m away, and the map shows the live (blue) dot there with a circle as
+     * wide as that on the ground, the bar now "Rough position ±150 m · network". By night, the dot old again:
+     * the bar again; × hides it and "Show my position" brings it back. **Always**: the setting on and a position
+     * at once; then, the GPS still silent and no tap, Orbit asks by itself a minute later (not sooner), shows that
+     * answer and leaves the map where it is. GPS back: the bar goes.
      */
     @Test
     fun networkOnAsk() = scenario {
@@ -1843,19 +1847,54 @@ class ScenarioE2ETest {
         val f = s.frames ?: throw StepFailed("no map view")
         report.step("live dot") {
             if (!Device.waitFor(30_000, 250) { m.location.value != null }) throw StepFailed("no GPS position within 30 s from the fed GPS")
-            // Indoors: no GPS fix from now on, to the end of the test.
+            // Indoors: no GPS fix from now on, until the last step.
             gps!!.silence()
         }
         report.step("network location on the phone") {
             val n = MockNetworkLocation(Device.instrumentation.targetContext)
             net = n
             val err = n.start()
-            report.check("app", "test network location provider", err == null, err ?: "on", "on", "LocationManager test provider for \"network\", silent until the tap")
+            report.check("app", "test network location provider", err == null, err ?: "on", "on", "LocationManager test provider for \"network\", silent until asked")
             if (err != null) throw StepFailed("no network location provider: $err")
+        }
+        report.step("Private mode: no bar") {
+            // The scenarios run in Private mode (setUp): the network is never offered there.
+            if (!Device.waitFor(STALE_WAIT_MS, 1_000) { m.positionStale.value }) throw StepFailed("the dot never turned old without GPS fixes")
+            s.click(By.desc("Show my position"), "Show my position")
+            val said = Device.find(By.textStartsWith(STALE_MESSAGE_START), 10_000)?.text
+            report.check("ui", "in Private mode the old position is said as before", said != null, said ?: "no message", "\"$STALE_MESSAGE_START … ago. Waiting for GPS …\"")
+            val bar = Device.find(By.textStartsWith(NoGpsText.TITLE), 2_000) != null
+            report.check("ui", "no network bar in Private mode", !bar, bar, "false")
+            report.check("app", "nothing asked of the network in Private mode", net!!.sent.get() == 0 && m.networkAuto.autoAsks.value == 0, "${net!!.sent.get()} fixes, ${m.networkAuto.autoAsks.value} requests", "0, 0")
+            s.screenshot("private-message", "Private mode: the old position is said as before, and no network bar: ${said ?: "no message"}")
+        }
+        report.step("bar by day") {
+            app.settings.update { it.copy(privateMode = false) }
+            val title = Device.find(By.textStartsWith(NoGpsText.TITLE), 10_000)?.text
+            report.check("ui", "the bar shows by itself while the dot is old", title != null, title ?: "no bar", "\"${NoGpsText.TITLE}\"")
+            val age = Device.find(By.textContains("min old"), 2_000)?.text
+            report.check("ui", "the bar says how old the position is", age != null, age ?: "no age", "\"… min old\"")
+            val once = Device.find(By.text(NoGpsText.ONCE), 5_000)
+            val always = Device.find(By.text(NoGpsText.ALWAYS), 2_000)
+            report.check("ui", "the bar offers Once and Always", once != null && always != null, listOfNotNull(once?.text, always?.text).joinToString(" | ").ifEmpty { "no buttons" }, "\"${NoGpsText.ONCE}\" | \"${NoGpsText.ALWAYS}\"")
+            barClearOfButtons("day")
+            report.check("app", "no network fix before a tap", net!!.sent.get() == 0, net!!.sent.get(), "0", "network fixes sent by the test provider")
+            s.screenshot("bar-day", "Waiting for GPS indoors, day map: the slim bar, ${title ?: "no bar"} · ${age ?: "no age"}, with Once and Always, beside Show my position")
+            s.click(By.textStartsWith(NoGpsText.TITLE), "the bar's (i)")
+            val note = Device.find(By.textContains("Orbit sends nothing"), 5_000)?.text
+            report.check("ui", "the (i) opens the note that says who goes online", note?.contains(org.orbitmaps.app.location.NetworkFix.NOTE) == true, note ?: "no note", "\"…${org.orbitmaps.app.location.NetworkFix.NOTE}…\"")
+            s.screenshot("bar-note-day", "The bar's (i) open: ${note ?: "no note"}")
+            s.click(By.textStartsWith(NoGpsText.TITLE), "the bar's (i) again")
+            if (once == null) throw StepFailed("no \"${NoGpsText.ONCE}\" on the bar")
         }
         // Centraal's east side, ±150 m: where a phone indoors near the station might be put by Wi-Fi.
         val netAt = LngLat(4.9025, 52.3783)
-        networkRound(m, f, netAt, night = false, firstShot = "button", shot = "approx-day")
+        report.step("Once: one network position (day)") {
+            s.click(By.text(NoGpsText.ONCE), NoGpsText.ONCE)
+            // The network answers only now, to the app's one request.
+            net!!.answer(netAt, NETWORK_ACCURACY_M)
+            networkShown(m, f, netAt, "day", "approx-day")
+        }
         report.step("night, the dot old again") {
             // No more network fixes (the passive listener kept the dot fresh on them): a minute and it is old.
             net!!.quiet()
@@ -1866,60 +1905,104 @@ class ScenarioE2ETest {
             report.check("app", "the network's position turns old like any fix", old, if (old) "old" else "still current", "within ${STALE_WAIT_MS / 1000} s", "location/PositionAge")
             if (!old) throw StepFailed("the network's position never turned old")
         }
-        networkRound(m, f, LngLat(4.9021, 52.3781), night = true, firstShot = null, shot = "approx-night")
+        report.step("bar by night, × and Show my position") {
+            val once = Device.find(By.text(NoGpsText.ONCE), 10_000)
+            report.check("ui", "the bar offers the network again (night)", once != null, once?.text ?: "no bar", "\"${NoGpsText.ONCE}\"")
+            barClearOfButtons("night")
+            s.screenshot("bar-night", "Waiting for GPS again, night map: the slim bar with Once and Always")
+            s.click(By.desc(NoGpsText.CLOSE), "× on the bar")
+            val gone = Device.waitFor(10_000, 250) { Device.find(By.textStartsWith(NoGpsText.TITLE), 0) == null }
+            report.check("ui", "× hides the bar", gone, gone, "true")
+            s.click(By.desc("Show my position"), "Show my position")
+            val back = Device.find(By.text(NoGpsText.ALWAYS), 10_000) != null
+            report.check("ui", "Show my position brings the bar back", back, back, "true")
+            if (!back) throw StepFailed("no bar after Show my position")
+        }
+        val alwaysAt = LngLat(4.9021, 52.3781)
+        var alwaysTapped = 0L
+        report.step("Always: the setting on and a position at once (night)") {
+            val asks = m.networkAuto.autoAsks.value
+            s.click(By.text(NoGpsText.ALWAYS), NoGpsText.ALWAYS)
+            alwaysTapped = SystemClock.uptimeMillis()
+            net!!.answer(alwaysAt, NETWORK_ACCURACY_M)
+            val on = Device.waitFor(5_000, 100) { app.settings.value.networkWhenNoGps }
+            report.check("app", "Always turns the setting on", on, on, "true", "Settings › Privacy › ${NoGpsText.SETTING}")
+            networkShown(m, f, alwaysAt, "night", "approx-night")
+            report.check("app", "Always's first position is the tap's own request", m.networkAuto.autoAsks.value == asks, m.networkAuto.autoAsks.value - asks, "0", "requests Orbit made by itself")
+        }
+        report.step("by itself a minute later (night)") {
+            // The network stays silent until Orbit asks; the GPS stays silent; nobody taps.
+            net!!.quiet()
+            val asks = m.networkAuto.autoAsks.value
+            val focus = m.networkFocus.value?.serial ?: 0
+            val asked = Device.waitFor(100_000, 250) { m.networkAuto.autoAsks.value > asks }
+            val after = SystemClock.uptimeMillis() - alwaysTapped
+            report.metric("network_auto_after_ms", after)
+            report.check("app", "Orbit asks the network by itself while there is no GPS", asked, if (asked) "after ${after / 1000} s" else "no request", "within 100 s of Always", "location/NetworkAutoWatch")
+            report.check("app", "not sooner than a minute after the last request", after >= 58_000, "${after / 1000} s", "≥ 58 s (once a minute at most)")
+            if (!asked) throw StepFailed("no request by itself within 100 s")
+            val autoAt = LngLat(4.9017, 52.3779)
+            net!!.answer(autoAt, NETWORK_ACCURACY_M)
+            val shown = Device.waitFor(30_000, 250) { m.location.value?.let { haversine(LngLat(it.longitude, it.latitude), autoAt) < 2.0 } == true }
+            val loc = m.location.value
+            report.check("app", "the answer is shown", shown, loc?.let { String.format(Locale.ROOT, "%.5f,%.5f ±%.0f m", it.latitude, it.longitude, it.accuracy) } ?: "none", String.format(Locale.ROOT, "%.5f,%.5f", autoAt.lat, autoAt.lon))
+            val label = Device.find(By.textStartsWith("Rough position"), 10_000)?.text
+            report.check("ui", "the bar is the rough-position label", label?.contains("±150 m") == true, label ?: "no label", "\"${NoGpsText.rough("150 m")}\"")
+            val buttons = Device.find(By.text(NoGpsText.ONCE), 500) != null
+            report.check("ui", "no buttons on the label", !buttons, buttons, "false")
+            val moved = (m.networkFocus.value?.serial ?: 0) != focus
+            report.check("app", "the map is not re-centred on a position by itself", !moved, if (moved) "moved" else "stayed", "stayed", "location/NetworkAuto.focuses: only the first of a stretch, Always's was the tap's")
+            s.screenshot("auto-night", "A minute on, no GPS, no tap: Orbit asked the network by itself and shows its rough position; the bar is the label: ${label ?: "no label"}")
+            if (!shown) throw StepFailed("the position asked by itself was not shown within 30 s")
+        }
+        report.step("GPS back: the bar goes") {
+            gps!!.resume()
+            val current = Device.waitFor(30_000, 500) { !m.positionStale.value && m.networkAuto.bar.value == org.orbitmaps.app.location.NoGpsBar.Hidden }
+            report.check("app", "a GPS fix ends it", current, m.networkAuto.bar.value, "Hidden", "location/NetworkAuto.bar")
+            val gone = Device.waitFor(10_000, 250) { Device.find(By.textStartsWith("Rough position"), 0) == null && Device.find(By.textStartsWith(NoGpsText.TITLE), 0) == null }
+            report.check("ui", "the bar is gone with the GPS fix", gone, gone, "true")
+            s.screenshot("gps-back", "GPS again: the bar has gone")
+        }
+    }
+
+    /** The bar's × (its right end) left of the map buttons, not under them ([NoGpsBar] beside "Show my position"). */
+    private fun barClearOfButtons(what: String) {
+        val close = Device.find(By.desc(NoGpsText.CLOSE), 5_000)?.visibleBounds
+        val locate = Device.find(By.desc("Show my position"), 5_000)?.visibleBounds
+        val clear = close != null && locate != null && close.right <= locate.left && close.bottom > locate.top
+        report.check("ui", "the bar sits beside Show my position, clear of it ($what)", clear, "bar ends at ${close?.right}, button at ${locate?.left}..${locate?.right}", "bar right ≤ button left, same row")
     }
 
     /**
-     * One "Show my position" on an old position, the offer, the tap and the rough position the network gives
-     * at [at]: the offer's frame [firstShot] (none: not taken), the shown position's frame [shot].
+     * The network's position at [at] shown after a request: the live position (within 2 m, ±150 m), current,
+     * the bar's label, the accuracy circle on screen, the blue dot, then the frame [shot].
      */
-    private fun networkRound(m: AppViewModel, f: MapFrames, at: LngLat, night: Boolean, firstShot: String?, shot: String) {
-        val what = if (night) "night" else "day"
-        report.step("offer ($what)") {
-            if (!Device.waitFor(STALE_WAIT_MS, 1_000) { m.positionStale.value }) throw StepFailed("the dot never turned old without GPS fixes")
-            s.click(By.desc("Show my position"), "Show my position")
-            val said = Device.find(By.textStartsWith(STALE_MESSAGE_START), 10_000)?.text
-            report.check("ui", "the old position is still said so ($what)", said != null, said ?: "no message", "\"$STALE_MESSAGE_START … ago. Waiting for GPS …\"")
-            val button = Device.find(By.text(org.orbitmaps.app.location.NetworkFix.ACTION), 10_000)
-            report.check("ui", "the message offers the network ($what)", button != null, button?.text ?: "no button", "\"${org.orbitmaps.app.location.NetworkFix.ACTION}\"")
-            val note = Device.find(By.textContains("Orbit sends nothing"), 5_000)?.text
-            report.check("ui", "the note says who goes online ($what)", note != null, note ?: "no note", "\"${org.orbitmaps.app.location.NetworkFix.NOTE}\"")
-            if (!night) report.check("app", "no network fix before the tap", net!!.sent.get() == 0, net!!.sent.get(), "0", "network fixes sent by the test provider")
-            if (firstShot != null) s.screenshot(firstShot, "Waiting for GPS indoors: the old position, and the button to ask the phone's network location once: ${said ?: "no message"}")
-            if (button == null) throw StepFailed("no \"${org.orbitmaps.app.location.NetworkFix.ACTION}\" in the message")
+    private fun networkShown(m: AppViewModel, f: MapFrames, at: LngLat, what: String, shot: String) {
+        val shown = Device.waitFor(30_000, 250) {
+            m.location.value?.let { haversine(LngLat(it.longitude, it.latitude), at) < 2.0 && it.hasAccuracy() && kotlin.math.abs(it.accuracy - NETWORK_ACCURACY_M) < 1f } == true
         }
-        report.step("tap: one network position ($what)") {
-            s.click(By.text(org.orbitmaps.app.location.NetworkFix.ACTION), org.orbitmaps.app.location.NetworkFix.ACTION)
-            // The network answers only now, to the app's one request.
-            net!!.answer(at, NETWORK_ACCURACY_M)
-            val shown = Device.waitFor(30_000, 250) {
-                m.location.value?.let { haversine(LngLat(it.longitude, it.latitude), at) < 2.0 && it.hasAccuracy() && kotlin.math.abs(it.accuracy - NETWORK_ACCURACY_M) < 1f } == true
-            }
-            val loc = m.location.value
-            report.check("app", "the network's position is shown ($what)", shown, loc?.let { String.format(Locale.ROOT, "%.5f,%.5f ±%.0f m", it.latitude, it.longitude, it.accuracy) } ?: "none", String.format(Locale.ROOT, "%.5f,%.5f ±%.0f m", at.lat, at.lon, NETWORK_ACCURACY_M))
-            report.check("app", "it is current, not old ($what)", !m.positionStale.value, m.positionStale.value, "false")
-            val said = Device.find(By.textStartsWith("About here"), 15_000)?.text
-            report.check("ui", "the message says how rough it is ($what)", said?.contains("±150 m") == true, said ?: "no message", "\"About here (±150 m) from the network. …\"")
-            if (!shown) throw StepFailed("the network's position was not shown within 30 s of the tap")
-            // The app has moved the map there itself (location/NetworkFix.Focus, zoom 15 for ±150 m): read and
-            // photograph that while the message is still up; only if the circle is not drawn there in 10 s is
-            // the camera put on it by the test.
-            var ring = Ring(0, 0, 0f)
-            val circle = { ring = ringAt(f, at, NETWORK_ACCURACY_M.toDouble()); ring.inside > 0 && ring.beyond == 0 }
-            val drawn = Device.waitFor(10_000, 250, circle) || run {
-                placeCamera(at, NETWORK_ZOOM)
-                Device.waitFor(30_000, 500, circle)
-            }
-            report.check(
-                "ui", "the accuracy circle is drawn, ±150 m wide ($what)", drawn, "hit at 0.85 r: ${ring.inside}, at 1.25 r: ${ring.beyond}", "hit inside, none beyond",
-                String.format(Locale.ROOT, "rendered %s features, r = %.0f px", org.orbitmaps.app.map.OrbitStyle.PUCK_ACCURACY, ring.radiusPx),
-            )
-            val live = StaleDotCheck.readUntil(f, at) { it.live }
-            report.check("ui", "the dot is the live blue one ($what)", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
-            val still = Device.find(By.textStartsWith("About here"), 500) != null
-            report.metric("network_message_in_frame_$what", still)
-            s.screenshot(shot, "After the tap: the network's rough position as the live dot with its ±150 m circle, $what map${if (still) ", with the message: $said" else " (the message had gone)"}")
+        val loc = m.location.value
+        report.check("app", "the network's position is shown ($what)", shown, loc?.let { String.format(Locale.ROOT, "%.5f,%.5f ±%.0f m", it.latitude, it.longitude, it.accuracy) } ?: "none", String.format(Locale.ROOT, "%.5f,%.5f ±%.0f m", at.lat, at.lon, NETWORK_ACCURACY_M))
+        report.check("app", "it is current, not old ($what)", !m.positionStale.value, m.positionStale.value, "false")
+        val label = Device.find(By.textStartsWith("Rough position"), 15_000)?.text
+        val searching = Device.find(By.textContains(NoGpsText.ROUGH_SUB), 2_000) != null
+        report.check("ui", "the bar says how rough it is ($what)", label?.contains("±150 m") == true && searching, "${label ?: "no label"}${if (searching) " / " + NoGpsText.ROUGH_SUB else ""}", "\"${NoGpsText.rough("150 m")}\" / \"${NoGpsText.ROUGH_SUB}\"")
+        if (!shown) throw StepFailed("the network's position was not shown within 30 s")
+        // The app has moved the map there itself (location/NetworkFix.Focus, zoom 15 for ±150 m): read and
+        // photograph that; only if the circle is not drawn there in 10 s is the camera put on it by the test.
+        var ring = Ring(0, 0, 0f)
+        val circle = { ring = ringAt(f, at, NETWORK_ACCURACY_M.toDouble()); ring.inside > 0 && ring.beyond == 0 }
+        val drawn = Device.waitFor(10_000, 250, circle) || run {
+            placeCamera(at, NETWORK_ZOOM)
+            Device.waitFor(30_000, 500, circle)
         }
+        report.check(
+            "ui", "the accuracy circle is drawn, ±150 m wide ($what)", drawn, "hit at 0.85 r: ${ring.inside}, at 1.25 r: ${ring.beyond}", "hit inside, none beyond",
+            String.format(Locale.ROOT, "rendered %s features, r = %.0f px", org.orbitmaps.app.map.OrbitStyle.PUCK_ACCURACY, ring.radiusPx),
+        )
+        val live = StaleDotCheck.readUntil(f, at) { it.live }
+        report.check("ui", "the dot is the live blue one ($what)", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
+        s.screenshot(shot, "The network's rough position as the live dot with its ±150 m circle, $what map; the bar: ${label ?: "no label"}")
     }
 
     /** Hits on the accuracy circle's layer at 0.85 and 1.25 of [accuracyM]'s radius east of [at], and that radius on screen (px). */

@@ -105,6 +105,12 @@ data class OrbitSettings(
     val updatesUrl: String = DEFAULT_UPDATES_URL,
     /** Open short map links without asking first (never in Private mode); off = ask each time. */
     val alwaysOpenShortLinks: Boolean = false,
+    /**
+     * While the GPS has no fix on the browse map, ask the phone's network location (Wi-Fi and cell
+     * towers) by itself, at most once a minute (location/NetworkAuto); never in [privateMode]. Off by
+     * default: the "No GPS yet" bar's Always turns it on.
+     */
+    val networkWhenNoGps: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -204,6 +210,7 @@ class SettingsStore(context: Context) {
             .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
             .putString(K_UPDATES, next.updatesUrl)
             .putBoolean(K_SHORT_LINKS, next.alwaysOpenShortLinks)
+            .putBoolean(K_NETWORK_NO_GPS, next.networkWhenNoGps)
             .apply()
         state.value = next
     }
@@ -246,6 +253,7 @@ class SettingsStore(context: Context) {
             checkUpdates = checkUpdates,
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(savedFeed, channel),
             alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
+            networkWhenNoGps = prefs.getBoolean(K_NETWORK_NO_GPS, d.networkWhenNoGps),
         )
     }
 
@@ -309,5 +317,6 @@ class SettingsStore(context: Context) {
         const val K_AUTO_ROUTING = "online_routing_automatic"
         const val K_UPDATES = "updates_url"
         const val K_SHORT_LINKS = "always_open_short_links"
+        const val K_NETWORK_NO_GPS = "network_when_no_gps"
     }
 }
