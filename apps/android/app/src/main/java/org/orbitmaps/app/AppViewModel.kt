@@ -375,6 +375,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The browse map's position is old (no fix for a minute or more, as indoors): the dot is drawn grey. */
     val positionStale: StateFlow<Boolean> = shownFix.stale
+
+    /** Whether the phone's location (GPS) is on, as last seen ([refreshGpsEnabled] reads it now): the No GPS bar's status line. */
+    val gpsEnabled: StateFlow<Boolean> get() = gps.enabled
+
+    fun refreshGpsEnabled() {
+        gps.refreshEnabled()
+    }
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
@@ -715,9 +722,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Ferrostar completed a leg at a stop and stopped guiding: the trip as counted from there, until a route on starts (stops/LegEnd). */
     private var legEndTrip: TripStops? = null
     private var browseJob: Job? = null
-    private var browseInterval = 0L
-    /** The browse stream takes every GPS fix, not only those a few metres apart: while the shown position is old. */
-    private var browseEveryFix = false
+    /** The browse GPS request's interval; a change is applied to the running request in place (location/BrowseRequest). */
+    private val browseIntervals = MutableStateFlow(GpsLocationProvider.BROWSE_INTERVAL_MS)
+    /** Browse fixes within a few metres of the last, skipped while a current GPS fix is shown (location/SameSpot). */
+    private val browseSameSpot = org.orbitmaps.app.location.SameSpot()
     private var searchJob: Job? = null
     /** A query opened from a link or shared text: offline only, online search offered (search/LinkQuery). */
     private val linkQuery = org.orbitmaps.app.search.LinkQuery()
@@ -951,8 +959,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { updateBrowseLocation() }
         }
-        // While the shown position is old the browse stream takes every GPS fix, not only those a few metres apart.
-        viewModelScope.launch { positionStale.collect { updateBrowseLocation() } }
         // A recording keeps going with the screen off: its own location foreground service while it
         // captures, unless guidance's service already runs (tracks/RecordingKeepAlive). Re-checked when
         // Orbit comes back on screen, in case Android refused to start it from the background.
@@ -1161,13 +1167,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         networkAuto.watch(_screen.value == Screen.MAP)
         val saver = store.value.batterySaver || _powerSave.value
         val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
-        // While the shown position is old, the first GPS fix must come through even where the phone was.
-        val everyFix = positionStale.value
-        if (browseJob?.isActive == true && browseInterval == interval && browseEveryFix == everyFix) return
+        // One GPS request while browsing: kept as it is when the position turns old or current, a new
+        // interval changed in place, never dropped and asked for again (location/BrowseRequest).
+        when (org.orbitmaps.app.location.BrowseRequest.change(browseJob?.isActive == true, browseIntervals.value, interval)) {
+            org.orbitmaps.app.location.BrowseRequest.Change.KEEP -> return
+            org.orbitmaps.app.location.BrowseRequest.Change.RETUNE -> {
+                browseIntervals.value = interval
+                return
+            }
+            org.orbitmaps.app.location.BrowseRequest.Change.START -> Unit
+        }
         browseJob?.cancel()
-        browseInterval = interval
-        browseEveryFix = everyFix
+        browseIntervals.value = interval
         browsePositioner.reset()
+        browseSameSpot.reset()
         browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
@@ -1179,10 +1192,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shownFix.watch(true)
             // Fixes other apps or the system obtain anyway (passive: it only listens, nothing is started
             // or sent), for indoors where the GPS sees no sky; they never replace a current GPS fix.
-            launch { gps.passiveUpdates(interval).collect(::offerKnownFix) }
-            gps.locationUpdates(interval, everyFix).collect { loc ->
+            launch { gps.passiveUpdates(browseIntervals).collect(::offerKnownFix) }
+            gps.browseUpdates(browseIntervals).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                // Within a few metres of the last while a current GPS fix is shown: it only says the position is
+                // still current (the dot stays live), with no positioning work (location/SameSpot).
+                val shownIsCurrentGps = _location.value != null && shownFix.newest?.live == true && !shownFix.isOld()
+                if (!browseSameSpot.pass(LngLat(loc.longitude, loc.latitude), shownIsCurrentGps)) {
+                    shownFix.note(stampOf(loc, live = true))
+                    return@collect
+                }
+                // The first fix a kilometre or more from an old position (off a flight) starts the positioning
+                // afresh there, as a passive or cached one does (PositionAge.restartsPositioning); the GPS request stays.
+                if (shownFix.isOld()) {
+                    val shown = _location.value?.let { LngLat(it.longitude, it.latitude) }
+                    if (org.orbitmaps.app.location.PositionAge.restartsPositioning(shown?.let { org.orbitmaps.app.geo.haversine(it, LngLat(loc.longitude, loc.latitude)) })) browsePositioner.reset()
+                }
                 noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
                 shownFix.note(stampOf(loc, live = true))
                 browseTracking = true
