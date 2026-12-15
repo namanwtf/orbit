@@ -11,9 +11,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * nobody looks ([watch] off: navigating, a free drive, the app in the background).
  *
  * When the check comes due, [onDue] runs first: the view model reads the fixes the phone already
- * has (GpsLocationProvider.lastKnown). The browse stream skips fixes that moved less than a few
- * metres, so standing still with a good signal no fix arrives for minutes, while the GPS's own
- * last-known fix stays current; that read keeps the dot live then.
+ * has (GpsLocationProvider.lastKnown), once, at the moment the position would turn old: another
+ * app's newer fix keeps the dot live then. Standing still with a good signal the browse stream's
+ * fixes a few metres from the last are noted here too (location/SameSpot), so the check does not
+ * come due at all. Turning old or current never changes the GPS request (location/BrowseRequest).
  *
  * [schedule] runs its action after a delay (ms) and returns a function that cancels it; [now] is
  * the wall clock (fix times are UTC). [onChange] hears the newest fix and whether it is old after

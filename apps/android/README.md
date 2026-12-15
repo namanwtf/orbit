@@ -1533,7 +1533,12 @@ installer store it there later. Without timetables the sheet says
 GPS only (`LocationManager`, no Play Services fused provider; while browsing
 it also listens, at no cost, to fixes other apps obtained, and greys the dot
 when the position is a minute old or more: see docs/architecture.md,
-Positioning). While the browse map has no GPS fix (an old position or none, once the GPS has
+Positioning). Browsing keeps one GPS request for as long as the map wants the position: it is
+never dropped and asked for again when the dot turns grey or current, or when a passive, cached or
+network position is shown, so the GPS keeps searching without a restart (`location/BrowseRequest`);
+battery saver changes its interval in place. Fixes within 5 m of the last are skipped in the app
+while a current GPS fix is shown (`location/SameSpot`), not by a distance filter on the request.
+While the browse map has no GPS fix (an old position or none, once the GPS has
 searched 20 s on the map; at once when you tap Show my position), a slim bar beside Show my position says
 **No GPS yet** with the old position's age (`ui/NoGpsBar`, `location/NetworkAuto`), and offers
 **Once** and **Always**. Once is one request to the phone's network location
@@ -1552,7 +1557,10 @@ live dot with a circle as wide as its accuracy (`map/MapPuck.ring`, ≥ 30 m, th
 it. A tap moves the map there; a position Orbit asks for by itself only the first time in a stretch
 without GPS, and only when the map was not moved since. × hides the bar until the next old position.
 Without a network location (some phones have none) the bar is not shown and the old position is said
-as before; switched off, Once says so. With a small
+as before; switched off, Once says so. The (i), and a tap on the rough-position label, show a GPS
+status line to screenshot: "GPS: searching 3 min · no GPS fix since Orbit opened · 9 satellites
+seen, 0 used · strongest 22 dB-Hz" (`location/GpsStatusLine`; the satellite status is listened to
+only while the line is on screen, with no GPS request of its own), or "switched off on the phone". With a small
 pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
 unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
 low-accuracy urban fixes, a road driven twice):
@@ -1764,7 +1772,8 @@ Screen-reader first, details and the TalkBack test script in
   only redraws itself (no recomposition per frame).
 - Keep-screen-on only while guiding, not on the arrival card (the phone's own
   timeout applies there). GPS stops when the app is not visible
-  unless you are navigating; browsing uses a 5 m distance filter.
+  unless you are navigating or recording; browsing keeps one GPS request and skips fixes within
+  5 m of the last in the app (`location/SameSpot`).
 - Standing still (a red light, a queue), the stationary deadband holds the car:
   no camera move and no map redraw per fix. No extra sensors run while
   navigating normally; the rotation-vector sensor runs only off the route at

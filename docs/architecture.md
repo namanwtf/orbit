@@ -458,17 +458,28 @@ moped access are in every pack. Details and the checked routes per mode:
 GPS only: `location/GpsLocationProvider` uses `LocationManager`'s GPS
 provider (no Play Services fused location, never the network provider on its
 own). The
-rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing with a
-5 m distance filter (10 s in battery saver), nothing in the background
-unless navigating. While browsing, the app also listens to the passive
+rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing
+(10 s in battery saver), nothing in the background unless navigating or
+recording. Browsing keeps ONE GPS request (and one passive listener) for the
+whole time it wants the position (`location/BrowseRequest`: started when
+browsing starts, kept as it is when the position turns old or current or a
+passive, cached or network fix is shown, its interval changed in place by
+registering the same listener again, which the platform replaces in one step;
+`GpsLocationProvider.browseUpdates`). The request has no distance filter: the
+browse stream skips fixes within 5 m of the last itself while a current GPS
+fix is shown (`location/SameSpot`), and such a fix only renews the position's
+age. Only a real start of browsing resets the positioner and reads the
+last-known cache. Orbit's GPS requests and the last fix are counted in memory
+(`location/GpsRequests`) for the No GPS bar's status line and the emulator test. While browsing, the app also listens to the passive
 provider: fixes other apps or the system obtained anyway (a maps app's fix
 indoors) reach the map without Orbit starting a scan, waking a radio or
 sending anything; such a fix, like the last-known cache, never replaces a
 newer or current GPS fix (`location/PositionAge.prefer`). A position with no
 fix for a minute is drawn as an old one, a grey dot without direction
 (`location/StaleWatch`, one check scheduled when it would turn old, no
-ticking timer); while it is old the browse request drops its distance
-filter so the first GPS fix comes through even where the phone was.
+ticking timer); while it is old every GPS fix goes on to the positioning,
+so the first one comes through even where the phone was, without the request
+changing.
 The one exception is the phone's network location while the browse map has
 no GPS fix (`location/NetworkAuto`, pure; `location/NetworkAutoWatch` keeps
 its state). Once the GPS has searched 20 s on the map without a current fix
@@ -493,7 +504,12 @@ browse positioner there (so the deadband never holds it at the old spot), and
 is drawn as the live dot with an accuracy circle (`orbit-puck-accuracy`, a
 circle layer on the puck source whose radius doubles per zoom level, for any
 browse position 30 m rough or rougher), while the bar becomes a quiet label
-("Rough position ±150 m · network", "GPS still searching"). A tap moves the
+("Rough position ±150 m · network", "GPS still searching"). The bar's (i), and
+a tap on that label, show what the GPS is doing (`location/GpsStatusLine`): how
+long Orbit's request has searched since it started or since the last fix, when
+a GPS fix last reached Orbit (or none since it opened), satellites seen and used
+and the strongest signal from `GnssStatus` (`location/SatelliteFeed`, listened
+to only while that line is on screen), or that the phone's location is off. A tap moves the
 map there; a position asked for by itself does only for the first one of a
 stretch without GPS and only when the map was not dragged since
 (`NetworkAuto.focuses`). It turns grey a minute later like any fix; the first

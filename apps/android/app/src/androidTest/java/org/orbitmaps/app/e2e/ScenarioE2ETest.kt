@@ -45,6 +45,7 @@ import org.orbitmaps.app.features.RoadFeature
 import org.orbitmaps.app.features.RoadStretch
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.location.GpsRequests
 import org.orbitmaps.app.ui.NoGpsText
 import org.orbitmaps.app.geo.pointAlong
 import org.orbitmaps.app.geo.projectOnLine
@@ -1776,6 +1777,7 @@ class ScenarioE2ETest {
             val live = StaleDotCheck.readUntil(f, here) { it.live }
             report.check("app", "the dot is current while fixes come", !m.positionStale.value, m.positionStale.value, "false")
             report.check("ui", "the live dot is blue on screen", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
+            gpsFrom = GpsRequests.counts()
             here
         }
         report.step("GPS goes quiet") {
@@ -1811,6 +1813,7 @@ class ScenarioE2ETest {
             val live = StaleDotCheck.readUntil(f, at) { it.live }
             report.check("ui", "the dot is blue again on screen", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
             s.screenshot("dot-live-again", "Fixes again: the dot is current and blue")
+            gpsHeldAllAlong("current → old → current")
         }
     }
 
@@ -1849,6 +1852,7 @@ class ScenarioE2ETest {
             if (!Device.waitFor(30_000, 250) { m.location.value != null }) throw StepFailed("no GPS position within 30 s from the fed GPS")
             // Indoors: no GPS fix from now on, until the last step.
             gps!!.silence()
+            gpsFrom = GpsRequests.counts()
         }
         report.step("network location on the phone") {
             val n = MockNetworkLocation(Device.instrumentation.targetContext)
@@ -1866,6 +1870,7 @@ class ScenarioE2ETest {
             val bar = Device.find(By.textStartsWith(NoGpsText.TITLE), 2_000) != null
             report.check("ui", "no network bar in Private mode", !bar, bar, "false")
             report.check("app", "nothing asked of the network in Private mode", net!!.sent.get() == 0 && m.networkAuto.autoAsks.value == 0, "${net!!.sent.get()} fixes, ${m.networkAuto.autoAsks.value} requests", "0, 0")
+            gpsRequestRegistered("the dot old")
             s.screenshot("private-message", "Private mode: the old position is said as before, and no network bar: ${said ?: "no message"}")
         }
         report.step("bar by day") {
@@ -1883,7 +1888,13 @@ class ScenarioE2ETest {
             s.click(By.textStartsWith(NoGpsText.TITLE), "the bar's (i)")
             val note = Device.find(By.textContains("Orbit sends nothing"), 5_000)?.text
             report.check("ui", "the (i) opens the note that says who goes online", note?.contains(org.orbitmaps.app.location.NetworkFix.NOTE) == true, note ?: "no note", "\"…${org.orbitmaps.app.location.NetworkFix.NOTE}…\"")
-            s.screenshot("bar-note-day", "The bar's (i) open: ${note ?: "no note"}")
+            // What the GPS is doing (location/GpsStatusLine): searching since the last fix, more than a minute by
+            // now (the dot turned old meanwhile and the search time went on through it).
+            val status = Device.find(By.textStartsWith(GPS_STATUS_START), 5_000)?.text
+            val searching = status != null && status.startsWith("$GPS_STATUS_START searching") && !status.contains("under 1 min") && status.contains("last GPS fix")
+            report.check("ui", "the note says what the GPS is doing", searching, status ?: "no status line", "\"$GPS_STATUS_START searching N min · last GPS fix … · …\"", "location/GpsStatusLine")
+            s.screenshot("bar-note-day", "The bar's (i) open: ${status ?: "no status line"} | ${note ?: "no note"}")
+            s.screenshot("gps-status-day", "The GPS status line in the No GPS bar's note, day map: ${status ?: "no status line"}")
             s.click(By.textStartsWith(NoGpsText.TITLE), "the bar's (i) again")
             if (once == null) throw StepFailed("no \"${NoGpsText.ONCE}\" on the bar")
         }
@@ -1894,6 +1905,7 @@ class ScenarioE2ETest {
             // The network answers only now, to the app's one request.
             net!!.answer(netAt, NETWORK_ACCURACY_M)
             networkShown(m, f, netAt, "day", "approx-day")
+            gpsRequestRegistered("a network position shown")
         }
         report.step("night, the dot old again") {
             // No more network fixes (the passive listener kept the dot fresh on them): a minute and it is old.
@@ -1953,6 +1965,7 @@ class ScenarioE2ETest {
             val moved = (m.networkFocus.value?.serial ?: 0) != focus
             report.check("app", "the map is not re-centred on a position by itself", !moved, if (moved) "moved" else "stayed", "stayed", "location/NetworkAuto.focuses: only the first of a stretch, Always's was the tap's")
             s.screenshot("auto-night", "A minute on, no GPS, no tap: Orbit asked the network by itself and shows its rough position; the bar is the label: ${label ?: "no label"}")
+            gpsRequestRegistered("Always: a network position by itself")
             if (!shown) throw StepFailed("the position asked by itself was not shown within 30 s")
         }
         report.step("GPS back: the bar goes") {
@@ -1962,7 +1975,40 @@ class ScenarioE2ETest {
             val gone = Device.waitFor(10_000, 250) { Device.find(By.textStartsWith("Rough position"), 0) == null && Device.find(By.textStartsWith(NoGpsText.TITLE), 0) == null }
             report.check("ui", "the bar is gone with the GPS fix", gone, gone, "true")
             s.screenshot("gps-back", "GPS again: the bar has gone")
+            gpsHeldAllAlong("old → network → old → network by itself → GPS")
         }
+    }
+
+    /** Orbit's GPS requests when the sequence began ([gpsHeldAllAlong]). */
+    private var gpsFrom: GpsRequests.Counts? = null
+
+    /**
+     * The browse map's one GPS request held all along since [gpsFrom] (location/BrowseRequest): no request
+     * registered anew, none removed, never a moment without one, through the position turning old and
+     * current again. Counted by the app itself (location/GpsRequests: the test runs in the app's process).
+     */
+    private fun gpsHeldAllAlong(what: String) {
+        val from = gpsFrom ?: throw StepFailed("no GPS request count at the start")
+        val now = GpsRequests.counts()
+        val change = "registered +${now.starts - from.starts}, removed +${now.removals - from.removals}, without any +${now.stops - from.stops}, changed in place +${now.retunes - from.retunes}; held now ${now.active}"
+        report.metric("gps_requests_$name", change)
+        val held = now.starts == from.starts && now.removals == from.removals && now.stops == from.stops && now.active >= 1 && now.activeSinceMs == from.activeSinceMs
+        report.check(
+            "battery", "one GPS request all along, never dropped or asked for again ($what)", held, change,
+            "+0 registered, +0 removed, held since the start", "location/GpsRequests (before this fix: a new request each time the dot turned old or current)",
+        )
+        if (!held) throw StepFailed("the GPS request was dropped or asked for again: $change")
+    }
+
+    /** The app's GPS request as the system holds it now ([SystemState.locationIntervalsMs]): the browse map's 5 s (10 s in battery saver). */
+    private fun gpsRequestRegistered(what: String) {
+        val dump = Device.sh("dumpsys location")
+        val intervals = SystemState.locationIntervalsMs(dump, pkg)
+        report.check(
+            "battery", "the browse GPS request is registered ($what)", intervals.any { it in 5_000L..10_000L },
+            intervals.joinToString(", ") { "$it ms" }.ifEmpty { "no request read" }, "a 5 s request (10 s in battery saver)",
+            "dumpsys location, the app's requests: " + SystemState.currentRequestLines(dump, pkg).joinToString(" | ").take(1_500),
+        )
     }
 
     /** The bar's × (its right end) left of the map buttons, not under them ([NoGpsBar] beside "Show my position"). */
@@ -2415,6 +2461,9 @@ class ScenarioE2ETest {
 
         /** How long the stale position test waits for the dot to turn old after the last fix: a minute (PositionAge) and some. */
         const val STALE_WAIT_MS = 100_000L
+
+        /** How the No GPS bar's GPS status line starts (location/GpsStatusLine). */
+        const val GPS_STATUS_START = "GPS:"
 
         /** The start of what "Show my position" says on an old position (location/LocateFeedback.stale). */
         const val STALE_MESSAGE_START = "Showing where you were"

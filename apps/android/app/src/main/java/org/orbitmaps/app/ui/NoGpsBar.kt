@@ -1,5 +1,6 @@
 package org.orbitmaps.app.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,7 +47,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.location.GpsRequests
+import org.orbitmaps.app.location.GpsStatusLine
 import org.orbitmaps.app.location.NetworkFix
 import org.orbitmaps.app.location.NoGpsBar
 import org.orbitmaps.app.settings.OrbitSettings
@@ -69,6 +73,10 @@ object NoGpsText {
     const val SHOW_NOTE = "Show what Once and Always do"
     const val HIDE_NOTE = "Hide the note"
     const val CLOSE = "Hide the No GPS bar"
+
+    /** A tap on the rough-position label shows or hides the GPS status line (location/GpsStatusLine). */
+    const val SHOW_STATUS = "Show what the GPS is doing"
+    const val HIDE_STATUS = "Hide what the GPS is doing"
 
     /** What the waiting-for-GPS message said, now behind the (i). */
     const val WAITING = "Waiting for GPS: indoors or on a train it may take a while; near a window or outside it is quicker."
@@ -145,13 +153,21 @@ fun NoGpsBarHost(vm: AppViewModel, modifier: Modifier = Modifier) {
                 onOnce = vm::useNetworkFix,
                 onAlways = vm::useNetworkAlways,
                 onClose = vm.networkAuto::dismiss,
+                status = { GpsStatusText(vm) },
             )
         }
     }
 }
 
 @Composable
-private fun NoGpsBarContent(bar: NoGpsBar, accuracyText: (Float) -> String, onOnce: () -> Unit, onAlways: () -> Unit, onClose: () -> Unit) {
+private fun NoGpsBarContent(
+    bar: NoGpsBar,
+    accuracyText: (Float) -> String,
+    onOnce: () -> Unit,
+    onAlways: () -> Unit,
+    onClose: () -> Unit,
+    status: @Composable () -> Unit,
+) {
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(26.dp)
     var noteOpen by rememberSaveable { mutableStateOf(false) }
@@ -159,19 +175,23 @@ private fun NoGpsBarContent(bar: NoGpsBar, accuracyText: (Float) -> String, onOn
     Frosted(Modifier.fillMaxWidth(), shape, tint = c.glassSolid.copy(alpha = maxOf(c.glassSolid.alpha, 0.97f))) {
         Column(Modifier.fillMaxWidth()) {
             if (bar is NoGpsBar.Rough) {
+                // A tap shows what the GPS is doing under the label (the same line as in the note).
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .clickable(role = Role.Button, onClickLabel = if (noteOpen) NoGpsText.HIDE_STATUS else NoGpsText.SHOW_STATUS) { noteOpen = !noteOpen }
                         .heightIn(min = 52.dp)
-                        .padding(horizontal = 18.dp, vertical = 8.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(NoGpsText.rough(bar.accuracyM?.let(accuracyText)), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(NoGpsText.ROUGH_SUB, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                        Text(NoGpsText.rough(bar.accuracyM?.let(accuracyText)), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(NoGpsText.ROUGH_SUB, color = c.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (noteOpen) Box(Modifier.padding(top = 4.dp)) { status() }
                 }
             } else {
-                NoGpsRow(bar, noteOpen, onNote = { noteOpen = !noteOpen }, onOnce, onAlways, onClose)
+                NoGpsRow(bar, noteOpen, onNote = { noteOpen = !noteOpen }, onOnce, onAlways, onClose, status)
             }
         }
     }
@@ -179,11 +199,21 @@ private fun NoGpsBarContent(bar: NoGpsBar, accuracyText: (Float) -> String, onOn
 
 /** The bar while there is no network position: the grey dot, "No GPS yet" and its age with the (i), Once and Always, ×; the note above when open. */
 @Composable
-private fun NoGpsRow(bar: NoGpsBar, noteOpen: Boolean, onNote: () -> Unit, onOnce: () -> Unit, onAlways: () -> Unit, onClose: () -> Unit) {
+private fun NoGpsRow(
+    bar: NoGpsBar,
+    noteOpen: Boolean,
+    onNote: () -> Unit,
+    onOnce: () -> Unit,
+    onAlways: () -> Unit,
+    onClose: () -> Unit,
+    status: @Composable () -> Unit,
+) {
     val c = LocalOrbitColors.current
     Column(Modifier.fillMaxWidth()) {
         if (noteOpen) {
-            Text(NoGpsText.NOTE, color = c.muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            // What the GPS is doing first (location/GpsStatusLine), then why there is no position and what Once and Always do.
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) { status() }
+            Text(NoGpsText.NOTE, color = c.muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp))
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             // The old-position dot's grey: no GPS.
@@ -230,6 +260,35 @@ private fun NoGpsRow(bar: NoGpsBar, noteOpen: Boolean, onNote: () -> Unit, onOnc
             ) { GlyphIcon(Glyph.CLOSE, c.muted, 16.dp) }
         }
     }
+}
+
+/**
+ * The GPS status line (location/GpsStatusLine): "GPS: searching 3 min · no GPS fix since Orbit opened ·
+ * 9 satellites seen, 0 used · strongest 22 dB-Hz". The satellite status (location/SatelliteFeed) is
+ * listened to only while this is on screen and Orbit is started; it adds no GPS request. The words are
+ * read again with each satellite status and at the next whole minute, no timer that ticks.
+ */
+@Composable
+private fun GpsStatusText(vm: AppViewModel) {
+    val c = LocalOrbitColors.current
+    val feed = vm.satellites
+    val snapshot by remember(feed) { feed.details() }.collectAsStateWithLifecycle(initialValue = remember(feed) { feed.latest() })
+    val on by vm.gpsEnabled.collectAsStateWithLifecycle()
+    val now by remember(vm) {
+        flow {
+            while (true) {
+                vm.refreshGpsEnabled()
+                val t = SystemClock.elapsedRealtime()
+                emit(t)
+                val counts = GpsRequests.counts()
+                delay(GpsStatusLine.msUntilNextChange(counts.activeSinceMs, counts.lastFixAtMs, t) ?: 60_000L)
+            }
+        }
+    }.collectAsStateWithLifecycle(initialValue = SystemClock.elapsedRealtime())
+    // Read with each satellite status and each minute: the request's start and the last fix live outside Compose.
+    val counts = remember(now, snapshot, on) { GpsRequests.counts() }
+    val line = GpsStatusLine.text(on, counts.activeSinceMs, counts.lastFixAtMs, snapshot?.let(GpsStatusLine::sky), SystemClock.elapsedRealtime())
+    Text(line, color = c.text, fontSize = 12.sp, lineHeight = 16.sp)
 }
 
 /** How old a position taken at [sinceMs] (UTC) is, read again at each whole minute while shown: no ticking timer. */

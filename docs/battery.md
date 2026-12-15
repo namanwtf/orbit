@@ -151,9 +151,9 @@ never draw them, so a region edge does not double the extrusion work.
 | Navigating by car, two-wheeler or bike | 1 s (every fix; Ferrostar needs them for step advance and off-route detection) |
 | Navigating on foot | **2 s** (`TravelMode.navigationFixIntervalMs`); GPS-outage bridging starts after 4.5 s without a fix instead of 2.5 s, so a late walking fix is not estimated |
 | Simulation | No GPS fixes are needed; Ferrostar's simulator sets the pace |
-| Browsing | 5 s with a 5 m distance filter (10 s in battery saver) |
+| Browsing | 5 s (10 s in battery saver), **one request for the whole time** the map wants the position: never dropped and asked for again when the dot turns grey or current, or when a passive, cached or network position is shown (`location/BrowseRequest`); battery saver changes the interval of the running request in place, with no moment without it. Fixes within 5 m of the last are skipped in the app before any positioning work while a current GPS fix is shown (`location/SameSpot`), instead of a distance filter on the request, so the request never has to change for the first fix at the same spot |
 | Settings and Offline regions (not navigating) | **Off** once a position is known (Offline regions orders "Near you" by it, to about 1 km); on while a track is recording (not for a stopped or restored one waiting to be saved; `GpsLocationProvider.browseWanted`) |
-| Recording a track, app not visible (screen off), not navigating | The browsing stream goes on: 5 s with a 5 m distance filter (10 s in battery saver), nothing faster; standing still produces no fixes. It stops as soon as the recording stops |
+| Recording a track, app not visible (screen off), not navigating | The browsing stream goes on: 5 s (10 s in battery saver), nothing faster, fixes within 5 m of the last skipped in the app; standing still no fix reaches the positioning or the track. It stops as soon as the recording stops |
 | App not visible, not navigating and not recording | **Off** — no location updates at all |
 | Car screen (Android Auto), no trip | 3 s; fixes within 5 m of the last one are not passed to the car map (`car/CarBrowseFixes`). **Off** while guidance runs (the trip's own stream moves the map) and on again when it ends |
 
@@ -169,10 +169,33 @@ Private mode), each request a single `getCurrentLocation` that ends with the
 first position or after 15 s. No wakelock, no alarm, no listener left
 registered. The network provider uses no GNSS and little power (a Wi-Fi scan
 the phone often has cached, and the cell it is already on); with the GPS
-searching anyway, one such request a minute adds little. The GNSS status callback (satellite status,
+searching anyway, one such request a minute adds little.
+
+Why one browse request and no distance filter on it: before this, the browse
+request was removed and registered again each time the dot turned grey (no
+fix for a minute) or current again (a GPS, passive, cached or network fix),
+and on each start of the browse stream. With a passive or network position
+arriving about once a minute while the GPS searched (a station, an airport,
+Always on), that was two new requests a minute (52 in 30 minutes in the unit
+test's replay, `BrowseRequestTest`; now 1). Each time, Orbit's request was
+removed before the new one was added: with no other app using the GPS,
+Android stops the GPS engine and starts it again, a fresh search that after a
+long journey needs minutes of uninterrupted tracking to get the first fix, and
+each registration is one more location request on the phone's battery record.
+The distance filter is applied in the system, after the phone has woken for
+the fix, so handing every fix to Orbit costs one callback every 5 s, and the
+same-spot fix only renews the position's age (`StaleWatch.note`); a GNSS
+restart costs far more. The time since the request started, the last fix and
+the satellite status are on the **No GPS yet** bar's (i) ("GPS: searching 3
+min · no GPS fix since Orbit opened · 9 satellites seen, 0 used · strongest
+22 dB-Hz", `location/GpsStatusLine`, counts in memory in `location/GpsRequests`).
+
+The GNSS status callback (satellite status,
 no positioning work of its own) is registered only while the navigation
 screen is shown on a real drive (`location/SatelliteFeed`). Not in simulation,
-not in the mini-map window, not with the screen off or in the background. With
+not in the mini-map window, not with the screen off or in the background, and
+while the No GPS bar's GPS status line is on screen (its (i) open, or a tap on
+the rough-position label), only while Orbit is started; it adds no GPS request. With
 the satellite panel closed it only counts the satellites in the fix for the
 turn card's chip: nothing is built per satellite, and the chip (and, from
 Android 11, the main thread) hears of it only when the count changes. The
