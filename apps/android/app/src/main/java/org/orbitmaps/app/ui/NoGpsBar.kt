@@ -122,7 +122,7 @@ object NoGpsText {
  * (location/NetworkAuto): "No GPS yet" with the position's age, **Once** (one network position, as the
  * old "Use Wi-Fi & mobile network") and **Always** (the setting on), an (i) that opens the note above
  * the row, and × (hidden until the next old position). While a network position is shown it is a
- * quiet label: "Rough position ±150 m · network", "GPS still searching". Frosted like the map's chips,
+ * quiet label: "Rough position ±150 m · network", "GPS still searching". A solid panel like the trip bar,
  * day and night; a polite live region, so TalkBack reads each change once.
  */
 @Composable
@@ -155,7 +155,8 @@ private fun NoGpsBarContent(bar: NoGpsBar, accuracyText: (Float) -> String, onOn
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(26.dp)
     var noteOpen by rememberSaveable { mutableStateOf(false) }
-    Frosted(Modifier.fillMaxWidth(), shape, backdrop = true) {
+    // A solid fill, not glass over the map: at night busy labels under a see-through bar made its text hard to read.
+    Frosted(Modifier.fillMaxWidth(), shape) {
         Column(Modifier.fillMaxWidth()) {
             if (bar is NoGpsBar.Rough) {
                 Column(
