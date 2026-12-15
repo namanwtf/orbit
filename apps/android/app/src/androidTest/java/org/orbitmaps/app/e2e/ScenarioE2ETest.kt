@@ -1901,17 +1901,24 @@ class ScenarioE2ETest {
             val said = Device.find(By.textStartsWith("About here"), 15_000)?.text
             report.check("ui", "the message says how rough it is ($what)", said?.contains("±150 m") == true, said ?: "no message", "\"About here (±150 m) from the network. …\"")
             if (!shown) throw StepFailed("the network's position was not shown within 30 s of the tap")
-            placeCamera(at, NETWORK_ZOOM)
-            // The circle in the frame drawn: as wide on the ground as the accuracy (hit inside, not beyond).
+            // The app has moved the map there itself (location/NetworkFix.Focus, zoom 15 for ±150 m): read and
+            // photograph that while the message is still up; only if the circle is not drawn there in 10 s is
+            // the camera put on it by the test.
             var ring = Ring(0, 0, 0f)
-            val drawn = Device.waitFor(30_000, 500) { ring = ringAt(f, at, NETWORK_ACCURACY_M.toDouble()); ring.inside > 0 && ring.beyond == 0 }
+            val circle = { ring = ringAt(f, at, NETWORK_ACCURACY_M.toDouble()); ring.inside > 0 && ring.beyond == 0 }
+            val drawn = Device.waitFor(10_000, 250, circle) || run {
+                placeCamera(at, NETWORK_ZOOM)
+                Device.waitFor(30_000, 500, circle)
+            }
             report.check(
                 "ui", "the accuracy circle is drawn, ±150 m wide ($what)", drawn, "hit at 0.85 r: ${ring.inside}, at 1.25 r: ${ring.beyond}", "hit inside, none beyond",
                 String.format(Locale.ROOT, "rendered %s features, r = %.0f px", org.orbitmaps.app.map.OrbitStyle.PUCK_ACCURACY, ring.radiusPx),
             )
             val live = StaleDotCheck.readUntil(f, at) { it.live }
             report.check("ui", "the dot is the live blue one ($what)", live?.result?.live == true, live?.result?.describe() ?: "no screenshot", "≥ 60 % blue", "screen pixels at the dot's core${live?.let { "; " + it.describeWait() } ?: ""}")
-            s.screenshot(shot, "After the tap: the network's rough position as the live dot with its ±150 m circle, $what map: ${said ?: "message gone"}")
+            val still = Device.find(By.textStartsWith("About here"), 500) != null
+            report.metric("network_message_in_frame_$what", still)
+            s.screenshot(shot, "After the tap: the network's rough position as the live dot with its ±150 m circle, $what map${if (still) ", with the message: $said" else " (the message had gone)"}")
         }
     }
 
