@@ -749,6 +749,10 @@ made active with **Show on map** in Offline regions stays while its box holds
 the position, as before (in memory only: after a restart the rule applies).
 Routing does not use the active region: it picks the regions by the trip's
 points (`RoutingRegions.candidates`, then `CrossRegionRouter` across regions).
+On a cold start a link's place, or the first fix, can arrive before the
+regions on disk are first read: the newest such position is kept and its
+region becomes active as soon as they are read (`packs/FirstRead`), not at
+the next fix.
 
 ### Download helpers
 
