@@ -177,6 +177,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val messageNote by vm.messageNote.collectAsStateWithLifecycle()
+    val networkFocus by vm.networkFocus.collectAsStateWithLifecycle()
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
     val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
     val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
@@ -281,6 +283,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             speedMps = nav.speed,
             browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
             browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
+            // A rough position (the network's, a weak fix) is drawn with its accuracy circle (map/MapPuck.ring).
+            browseAccuracyM = loc?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
             // Looking around while driving keeps a car (not the blue arrow) at the shown position.
             car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
             freeDriveActive = drive.active,
@@ -501,6 +505,11 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         BordersEffect(c)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
+        // The network's position the user asked for is shown: the map goes there, its circle on screen (location/NetworkFix.Focus).
+        LaunchedEffect(c, networkFocus?.serial) {
+            val f = networkFocus ?: return@LaunchedEffect
+            if (!nav.active && !drive.active) c?.flyTo(f.at, f.zoom, ReduceMotion.cameraMs(600, still))
+        }
         LaunchedEffect(c, location, positionStale, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
@@ -944,12 +953,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val msg = message
         // The transient message chip and the download question never draw in the tiny mini-map window.
         if (msg != null && !compact) {
-            LaunchedEffect(msg) {
-                delay(3500)
+            // A message about the position may carry a button and stay longer (location/NetworkFix.Note).
+            val note = messageNote?.takeIf { it.message == msg }
+            LaunchedEffect(msg, note?.holdMs) {
+                delay(note?.holdMs ?: org.orbitmaps.app.location.NetworkFix.MESSAGE_MS)
                 vm.dismissMessage()
             }
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
-                AlertChip(msg)
+                val action = note?.action
+                if (action != null) ActionAlertChip(msg, action, note.note, onAction = vm::useNetworkFix) else AlertChip(msg)
             }
         }
 

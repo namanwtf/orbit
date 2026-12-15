@@ -427,6 +427,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** The button and the time on screen for a message about the position (location/NetworkFix.Note); only while that message shows. */
+    private val _messageNote = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Note?>(null)
+    val messageNote: StateFlow<org.orbitmaps.app.location.NetworkFix.Note?> = _messageNote.asStateFlow()
+
     private val _systemDark = MutableStateFlow(false)
     private val _now = MutableStateFlow(System.currentTimeMillis())
     private val _powerSave = MutableStateFlow(false)
@@ -1038,13 +1042,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (browseJob?.isActive != true) return
         if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
         if (shownFix.stale.value) {
-            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()) }
+            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()).also(::offerNetworkFix) }
         }
+    }
+
+    /** One position from the phone's network location, only on the user's tap (location/NetworkAsk). */
+    private val networkAsk by lazy {
+        org.orbitmaps.app.location.NetworkAsk(
+            viewModelScope,
+            org.orbitmaps.app.location.NetworkLocation(getApplication()),
+            say = { note -> _messageNote.value = note; _message.value = note.message },
+            browsing = { browseJob?.isActive == true && !_nav.value.active && !freeDrive.active },
+            show = ::showNetworkFix,
+            accuracyText = { units.value.distance(it).toString() },
+            focus = { loc ->
+                val acc = loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()
+                _networkFocus.value = org.orbitmaps.app.location.NetworkFix.Focus((_networkFocus.value?.serial ?: 0) + 1, LngLat(loc.longitude, loc.latitude), org.orbitmaps.app.location.NetworkFix.zoomFor(acc))
+            },
+        )
+    }
+
+    /** Where the map goes once the network's position the user asked for is shown (location/NetworkFix.Focus). */
+    private val _networkFocus = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Focus?>(null)
+    val networkFocus: StateFlow<org.orbitmaps.app.location.NetworkFix.Focus?> = _networkFocus.asStateFlow()
+
+    /** "Use Wi-Fi & mobile network" in the waiting-for-GPS message (location/NetworkFix). */
+    fun useNetworkFix() = networkAsk.ask()
+
+    /** The waiting-for-GPS [message] just shown gets the network button, where the phone has a network location (location/NetworkFix.offers). */
+    private fun offerNetworkFix(message: String) {
+        val browsing = browseJob?.isActive == true && !_nav.value.active && !freeDrive.active
+        val offered = !networkAsk.asking && org.orbitmaps.app.location.NetworkFix.offers(browsing, gps.hasPermission(), gps.isGpsEnabled(), networkAsk.availability())
+        _messageNote.value = if (offered) org.orbitmaps.app.location.NetworkFix.offer(message) else null
     }
 
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
     fun noPositionToShow() {
-        org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let { _message.value = it }
+        org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let {
+            _message.value = it
+            if (it == org.orbitmaps.app.location.LocateFeedback.SEARCHING) offerNetworkFix(it)
+        }
     }
 
     /** The user asked for location, it was refused and the system no longer shows the question: say where to turn it on. */
@@ -1327,6 +1364,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() {
         _message.value = null
+        _messageNote.value = null
     }
 
     // ---- Packs ---------------------------------------------------------------
@@ -3081,6 +3119,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!live) provider = org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER
         }
         maybeSwitchRegion(p.position)
+    }
+
+    /**
+     * The network's position the user asked for (location/NetworkAsk), shown on the browse map by the rule
+     * for every fix the phone already had (location/NetworkFix.outcome: never over a GPS fix less than a
+     * minute old, always over an old one). Shown, the positioning starts afresh there, so it is never held
+     * as standing still at the old spot; it is marked as not the GPS's (never recorded in a track) and drawn
+     * with its accuracy circle (map/MapPuck). The GPS stream goes on and its first fix replaces it.
+     */
+    private fun showNetworkFix(loc: Location): org.orbitmaps.app.location.NetworkFix.Outcome {
+        val stamp = stampOf(loc, live = false)
+        val outcome = org.orbitmaps.app.location.NetworkFix.outcome(shownFix.newest, stamp, System.currentTimeMillis())
+        if (outcome != org.orbitmaps.app.location.NetworkFix.Outcome.SHOW) return outcome
+        noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+        browsePositioner.reset()
+        val p = browsePositioner.update(loc.toFix())
+        shownFix.note(stamp)
+        _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy).apply {
+            provider = org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER
+        }
+        maybeSwitchRegion(p.position)
+        return outcome
     }
 
     /**

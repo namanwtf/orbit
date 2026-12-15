@@ -25,8 +25,19 @@ import org.orbitmaps.app.nav.RouteInfo
  * [stale] draws the browse dot as an old position (grey, no direction): no new
  * fix for a minute or more (location/PositionAge), as indoors where the GPS
  * sees no sky. It is still drawn where the phone last was.
+ *
+ * [accuracyM] draws a circle round the browse dot as wide as the position's accuracy ([ring]): a
+ * rough position, such as the network's the user asked for (location/NetworkFix), shows how far off
+ * it may be. Null for a precise fix and in navigation.
  */
-data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boolean, val car: Boolean = false, val stale: Boolean = false) {
+data class MapPuck(
+    val position: LngLat,
+    val bearing: Double?,
+    val dimmed: Boolean,
+    val car: Boolean = false,
+    val stale: Boolean = false,
+    val accuracyM: Double? = null,
+) {
     /** Where a drag let go of follow: the following car's spot and direction then, and the fix it was drawn for. */
     data class Hold(val position: LngLat, val bearing: Double?, val fix: Any?)
 
@@ -90,8 +101,14 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
          * Browsing: the GPS fix, pointing where it moves (a dot when standing or without a course); an
          * old position ([stale]) is the grey dot, never an arrow: an old course says nothing about now.
          */
-        fun browsing(position: LngLat, course: Double?, stale: Boolean = false): MapPuck =
-            MapPuck(position, if (stale) null else course, dimmed = false, stale = stale)
+        fun browsing(position: LngLat, course: Double?, stale: Boolean = false, accuracyM: Double? = null): MapPuck =
+            MapPuck(position, if (stale) null else course, dimmed = false, stale = stale, accuracyM = ring(accuracyM))
+
+        /** A position this rough (m) or rougher gets its accuracy circle; a good GPS fix (a few metres) only the dot. */
+        const val RING_MIN_M = 30.0
+
+        /** The accuracy circle's radius (m) for a fix of [accuracyM], or null for none ([RING_MIN_M]). */
+        fun ring(accuracyM: Double?): Double? = accuracyM?.takeIf { it.isFinite() && it >= RING_MIN_M }
 
         /**
          * The map puck for the current state, or null when the follow camera's
@@ -110,7 +127,8 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
          *    navigation; looking around, the car at the drive's shown position
          *    ([freeDrivePosition], [freeDriveHeading]) — never the browse arrow —
          *    dimmed while its GPS signal is lost ([freeDriveLost]);
-         *  - browsing (and after arrival): the GPS fix, grey while it is old ([browseStale]).
+         *  - browsing (and after arrival): the GPS fix, grey while it is old ([browseStale]), with its
+         *    accuracy circle when it is a rough one ([browseAccuracyM], [ring]).
          *
          * The map puck is withheld only while the focal car is on screen, so the
          * position is always marked by exactly one of the two — a hand-rotation
@@ -131,12 +149,13 @@ data class MapPuck(val position: LngLat, val bearing: Double?, val dimmed: Boole
             freeDriveHeading: Double? = null,
             freeDriveLost: Boolean = false,
             browseStale: Boolean = false,
+            browseAccuracyM: Double? = null,
         ): MapPuck? = when {
             navActive && following && !arrived -> null
             !navActive && freeDriveActive && following -> null
             !navActive && freeDriveActive && freeDrivePosition != null -> freeDrive(freeDrivePosition, freeDriveHeading, car, freeDriveLost)
             navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps, car)
-            else -> browsePosition?.let { browsing(it, browseCourse, browseStale) }
+            else -> browsePosition?.let { browsing(it, browseCourse, browseStale, browseAccuracyM) }
         }
     }
 }

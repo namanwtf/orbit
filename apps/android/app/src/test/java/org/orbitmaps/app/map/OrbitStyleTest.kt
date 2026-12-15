@@ -43,6 +43,8 @@ class OrbitStyleTest {
         assertTrue(order.indexOf(OrbitStyle.ROUTE_RAISED) < order.indexOf("road-label"))
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
         assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
+        // The accuracy circle sits under the dot (and under the keep-out boxes the names keep off).
+        assertTrue(order.indexOf(OrbitStyle.PUCK_ACCURACY) in 0 until order.indexOf(OrbitStyle.PUCK))
         // The whole line's speed colours are a line gradient (RouteLevels.WHOLE): line metrics, as before levels.
         assertTrue(style.getJSONObject("sources").getJSONObject(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
         // Written out so it can be checked with the MapLibre style validator.
@@ -232,5 +234,25 @@ class OrbitStyleTest {
         assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(false, setOf(Buildings.FLAT)))
         assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(true, setOf(Buildings.FLAT)))
         assertEquals(emptyMap<String, String>(), Buildings.visibility(true, emptySet()))
+    }
+
+    @Test
+    fun theAccuracyCircleGrowsWithTheMapAndLiesOnTheGround() {
+        val json = OrbitStyle.build(asset("orbit-night.json"), MapTheme.NIGHT, "pmtiles://file:///x.pmtiles", OrbitStyle.BUNDLED_GLYPHS)
+        val layers = JSONObject(json).getJSONArray("layers")
+        val ring = (0 until layers.length()).map { layers.getJSONObject(it) }.single { it.getString("id") == OrbitStyle.PUCK_ACCURACY }
+        assertEquals("circle", ring.getString("type"))
+        assertEquals(OrbitStyle.PUCK, ring.getString("source"))
+        assertEquals("""["has","${OrbitStyle.ACCURACY_PX0}"]""", ring.getJSONArray("filter").toString())
+        val paint = ring.getJSONObject("paint")
+        // Doubling per zoom level from the zoom-0 radius: exponential base 2 from 0 to 24.
+        val radius = paint.getJSONArray("circle-radius").toString()
+        assertTrue(radius, radius.startsWith("""["interpolate",["exponential",2],["zoom"],0,["get","acc0"],24,["*",["get","acc0"],16777216]"""))
+        assertEquals("map", paint.getString("circle-pitch-alignment"))
+        // Blue like the live dot, grey like the old one.
+        assertTrue(paint.getJSONArray("circle-color").toString().contains("#3B82F6"))
+        assertTrue(paint.getJSONArray("circle-color").toString().contains("#6B7280"))
+        assertEquals(null, OrbitStyle.accuracyPxAtZoom0(null, 52.0))
+        assertEquals(null, OrbitStyle.accuracyPxAtZoom0(0.0, 52.0))
     }
 }

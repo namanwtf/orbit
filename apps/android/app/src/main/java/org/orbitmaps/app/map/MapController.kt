@@ -1339,7 +1339,9 @@ class MapController(
 
         /** The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out boxes, if any. */
         internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?): String {
-            val marker = puck?.let { pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed, stale = it.stale) }
+            val marker = puck?.let {
+                pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM)
+            }
             val boxes = LabelKeepOut.features(keepOut)
             return if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes)
         }
@@ -1362,12 +1364,13 @@ class MapController(
 
         fun lineFeature(line: List<LngLat>): String = GeoJsonText.lineFeature(line)
 
-        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false): String {
+        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false, accuracyM: Double? = null): String {
             val props = buildList {
                 if (bearing != null) add(String.format(Locale.ROOT, "\"bearing\":%.1f", bearing))
                 if (kind != null) add("\"kind\":\"$kind\"")
                 if (estimated) add("\"${OrbitStyle.ESTIMATED}\":true")
                 if (stale) add("\"${OrbitStyle.STALE}\":true")
+                OrbitStyle.accuracyPxAtZoom0(accuracyM, p.lat)?.let { add(String.format(Locale.ROOT, "\"${OrbitStyle.ACCURACY_PX0}\":%.9g", it)) }
             }.joinToString(",")
             return """{"type":"Feature","properties":{$props},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
         }
