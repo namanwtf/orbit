@@ -10,7 +10,8 @@ name: Android e2e
 # several styles and the Borders setting (India view at zoom 4), and each map
 # world (Settings › Map style) at a city and a street zoom, and the 3D map
 # (the tilted city, a flyover deck driven over, a route under decks), and the
-# position drawn as an old one (grey) once the fed GPS goes quiet.
+# position drawn as an old one (grey) once the fed GPS goes quiet, and the
+# network's rough position with its accuracy circle on the user's tap.
 # One emulator boot for all of it, with ANGLE drawing the map (see "Run on the emulator").
 # Results: the job summary (one row per test), and the artifacts
 # "orbit-e2e-screenshots" and "orbit-e2e-report". See apps/android/tools/README.md.

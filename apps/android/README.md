@@ -352,8 +352,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   for points inside the region's box: driving side and inferred speed limits
   per route step, and the speed-sign style (before the mobile network, SIM and
   device locale).
-- **Location without Play Services**: `LocationManager` GPS provider only (never the
-  network provider). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
+- **Location without Play Services**: `LocationManager` GPS provider only (the
+  network provider only on the user's tap, below). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
   Between the fixes and the map: stationary deadband, heading arbiter, route
   snapping and tunnel dead reckoning (see [Positioning](#positioning)).
@@ -1529,7 +1529,18 @@ installer store it there later. Without timetables the sheet says
 GPS only (`LocationManager`, no Play Services fused provider; while browsing
 it also listens, at no cost, to fixes other apps obtained, and greys the dot
 when the position is a minute old or more: see docs/architecture.md,
-Positioning), with a small pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
+Positioning). Indoors, while the map waits for GPS, its message offers **Use Wi-Fi &
+mobile network**: one request to the phone's network location (`location/NetworkLocation`,
+`getCurrentLocation` on Android 11+, one listener removed after the first fix below), 15 s at
+most, only on that tap (never on its own, in the background or while navigating; nothing is
+remembered). Orbit sends nothing; on many phones that service looks the Wi-Fi and cell towers up
+online, and the note under the button says so. The rough position is the live dot with a circle
+as wide as its accuracy (`map/MapPuck.ring`, ≥ 30 m, the `orbit-puck-accuracy` layer), and the
+message says "About here (±150 m) from the network. Waiting for GPS to sharpen it."; it replaces
+an old position but never a GPS fix less than a minute old (`location/NetworkFix.outcome`), the
+positioner starts afresh there, and the first GPS fix replaces it. Without a network location
+(some phones have none) the button is not shown; switched off, the tap says so. With a small
+pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
 unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
 low-accuracy urban fixes, a road driven twice):
 

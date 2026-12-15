@@ -170,6 +170,39 @@ class MapPuckTest {
     }
 
     @Test
+    fun aRoughBrowsePositionCarriesItsAccuracyCircle() {
+        val fix = LngLat(4.9, 52.0)
+        fun browse(acc: Double?, stale: Boolean = false) = MapPuck.decide(
+            navActive = false, following = true, arrived = false,
+            route = null, hud = null, speedMps = 0.0,
+            browsePosition = fix, browseCourse = null, browseStale = stale, browseAccuracyM = acc,
+        )!!
+        // The network's ±150 m: the dot with a circle as wide as that; a good GPS fix only the dot.
+        assertEquals(150.0, browse(150.0).accuracyM!!, 0.0)
+        assertNull(browse(4.0).accuracyM)
+        assertNull(browse(null).accuracyM)
+        assertNull(browse(Double.NaN).accuracyM)
+        assertEquals(MapPuck.RING_MIN_M, browse(MapPuck.RING_MIN_M).accuracyM!!, 0.0)
+        // Old, it keeps its circle (drawn grey by the style) like the dot.
+        assertEquals(150.0, browse(150.0, stale = true).accuracyM!!, 0.0)
+        // The feature carries the circle's zoom-0 radius: metres over metres per unit at that latitude.
+        val props = JSONObject(MapController.puckGeoJson(browse(150.0), null)).getJSONObject("properties")
+        val expected = 150.0 / (40_075_016.686 / 512.0 * kotlin.math.cos(Math.toRadians(52.0)))
+        assertEquals(expected, props.getDouble(OrbitStyle.ACCURACY_PX0), expected * 1e-6)
+        assertFalse(JSONObject(MapController.puckGeoJson(browse(4.0), null)).getJSONObject("properties").has(OrbitStyle.ACCURACY_PX0))
+        // At zoom 16 that is 150 m on the ground in screen units (dp).
+        val metresPerUnitZ16 = 40_075_016.686 / 512.0 * kotlin.math.cos(Math.toRadians(52.0)) / 65_536.0
+        assertEquals(150.0, props.getDouble(OrbitStyle.ACCURACY_PX0) * 65_536.0 * metresPerUnitZ16, 1e-6)
+        // Navigating there is no circle: the trip shows its own puck.
+        val nav = MapPuck.decide(
+            navActive = true, following = false, arrived = false,
+            route = info, hud = hud(800.0), speedMps = 12.0,
+            browsePosition = fix, browseCourse = 90.0, browseAccuracyM = 150.0,
+        )!!
+        assertNull(nav.accuracyM)
+    }
+
+    @Test
     fun anOldBrowsePositionIsTheGreyDotWithoutDirection() {
         val fix = LngLat(4.9, 52.0)
         val old = MapPuck.decide(

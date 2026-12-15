@@ -179,6 +179,49 @@ object OrbitStyle {
     /** Puck feature property: true while the browse position is old (drawn as [PUCK_DOT_STALE]). */
     const val STALE = "stale"
 
+    /** The browse dot's accuracy circle (map/MapPuck.accuracyM), drawn under the dot on the ground. */
+    const val PUCK_ACCURACY = "orbit-puck-accuracy"
+
+    /** Puck feature property: the accuracy circle's radius in screen units (dp) at zoom 0 ([accuracyPxAtZoom0]). */
+    const val ACCURACY_PX0 = "acc0"
+
+    /** Metres per screen unit at zoom 0 on the equator (512-unit world). */
+    private const val METRES_PER_UNIT_Z0 = 40_075_016.686 / 512.0
+
+    /**
+     * A circle of [accuracyM] metres at latitude [lat] in screen units at zoom 0, or null for none: the
+     * [PUCK_ACCURACY] layer doubles it with each zoom level, so it keeps its size on the ground.
+     */
+    fun accuracyPxAtZoom0(accuracyM: Double?, lat: Double): Double? {
+        if (accuracyM == null || !accuracyM.isFinite() || accuracyM <= 0.0) return null
+        val cos = kotlin.math.cos(Math.toRadians(lat.coerceIn(-85.0, 85.0)))
+        return accuracyM / (METRES_PER_UNIT_Z0 * cos)
+    }
+
+    /**
+     * The accuracy circle: a faint fill and a thin rim in the dot's colour (blue, grey while the position
+     * is old), lying on the ground and as wide there as the position's accuracy at every zoom (exponential
+     * base 2 from zoom 0 to 24 is exactly the map's doubling per level). Only puck features with an
+     * [ACCURACY_PX0].
+     */
+    private fun accuracyLayer(): JSONObject {
+        val colour = """["case",["==",["get","$STALE"],true],"#6B7280","#3B82F6"]"""
+        return JSONObject().put("id", PUCK_ACCURACY).put("type", "circle").put("source", PUCK)
+            .put("filter", JSONArray("""["has","$ACCURACY_PX0"]"""))
+            .put(
+                "paint",
+                JSONObject()
+                    .put("circle-radius", JSONArray("""["interpolate",["exponential",2],["zoom"],0,["get","$ACCURACY_PX0"],24,["*",["get","$ACCURACY_PX0"],16777216]]"""))
+                    .put("circle-color", JSONArray(colour))
+                    .put("circle-opacity", 0.14)
+                    .put("circle-stroke-color", JSONArray(colour))
+                    .put("circle-stroke-width", 1.5)
+                    .put("circle-stroke-opacity", 0.6)
+                    .put("circle-pitch-alignment", "map")
+                    .put("circle-pitch-scale", "map"),
+            )
+    }
+
     /** The top-down car the drive puck shows while the user looks around (the feature's [PUCK_KIND] is [PUCK_KIND_CAR]). */
     const val PUCK_CAR = "orbit-puck-car"
 
@@ -623,6 +666,8 @@ object OrbitStyle {
                 .put("paint", JSONObject().put("circle-radius", 13).put("circle-color", "#ef4444").put("circle-opacity", 0.25)),
             JSONObject().put("id", DESTINATION).put("type", "circle").put("source", DESTINATION)
                 .put("paint", JSONObject().put("circle-radius", 7).put("circle-color", "#ef4444").put("circle-stroke-color", "#ffffff").put("circle-stroke-width", 2.5)),
+            // A rough browse position's accuracy circle, under the dot (map/MapPuck.accuracyM).
+            accuracyLayer(),
             // Invisible boxes over the follow car's compass ring and the drive screen's panels, placed
             // before every label layer below so that names keep off them (map/LabelKeepOut).
             keepOutLayer(),

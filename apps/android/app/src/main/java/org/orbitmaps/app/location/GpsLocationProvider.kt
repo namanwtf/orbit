@@ -23,7 +23,9 @@ import kotlinx.coroutines.flow.emptyFlow
 /**
  * Location straight from the GNSS chip through the platform LocationManager:
  * no Google Play Services, no network location provider (which on many phones
- * sends Wi-Fi scans to a third party).
+ * sends Wi-Fi scans to a third party). The one exception is the user's own tap
+ * on "Use Wi-Fi & mobile network" while the map waits for GPS: one network
+ * position, asked for once (location/NetworkLocation, location/NetworkFix).
  *
  * Updates run only while someone collects [locationUpdates]; the interval is the
  * caller's: 1 s while navigating (Ferrostar), 5–10 s while browsing the map,

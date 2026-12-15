@@ -456,7 +456,8 @@ moped access are in every pack. Details and the checked routes per mode:
 ## Positioning (Android)
 
 GPS only: `location/GpsLocationProvider` uses `LocationManager`'s GPS
-provider (no Play Services fused location, never the network provider). The
+provider (no Play Services fused location, never the network provider on its
+own). The
 rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing with a
 5 m distance filter (10 s in battery saver), nothing in the background
 unless navigating. While browsing, the app also listens to the passive
@@ -468,6 +469,23 @@ fix for a minute is drawn as an old one, a grey dot without direction
 (`location/StaleWatch`, one check scheduled when it would turn old, no
 ticking timer); while it is old the browse request drops its distance
 filter so the first GPS fix comes through even where the phone was.
+The one exception is the user's tap: while the map waits for GPS (an old
+position, or none yet), the message offers **Use Wi-Fi & mobile network**.
+The tap makes one request to the platform's network provider
+(`location/NetworkLocation`: `getCurrentLocation`, or one listener removed
+after its first fix below Android 11; 15 s at most); nothing runs before or
+after it, nothing is remembered, and the GPS stream keeps running. Orbit
+itself sends nothing, but on many phones the network location service looks
+the Wi-Fi and cell towers up online, which the note under the button says.
+The answer goes through the same rule as any fix the phone already had
+(`location/NetworkFix.outcome` over `PositionAge.prefer`: never over a GPS fix
+less than a minute old, always over an old one), restarts the browse
+positioner there (so the deadband never holds it at the old spot), and is
+drawn as the live dot with an accuracy circle (`orbit-puck-accuracy`, a
+circle layer on the puck source whose radius doubles per zoom level, for any
+browse position 30 m rough or rougher). It turns grey a minute later like any
+fix; the first GPS fix replaces it. Other offline map apps fall back to the
+network location by themselves indoors; Orbit asks first.
 Between the fixes and the map sits a small pipeline of
 plain Kotlin classes (`location/fusion/`, one `Positioner` per stream,
 browsing and navigating), unit-tested with synthetic fix sequences:
