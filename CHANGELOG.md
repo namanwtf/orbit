@@ -7,16 +7,18 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.69 — 2026-12-15
+
 ### Added
 - The No GPS bar's (i), or a tap on "Rough position", now shows what the GPS is doing, ready to screenshot: "GPS: searching 3 min · no GPS fix since Orbit opened · 9 satellites seen, 0 used · strongest 22 dB-Hz", or that location is switched off on the phone. (2026-12-15)
 
 ### Fixed
 - The GPS keeps searching without starting over when the position turns old or a rough position from another app or the network comes in, so after a long journey (a flight, a train) it can get its first fix; Orbit also checks the location far less often. (2026-12-15)
-
-### In progress
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
 
 ## 1.1.68 — 2026-12-15
 
