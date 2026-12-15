@@ -1175,12 +1175,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Box tests only: nothing is read from disk per fix but for the regions whose box holds [p].
      */
     private fun maybeSwitchRegion(p: LngLat) {
+        if (!regionsFirstRead.ask(p)) return
         val current = activeRegion.value
         val holding = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.MAP) != null }
         val chosen = current != null && current.pack.id == chosenRegion
         val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }, p, chosen) ?: return
         store.update { it.copy(activeRegion = next.id) }
     }
+
+    /** A link's place or a fix that came before the regions on disk were first read (packs/FirstRead). */
+    private val regionsFirstRead = org.orbitmaps.app.packs.FirstRead()
 
     /** The region the user made active with "Show on map" ([activate]); in memory only (packs/Supersession.switchActive). */
     private var chosenRegion: String? = null
@@ -1504,6 +1508,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun readRegions(): List<InstalledRegion> {
         val (installed, incomplete) = downloads.regionsOnDisk()
         _packs.update { it.copy(installed = installed, incomplete = incomplete) }
+        // On a cold start a shared place (or the first fix) can come before this first read: its region becomes active now.
+        regionsFirstRead.done()?.let(::maybeSwitchRegion)
         return installed
     }
 
