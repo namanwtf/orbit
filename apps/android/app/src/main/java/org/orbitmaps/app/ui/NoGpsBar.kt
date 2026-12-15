@@ -155,8 +155,8 @@ private fun NoGpsBarContent(bar: NoGpsBar, accuracyText: (Float) -> String, onOn
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(26.dp)
     var noteOpen by rememberSaveable { mutableStateOf(false) }
-    // A solid fill, not glass over the map: at night busy labels under a see-through bar made its text hard to read.
-    Frosted(Modifier.fillMaxWidth(), shape) {
+    // An almost opaque fill, not glass over the map: at night busy labels under a see-through bar made its text hard to read.
+    Frosted(Modifier.fillMaxWidth(), shape, tint = c.glassSolid.copy(alpha = maxOf(c.glassSolid.alpha, 0.97f))) {
         Column(Modifier.fillMaxWidth()) {
             if (bar is NoGpsBar.Rough) {
                 Column(
