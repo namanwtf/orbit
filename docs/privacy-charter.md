@@ -183,7 +183,10 @@ glyph range) is not listed, because it did not go online. Only the host is
 kept, never the path or query, so no search text, place or route is in it.
 The list is kept in `files/went-online.jsonl` (see below); in Private mode it
 is kept in memory only, until Orbit closes. What it cannot see: the DNS
-lookups Android makes for these hosts, and anything outside Orbit's process.
+lookups Android makes for these hosts, and anything outside Orbit's process,
+such as the phone's network location service asked for a rough position
+(below): Orbit makes no network request for it and cannot tell whether that
+service went online, so it is not listed.
 
 Not using the network, in either mode: the map (at zoom 5 or closer),
 place search (unless you tap **Search online**) and routing (unless Routing
@@ -194,10 +197,14 @@ build bundles them), which region lies under the map or along a route,
 category and along-route search, rerouting in
 every travel mode inside a region, road alerts, spoken guidance,
 speed-limit inference, positioning (GPS only; the phone's network location
-only for one position when you tap **Use Wi-Fi & mobile network** while the
-map waits for GPS: Orbit sends nothing itself, but on many phones that
-location service looks the Wi-Fi and cell towers up online, as the note
-under the button says; since 2026-12-15), transit journey planning from a downloaded timetable, saved
+only while the browse map has no GPS fix: one position when you tap **Once**
+on the "No GPS yet" bar, or, after you tap **Always** or turn on Settings ›
+Privacy › **Use Wi-Fi & mobile network when there is no GPS** (off by
+default), by itself at most once a minute while Orbit is open on the map and
+GPS has no fix, never while navigating, in the background or in Private
+mode. Orbit sends nothing itself, but on many phones that location service
+looks the Wi-Fi and cell towers up online, as the bar's (i) and the setting
+say; since 2026-12-15), transit journey planning from a downloaded timetable, saved
 places and recents, links and text shared from other apps (read on the
 phone; only a short link is ever asked about, as listed above), the region
 suggestion, the About screen and its licence list, the screen-off
@@ -233,7 +240,7 @@ Permissions (v0.1), as read from the built APK by the automated check below:
 | Permission | Why |
 | --- | --- |
 | `INTERNET` | The calls in the table above: started by you, or (outside Private mode) by a switch you turned on, such as the online map outside your downloaded regions |
-| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider; the network location provider only for one position when you tap **Use Wi-Fi & mobile network** while the map waits for GPS, never on its own) |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS position (`LocationManager` GPS provider; the network location provider only while the browse map has no GPS fix: one position when you tap **Once** on the "No GPS yet" bar, or at most once a minute with **Always** / Settings › Privacy › **Use Wi-Fi & mobile network when there is no GPS** on (off by default), only in the foreground on the map, never in Private mode) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | Guidance with the screen off, and a track you record with the screen off (one "Recording a track" notification with Stop, started from the screen when you start recording, so no background location permission is asked for) |
 | `FOREGROUND_SERVICE_DATA_SYNC` | A region download you started keeps going when you leave the app (one progress notification with Cancel) |
 | `ACCESS_NETWORK_STATE` | The "Wi-Fi only" download setting: whether the current network is metered, and a callback while a download waits for a network. Read on the phone only. Merged in from MapLibre Native's library manifest; Orbit's own code uses it only for downloads, MapLibre's connectivity listener asks whether any network is up before it loads online map tiles |

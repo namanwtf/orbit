@@ -1,70 +1,64 @@
 package org.orbitmaps.app.location
 
 /**
- * A rough position from the phone's network location, only when the user asks for it. Pure.
+ * A rough position from the phone's network location, when the user asks for it. Pure.
  *
- * Orbit takes its position from the GPS alone (location/GpsLocationProvider). Indoors the GPS sees
- * no sky, so "Show my position" can only show where the phone last was, hours ago perhaps
- * ([LocateFeedback.stale]). While it says it is waiting for GPS, the message offers one more way:
- * [ACTION] asks the phone's network location (Wi-Fi and cell towers) for one position
- * (location/NetworkLocation). Never on its own, never in the background, never while navigating:
- * only on that tap, once, and the GPS keeps running. On many phones the network location service
- * looks the Wi-Fi and cell towers up online; Orbit itself sends nothing ([NOTE] says so next to the
- * button).
+ * Orbit takes its position from the GPS alone (location/GpsLocationProvider). Indoors, or on a train,
+ * the GPS sees no sky, so the map can only show where the phone last was, hours ago perhaps
+ * ([LocateFeedback.stale]). While the GPS has no fix, the slim "No GPS yet" bar on the browse map
+ * (ui/NoGpsBar, [NetworkAuto]) offers one more way: **Once** asks the phone's network location (Wi-Fi
+ * and cell towers) for one position (location/NetworkLocation); **Always** turns on Settings › Privacy ›
+ * "Use Wi-Fi & mobile network when there is no GPS", which asks once now and then by itself at most
+ * once a minute while the GPS still has no fix ([NetworkAutoWatch]). Never in the background, never
+ * while navigating, never in Private mode, and the GPS keeps running. On many phones the network
+ * location service looks the Wi-Fi and cell towers up online; Orbit itself sends nothing ([NOTE]
+ * says so behind the bar's (i) and under the setting).
  *
  * The position it gives is shown like any fix the phone already had ([outcome] follows
  * [PositionAge.prefer]): it replaces an old one (the 16 h old position indoors), never a GPS fix
  * less than a minute old, and the first GPS fix after it replaces it. It is drawn as the live dot
- * with a circle as wide as its accuracy (map/MapPuck), and turns grey a minute later like any fix.
+ * with a circle as wide as its accuracy (map/MapPuck), the bar turns into "Rough position ±150 m ·
+ * network", and the dot turns grey a minute later like any fix.
  */
 object NetworkFix {
     /** How long the one request waits for a position (15 s). */
     const val TIMEOUT_MS = 15_000L
 
-    /** The button in the "waiting for GPS" message. */
+    /** What the network location is called on screen: the setting's title starts with it. */
     const val ACTION = "Use Wi-Fi & mobile network"
 
-    /** Under the button: what the tap does, and who goes online. */
+    /** Behind the bar's (i) and under the setting: what Once does, and who goes online. */
     const val NOTE = "Asks the phone's network location once. Orbit sends nothing; on many phones that service looks up nearby Wi-Fi and cell towers online."
 
-    const val ASKING = "Asking the phone's network location for a rough position…"
     const val OFF = "This phone's network location is off. Turn it on in the phone's location settings, or wait for GPS."
     const val MISSING = "This phone has no network location. Waiting for GPS."
     const val TIMED_OUT = "The network gave no position within 15 s. Waiting for GPS."
     const val GPS_CURRENT = "GPS has your position now."
     const val NOT_BETTER = "The network's position is no better than the one shown. Waiting for GPS."
 
-    /** How long the message chip stays up: a plain message, one with the button, while asking, a result. */
+    /** How long the message chip stays up: a plain message, a result after a tap. */
     const val MESSAGE_MS = 3_500L
-    const val WITH_ACTION_MS = 10_000L
-    const val ASKING_MS = TIMEOUT_MS + 2_000L
     const val RESULT_MS = 8_000L
 
-    /**
-     * What the message chip shows with [message]: the button ([action], with its [note]) or none, and
-     * how long it stays up ([holdMs]). The chip shows it only while [message] is the message shown.
-     */
-    data class Note(val message: String, val action: String?, val note: String?, val holdMs: Long)
+    /** A message about a tap's request and how long the message chip shows it ([holdMs]), only while [message] is the message shown. */
+    data class Note(val message: String, val holdMs: Long)
 
-    /** The waiting-for-GPS [message] with the button. */
-    fun offer(message: String): Note = Note(message, ACTION, NOTE, WITH_ACTION_MS)
-
-    /** A message about the request (asking, or its result), without the button. */
-    fun said(message: String): Note = Note(message, null, null, if (message == ASKING) ASKING_MS else RESULT_MS)
+    /** What came of a tap that showed no position (it could not ask, no answer, a better one stays). */
+    fun said(message: String): Note = Note(message, RESULT_MS)
 
     /** Whether the phone has a network location, and whether it is on. */
     enum class Availability { MISSING, OFF, READY }
 
     /**
-     * Whether the waiting-for-GPS message offers the button: on the browse map ([browsing]: not
-     * navigating, not a free drive), with location allowed ([hasPermission]) and on ([gpsOn]; off,
+     * Whether the network can be offered (the "No GPS yet" bar, Always): on the browse map ([browsing]:
+     * not navigating, not a free drive), with location allowed ([hasPermission]) and on ([gpsOn]; off,
      * the network location is off too), and only on a phone that has a network location
-     * ([availability] not [Availability.MISSING]; off, the tap says so).
+     * ([availability] not [Availability.MISSING]; off, a tap says so and Always waits).
      */
     fun offers(browsing: Boolean, hasPermission: Boolean, gpsOn: Boolean, availability: Availability): Boolean =
         browsing && hasPermission && gpsOn && availability != Availability.MISSING
 
-    /** What a tap does first: asks ([ASKING], null here), or says why it cannot. */
+    /** What a tap does first: asks (null here), or says why it cannot. */
     fun cannot(availability: Availability): String? = when (availability) {
         Availability.MISSING -> MISSING
         Availability.OFF -> OFF
@@ -104,11 +98,11 @@ object NetworkFix {
     }
 
     /**
-     * The message for [outcome]; [accuracy] is the fix's accuracy as shown ("150 m"), null when the
-     * fix has none.
+     * The message for [outcome] after a tap when the position is not shown; a shown one ([focuses]) is
+     * said by the bar itself ("Rough position ±150 m · network"), so this is null then.
      */
-    fun result(outcome: Outcome, accuracy: String?): String = when (outcome) {
-        Outcome.SHOW, Outcome.ALREADY_SHOWN -> approx(accuracy)
+    fun result(outcome: Outcome): String? = when (outcome) {
+        Outcome.SHOW, Outcome.ALREADY_SHOWN -> null
         Outcome.GPS_CURRENT -> GPS_CURRENT
         Outcome.NOT_BETTER -> NOT_BETTER
     }
@@ -129,9 +123,4 @@ object NetworkFix {
 
     /** Where the map goes after a tap ([focuses]): the [serial]th such move, to [at] at [zoom]. */
     data class Focus(val serial: Int, val at: org.orbitmaps.app.geo.LngLat, val zoom: Double)
-
-    /** "About here (±150 m) from the network. Waiting for GPS to sharpen it." */
-    fun approx(accuracy: String?): String =
-        if (accuracy != null) "About here (±$accuracy) from the network. Waiting for GPS to sharpen it."
-        else "About here, from the network. Waiting for GPS to sharpen it."
 }

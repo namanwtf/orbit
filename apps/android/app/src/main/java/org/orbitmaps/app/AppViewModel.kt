@@ -350,6 +350,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var browseTracking = false
 
     /**
+     * The "No GPS yet" bar on the browse map and Always (location/NetworkAutoWatch): one check scheduled
+     * at a time (the GPS's grace on the map, the next request by itself at most once a minute).
+     */
+    val networkAuto: org.orbitmaps.app.location.NetworkAutoWatch = org.orbitmaps.app.location.NetworkAutoWatch(
+        now = SystemClock::elapsedRealtime,
+        schedule = { ms, action -> viewModelScope.launch { delay(ms); action() }.let { job -> { job.cancel() } } },
+        offered = { org.orbitmaps.app.location.NetworkFix.offers(true, gps.hasPermission(), gps.isGpsEnabled(), networkAsk.availability()) },
+        ready = { networkAsk.availability() == org.orbitmaps.app.location.NetworkFix.Availability.READY },
+        ask = { networkAsk.ask(auto = true) },
+        cancel = { networkAsk.cancel() },
+    )
+
+    /**
      * How old the shown position is (location/StaleWatch): one check at the moment it would turn old,
      * which first reads the fixes the phone already has ([offerKnownFix]); no timer that ticks.
      */
@@ -357,6 +370,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         now = System::currentTimeMillis,
         schedule = { ms, action -> viewModelScope.launch { delay(ms); action() }.let { job -> { job.cancel() } } },
         onDue = { gps.lastKnown()?.let(::offerKnownFix) },
+        onChange = { newest, old -> networkAuto.position(newest, old) },
     )
 
     /** The browse map's position is old (no fix for a minute or more, as indoors): the dot is drawn grey. */
@@ -427,7 +441,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    /** The button and the time on screen for a message about the position (location/NetworkFix.Note); only while that message shows. */
+    /** How long the message chip shows a message about a tap on the "No GPS yet" bar (location/NetworkFix.Note); only while that message shows. */
     private val _messageNote = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Note?>(null)
     val messageNote: StateFlow<org.orbitmaps.app.location.NetworkFix.Note?> = _messageNote.asStateFlow()
 
@@ -908,6 +922,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (failing) _message.value = "Could not save your tracks: the phone's storage may be full. Orbit keeps trying."
             }
         }
+        // Always and Private mode for the "No GPS yet" bar (location/NetworkAutoWatch): Private mode on stops it at once.
+        viewModelScope.launch {
+            store.settings.collect { networkAuto.settings(it.networkWhenNoGps, it.privateMode) }
+        }
         // Every shown position, from any source, dates the position the map shows (location/StaleWatch).
         viewModelScope.launch {
             _location.collect { loc ->
@@ -1041,24 +1059,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun locateTapped() {
         if (browseJob?.isActive != true) return
         if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
-        if (shownFix.stale.value) {
-            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()).also(::offerNetworkFix) }
+        // With the network on offer the "No GPS yet" bar says it (and the age); else the message, as before.
+        networkAuto.locateTapped(oldOrMissing = _location.value == null || shownFix.stale.value)
+        if (shownFix.stale.value && networkAuto.bar.value == org.orbitmaps.app.location.NoGpsBar.Hidden) {
+            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()) }
         }
     }
 
-    /** One position from the phone's network location, only on the user's tap (location/NetworkAsk). */
-    private val networkAsk by lazy {
+    /** One position from the phone's network location: Once, Always, or Always by itself (location/NetworkAsk). */
+    private val networkAsk: org.orbitmaps.app.location.NetworkAsk by lazy {
         org.orbitmaps.app.location.NetworkAsk(
             viewModelScope,
             org.orbitmaps.app.location.NetworkLocation(getApplication()),
             say = { note -> _messageNote.value = note; _message.value = note.message },
             browsing = { browseJob?.isActive == true && !_nav.value.active && !freeDrive.active },
             show = ::showNetworkFix,
-            accuracyText = { units.value.distance(it).toString() },
-            focus = { loc ->
-                val acc = loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()
-                _networkFocus.value = org.orbitmaps.app.location.NetworkFix.Focus((_networkFocus.value?.serial ?: 0) + 1, LngLat(loc.longitude, loc.latitude), org.orbitmaps.app.location.NetworkFix.zoomFor(acc))
+            focus = { loc, outcome, auto ->
+                if (networkAuto.mayFocus(outcome, byUser = !auto)) {
+                    val acc = loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()
+                    _networkFocus.value = org.orbitmaps.app.location.NetworkFix.Focus((_networkFocus.value?.serial ?: 0) + 1, LngLat(loc.longitude, loc.latitude), org.orbitmaps.app.location.NetworkFix.zoomFor(acc))
+                }
             },
+            asking = networkAuto::asking,
         )
     }
 
@@ -1066,21 +1088,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _networkFocus = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Focus?>(null)
     val networkFocus: StateFlow<org.orbitmaps.app.location.NetworkFix.Focus?> = _networkFocus.asStateFlow()
 
-    /** "Use Wi-Fi & mobile network" in the waiting-for-GPS message (location/NetworkFix). */
-    fun useNetworkFix() = networkAsk.ask()
+    /** **Once** on the "No GPS yet" bar: one request to the phone's network location (location/NetworkFix). */
+    fun useNetworkFix() {
+        networkAuto.userAsked()
+        networkAsk.ask()
+    }
 
-    /** The waiting-for-GPS [message] just shown gets the network button, where the phone has a network location (location/NetworkFix.offers). */
-    private fun offerNetworkFix(message: String) {
-        val browsing = browseJob?.isActive == true && !_nav.value.active && !freeDrive.active
-        val offered = !networkAsk.asking && org.orbitmaps.app.location.NetworkFix.offers(browsing, gps.hasPermission(), gps.isGpsEnabled(), networkAsk.availability())
-        _messageNote.value = if (offered) org.orbitmaps.app.location.NetworkFix.offer(message) else null
+    /** **Always** on the bar: one request now, and the setting on, so Orbit asks by itself while there is no GPS (location/NetworkAuto). */
+    fun useNetworkAlways() {
+        networkAuto.userAsked()
+        networkAsk.ask()
+        updateSettings { it.copy(networkWhenNoGps = true) }
     }
 
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
     fun noPositionToShow() {
         org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let {
+            // Still searching with the network on offer: the "No GPS yet" bar says it.
+            if (it == org.orbitmaps.app.location.LocateFeedback.SEARCHING && networkAuto.bar.value != org.orbitmaps.app.location.NoGpsBar.Hidden) return
             _message.value = it
-            if (it == org.orbitmaps.app.location.LocateFeedback.SEARCHING) offerNetworkFix(it)
         }
     }
 
@@ -1129,8 +1155,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             browseJob?.cancel()
             browseJob = null
             shownFix.watch(false)
+            networkAuto.watch(false)
             return
         }
+        networkAuto.watch(_screen.value == Screen.MAP)
         val saver = store.value.batterySaver || _powerSave.value
         val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
         // While the shown position is old, the first GPS fix must come through even where the phone was.
