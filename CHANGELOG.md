@@ -7,13 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- A map link from another app that opens Orbit from cold now shows the region that holds the shared place at once, instead of keeping the last region until the next GPS fix. (2026-12-15)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+
+## 1.1.67 — 2026-12-15
+
+### Fixed
+- A map link from another app that opens Orbit from cold now shows the region that holds the shared place at once, instead of keeping the last region until the next GPS fix. (2026-12-15)
 
 ## 1.1.66 — 2026-12-15
 
