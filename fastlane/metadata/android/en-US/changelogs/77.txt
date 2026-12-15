@@ -1,0 +1,1 @@
+Added: indoors, while the map waits for GPS, tap "Use Wi-Fi & mobile network" for a rough position (blue dot with a circle). It only happens when you tap; GPS takes over as soon as it has a fix.
