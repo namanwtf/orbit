@@ -91,7 +91,15 @@ with the most names, and only places inside the region's polygon
 same patch of mapped land (index entries on a ~550 m grid, touching cells
 joined), else to the farthest entry of that patch: a small island without a
 road or ferry link drives on itself (Wuqiu, off Taiwan, drove to the next
-islet until 2026-12-12 and failed the region). When the box's centre lies
+islet until 2026-12-12 and failed the region). The grid cannot split a strait
+narrower than about two cells: Gulangyu, a car-free island 600 m off Xiamen,
+is on the same patch as Xiamen's old centre, whose drive went there on
+2026-12-15. So a drive has up to three ends (the nearest places, each at
+least 1 km from the ones before it, then the farthest entry of the patch),
+and when Valhalla answers "Impossible route between points" (both ends lie
+on roads, but no road joins them) it tries the next one; any other error
+(no road within reach of an end) fails the drive at once, and so does a
+drive whose every end is impossible. When the box's centre lies
 outside the region's polygon (a region of separate pieces), the centre drive
 starts in the middle of the polygon's largest piece. A region cut out of a bigger extract
 carries the capitals of its neighbours as members of the boundary relations
@@ -462,7 +470,7 @@ the script fails (in CI the region keeps its published files). Settings in
 | Check | Fails when | Setting |
 | --- | --- | --- |
 | Floors | Fewer search entries, road features, map tiles or routing tiles than the floor, or no routing tile at level 2 | `CHECK_MIN_SEARCH` (10), `CHECK_MIN_FEATURES` (0), `CHECK_MIN_MAP_TILES` (1), `CHECK_MIN_ROUTING_TILES` (1) |
-| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places but no OSM entry in the search index, or OSM places but no routing tile. Entries outside the polygon, and sea, are not counted, so a region of separate pieces is judged on its pieces (catalog regions from openstreetmap.fr get their extract's polygon) | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
+| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places (3 or more in a cell) but no OSM entry in the search index, or named roads or addresses (3 or more in a cell) none of which lies in a local routing tile. Entries outside the polygon, and sea, are not counted, so a region of separate pieces is judged on its pieces (catalog regions from openstreetmap.fr get their extract's polygon) | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
 | Size | With `PUBLISHED_MANIFEST` (CI downloads the live `packs.json`), a map, search, features or routing file more than 25 % smaller than the published one (files under 1 MB are not compared; a search index without Overture places is not compared) | `CHECK_MAX_SHRINK` (0.25), `CHECK_SHRINK_MIN_BYTES`; `PACK_ALLOW_SHRINK` (`1`, `all`, or region ids; the packs workflow's `allow_shrink` input) for a deliberate change |
 
 `clip-region.sh` also fails, and deletes the clip, when it has no nodes or
@@ -475,7 +483,20 @@ only: an island country's box is its sea (Nauru's data spans 9 % of its box
 west to east, 7 % south to north). The coverage check
 needs evidence: it does not see a gap where Overture has no places either
 (when the Overture fetch failed); the size check covers that case for a
-published region. `python3 -I infra/scripts/test_region_checks.py` tests the
+published region. It counts only cells with a town's worth of evidence, so a
+region without roads between its towns is judged on its towns. One or two
+Overture places in a cell are often misplaced listings or natural features,
+and OSM's boundary stones, lakes, hills, huts and airstrips lie far from
+any road: Kivalliq (Nunavut) failed both steps on 2026-12-15 although
+nothing was missing (15 of 25 cells with an Overture place had no OSM entry,
+a church in Lagos and a cycle path in Quebec among them; 19 of 27 cells
+with three OSM entries had no routing tile, most of them boundary stones
+along 60° N). Every cell with three or more Overture places had OSM data,
+and every cell with three or more named roads had a routing tile; a part
+the extract or the tiles miss still has its town's places and streets in
+the other source. Each road is tested against its own tile: before, a cell
+was covered only when a tile's centre lay in it, and Rankin Inlet's streets
+lay in a tile centred in the next cell. `python3 -I infra/scripts/test_region_checks.py` tests the
 checks, including the small Amsterdam box of the Android end-to-end test.
 
 ### Publishing from GitHub Actions
@@ -1856,7 +1877,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract, then `check-routing.sh`. One tileset over all built regions (`VALHALLA_REGIONS` / `VALHALLA_DIR` narrow it; `package-region.sh` uses that). | `data/valhalla/` |
-| `check-routing.sh` | Routing smoke test per region: a route at the centre and from the region's main places in its search index, inside its polygon (`routing_probes.py`), on the expected driving side. Every drive from a main place must route (`ROUTING_CHECK=any`: one is enough). | — |
+| `check-routing.sh` | Routing smoke test per region: a route at the centre and from the region's main places in its search index, inside its polygon (`routing_probes.py`), on the expected driving side. Every drive from a main place must route (`ROUTING_CHECK=any`: one is enough); a drive whose end has no road link to its start ("Impossible route between points", a car-free island across a narrow strait) tries its next end, up to three. | — |
 | `build-search-index.sh` | Named places, POIs, housing societies (named residential areas, apartment complexes, gated communities: kind `residential`), stations and roads → a compact JSON index for instant search; plus the road-features index (speed cameras, tolls, services, exits, parking, fuel, EV charging, traffic signals, average-speed zones from `type=enforcement` relations). | `data/search/<id>.json`, `data/search/<id>-features.json` |
 | `write-regions-manifest.sh` | Lists every built region for the web app's region picker. | `data/tiles/regions.json` |
 | `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables and `.gz` download copies included (see above). | `data/packs/` |

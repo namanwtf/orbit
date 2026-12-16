@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Fixed
+- Region downloads for places with a car-free island just off the coast (Xiamen, in Fujian) or with no roads between their towns (Kivalliq and Kitikmeot, in Nunavut) get their updates again: the pack checks no longer mistake these for missing roads or missing map data. (2026-12-16)
+
 ## 1.1.69 — 2026-12-15
 
 ### Added
