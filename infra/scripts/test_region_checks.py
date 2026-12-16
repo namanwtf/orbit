@@ -50,9 +50,10 @@ def grid(box, step):
 
 
 def write_pack(d, rid, *, osm=(), overture=(), tiles=None, features=3, map_tiles=500, pad=None):
-    """Region files for the checks: search rows at the given points (OSM, Overture), Valhalla
-    level-2 tiles under `tiles` (default: under every OSM point) plus a level-0 tile."""
-    items = [[f"osm {i}", "street", x, y, 10] for i, (x, y) in enumerate(osm)]
+    """Region files for the checks: search rows at the given points (OSM: named roads, or
+    (lon, lat, kind)), Overture), Valhalla level-2 tiles under `tiles` (default: under every
+    OSM point) plus a level-0 tile."""
+    items = [[f"osm {i}", p[2] if len(p) > 2 else "road", p[0], p[1], 10] for i, p in enumerate(osm)]
     items += [[f"ovt {i}", "cafe", x, y, 9, {"s": "o"}] for i, (x, y) in enumerate(overture)]
     search = {"v": 3, "region": rid, "attribution": "test", "items": items}
     if pad:
@@ -65,7 +66,7 @@ def write_pack(d, rid, *, osm=(), overture=(), tiles=None, features=3, map_tiles
     struct.pack_into("<QQ", head, 64, 1000 if map_tiles else 0, map_tiles)
     with open(os.path.join(d, f"{rid}.pmtiles"), "wb") as f:
         f.write(bytes(head) + b"\0" * (pad or {}).get("map", 0))
-    names = sorted({level2(x, y) for x, y in (osm if tiles is None else tiles)}) + ["0/003/015.gph"]
+    names = sorted({level2(p[0], p[1]) for p in (osm if tiles is None else tiles)}) + ["0/003/015.gph"]
     with tarfile.open(os.path.join(d, f"{rid}-valhalla.tar"), "w") as t:
         for name in ["index.bin"] + names:
             data = b"tile" if name != "index.bin" else bytes(24)
@@ -87,11 +88,13 @@ class PackCheckTest(unittest.TestCase):
 
     def test_a_complete_region_passes(self):
         pts = grid(DELHI, 0.04)
-        write_pack(self.d, "delhi-ncr", osm=pts, overture=pts)
+        write_pack(self.d, "delhi-ncr", osm=pts, overture=grid(DELHI, 0.02))
         code, err = self.check()
         self.assertEqual(code, 0, err)
-        self.assertIn("delhi-ncr: counts: 600 search entries (300 from Overture), 3 road features, 500 map tiles", err)
-        self.assertIn("0 of them no OSM entry (0%)", err)
+        self.assertIn("delhi-ncr: counts: 1500 search entries (1200 from Overture), 3 road features, 500 map tiles", err)
+        self.assertIn("192 cells of 0.05° have 3 or more Overture places, 0 of them no OSM entry (0%)", err)
+        self.assertIn("12 cells of 0.25° have 3 or more named roads or addresses, 0 of them no local routing tile (0%)",
+                      err)
 
     def test_the_small_test_region_passes(self):
         # android-e2e.yml builds a 0.09 x 0.05 degree clip of central Amsterdam.
@@ -122,7 +125,7 @@ class PackCheckTest(unittest.TestCase):
         # Noida's places; the OSM index and the routing tiles stop at the state border.
         pts = grid(DELHI, 0.04)
         west = [p for p in pts if p[0] < 77.3]
-        write_pack(self.d, "delhi-ncr", osm=west, overture=pts)
+        write_pack(self.d, "delhi-ncr", osm=west, overture=grid(DELHI, 0.02))
         code, err = self.check()
         self.assertEqual(code, 1, err)
         self.assertIn("of the region's cells with places have no OSM data (more than 25%)", err)
@@ -134,21 +137,21 @@ class PackCheckTest(unittest.TestCase):
     def test_sea_and_desert_never_count(self):
         # Nothing at all in the east of the box (water): not a gap.
         pts = [p for p in grid(DELHI, 0.04) if p[0] < 77.3]
-        write_pack(self.d, "delhi-ncr", osm=pts, overture=pts)
+        write_pack(self.d, "delhi-ncr", osm=pts, overture=[p for p in grid(DELHI, 0.02) if p[0] < 77.3])
         code, err = self.check()
         self.assertEqual(code, 0, err)
 
     def test_osm_data_without_routing_tiles_fails(self):
         pts = grid(DELHI, 0.04)
-        write_pack(self.d, "delhi-ncr", osm=pts, overture=pts, tiles=[(77.0, 28.6)])
+        write_pack(self.d, "delhi-ncr", osm=pts, overture=grid(DELHI, 0.02), tiles=[(77.0, 28.6)])
         code, err = self.check()
         self.assertEqual(code, 1)
-        self.assertIn("of the region's cells with OSM data have no routing tiles", err)
+        self.assertIn("of the region's cells with OSM roads have no routing tiles", err)
 
     def test_cells_outside_the_region_polygon_are_left_out(self):
         pts = grid(DELHI, 0.04)
         west = [p for p in pts if p[0] < 77.3]
-        write_pack(self.d, "delhi-ncr", osm=west, overture=pts)
+        write_pack(self.d, "delhi-ncr", osm=west, overture=grid(DELHI, 0.02))
         poly = os.path.join(self.d, "west.poly")
         with open(poly, "w", encoding="utf-8") as f:
             f.write("west\n1\n 76.8 28.3\n 77.3 28.3\n 77.3 28.9\n 76.8 28.9\n 76.8 28.3\nEND\nEND\n")
@@ -200,7 +203,7 @@ class PackCheckTest(unittest.TestCase):
         self.dnh_pack(["dnh"])
         code, err = self.check("dnh", self.DNH_BBOX, "--poly", self.dnh_poly())
         self.assertEqual(code, 1, err)
-        self.assertIn("15 of them no OSM entry (29%)", err)
+        self.assertIn("14 of them no OSM entry (28%)", err)
         self.assertIn("e.g. around 70.8", err)
 
     def test_pieces_smaller_than_a_cell_count(self):
@@ -212,7 +215,7 @@ class PackCheckTest(unittest.TestCase):
         write_pack(self.d, "dnh", osm=pts["islet0"] + pts["islet1"], overture=[p for v in pts.values() for p in v])
         code, err = self.check("dnh", self.DNH_BBOX, "--poly", poly)
         self.assertEqual(code, 1, err)
-        self.assertIn("4 cells of 0.0678° have Overture places, 2 of them no OSM entry (50%)", err)
+        self.assertIn("4 cells of 0.0678° have 3 or more Overture places, 2 of them no OSM entry (50%)", err)
 
     def test_without_overture_rows_the_osm_gap_cannot_be_told(self):
         pts = [p for p in grid(DELHI, 0.04) if p[0] < 77.3]
@@ -220,6 +223,103 @@ class PackCheckTest(unittest.TestCase):
         code, err = self.check()
         self.assertEqual(code, 0, err)
         self.assertIn("too few Overture places", err)
+
+    # Kivalliq (Nunavut), as the 2026-12-15 run built it: a few hamlets with their own
+    # streets and no road between them, in a box of tundra (cells of 0.792°). Boundary stones
+    # along 60° N, lakes and hills, and a closed weather station with its airstrip
+    # (Ennadai) are named in OSM, far from any road; Overture's 64 places are the hamlets'
+    # shops and offices, plus single listings scattered over the tundra (a church in Lagos,
+    # a cycle path in Quebec, capes and hills placed there). The pack failed both coverage
+    # steps (60% and 70%) although nothing was missing.
+    NU_BBOX = (-105.01, 56.96, -80.02, 67.0)
+    NU_HAMLETS = {"Rankin Inlet": (-92.09, 62.81), "Arviat": (-94.06, 61.11), "Baker Lake": (-96.03, 64.32),
+                  "Coral Harbour": (-83.16, 64.14), "Naujaat": (-86.23, 66.52)}
+
+    def nunavut_pack(self, osm_hamlets=None, routed_hamlets=None):
+        """The Kivalliq pack: OSM rows of the hamlets in osm_hamlets (default: all), local
+        routing tiles under the streets of routed_hamlets (default: those)."""
+        osm_hamlets = list(self.NU_HAMLETS) if osm_hamlets is None else osm_hamlets
+        routed_hamlets = osm_hamlets if routed_hamlets is None else routed_hamlets
+        osm, tiles, overture = [], [], []
+        for name, (x, y) in self.NU_HAMLETS.items():
+            streets = [(round(x + 0.004 * i, 4), round(y + 0.003 * (i % 3), 4), "road") for i in range(8)]
+            if name in osm_hamlets:
+                osm += streets + [(x, y, "city"), (x + 0.002, y, "shop"), (x, y + 0.002, "office")]
+            if name in routed_hamlets:
+                tiles += streets
+            overture += [(x + 0.003 * i, y + 0.001) for i in range(5)]
+        osm += [(-102.0 + 0.4 * i, 60.0, "landmark") for i in range(18) for _ in range(2)]  # stone, borne
+        osm += [(-100.5 + 1.6 * i + 0.1 * j, 63.0 + 0.1 * j, "landmark") for i in range(6) for j in range(3)]
+        osm += [(-101.2, 61.13, "area"), (-101.2, 61.13, "area"), (-101.19, 61.12, "airport")]
+        overture += [(-103.5 + 1.6 * i, 58.0 + 0.6 * (i % 12) + 0.1 * (i // 12)) for i in range(15)]
+        write_pack(self.d, "kivalliq", osm=osm, overture=overture, tiles=tiles)
+
+    def test_a_region_without_roads_between_its_towns_passes(self):
+        self.nunavut_pack()
+        code, err = self.check("kivalliq", self.NU_BBOX, "--max-gap", "0.5")
+        self.assertEqual(code, 0, err)
+        self.assertIn("5 cells of 0.792° have 3 or more Overture places, 0 of them no OSM entry (0%)", err)
+        self.assertIn("5 cells of 0.792° have 3 or more named roads or addresses, 0 of them no local routing tile (0%)",
+                      err)
+        # The rule before: every cell with an Overture place needed OSM data, and every cell
+        # with three OSM entries of any kind a routing tile (under the tile's centre).
+        items = rc.load_items(os.path.join(self.d, "kivalliq-search.json"))
+        tiles = rc.routing_tiles(os.path.join(self.d, "kivalliq-valhalla.tar"))
+        w, s, cell = self.NU_BBOX[0], self.NU_BBOX[1], 0.792
+
+        def key(lon, lat, x0=w, y0=s):
+            return int((lon - x0) // cell), int((lat - y0) // cell)
+        places = {key(it[2], it[3]) for it in items if rc.is_overture(it)}
+        osm = [it for it in items if not rc.is_overture(it)]
+        self.assertGreater(len(places - {key(it[2], it[3]) for it in osm}) / len(places), 0.5)
+        counts = {}
+        for it in osm:
+            k = key(it[2], it[3], -180, -90)
+            counts[k] = counts.get(k, 0) + 1
+        centres = {key(-180 + (t % 1440 + 0.5) * 0.25, -90 + (t // 1440 + 0.5) * 0.25, -180, -90)
+                   for level, t in tiles if level == 2}
+        expected = {k for k, c in counts.items() if c >= 3}
+        self.assertGreater(len(expected - centres) / len(expected), 0.5)
+
+    def test_a_road_less_region_missing_its_towns_roads_still_fails(self):
+        # Routing tiles without three of the five hamlets.
+        self.nunavut_pack(routed_hamlets=["Rankin Inlet", "Arviat"])
+        code, err = self.check("kivalliq", self.NU_BBOX, "--max-gap", "0.5")
+        self.assertEqual(code, 1, err)
+        self.assertIn("5 cells of 0.792° have 3 or more named roads or addresses, 3 of them no local routing tile (60%)",
+                      err)
+        self.assertIn("60% of the region's cells with OSM roads have no routing tiles (more than 50%)", err)
+
+    def test_a_road_less_region_missing_part_of_its_extract_still_fails(self):
+        # The extract without Baker Lake, Coral Harbour and Naujaat: Overture still has their places.
+        self.nunavut_pack(osm_hamlets=["Rankin Inlet", "Arviat"])
+        code, err = self.check("kivalliq", self.NU_BBOX, "--max-gap", "0.5")
+        self.assertEqual(code, 1, err)
+        self.assertIn("5 cells of 0.792° have 3 or more Overture places, 3 of them no OSM entry (60%)", err)
+        self.assertIn("the OSM extract is missing part of the region", err)
+
+    def test_roads_in_a_tile_whose_centre_is_in_the_next_cell(self):
+        # Cells of 0.9° from 180° W: the cell edge at 0.9° E cuts the tile from 0.75° to
+        # 1° E, whose centre (0.875°) is west of it. Rankin Inlet's streets lay so (-92.06°).
+        box = (0.0, 0.0, 18.0, 18.0)
+        roads = [["Street", "road", 0.92 + 0.01 * i, 5.1, 30] for i in range(5)]
+        roads += [["Street", "road", 5.1 + 0.9 * j + 0.01 * i, 5.1, 30] for j in range(3) for i in range(3)]
+        tiles = [(2, rc.level2_tile(r[2], r[3])) for r in roads]
+        lines, errors = rc.coverage(roads, tiles, box)
+        self.assertEqual(errors, [])
+        self.assertIn("coverage: 4 cells of 0.9° have 3 or more named roads or addresses, 0 of them no local "
+                      "routing tile (0%)", lines)
+        self.assertEqual(rc.level2_tile(0.95, 5.1), rc.level2_tile(0.76, 5.01))
+        # Without the tile under the first five streets, that cell is a gap.
+        lines, errors = rc.coverage(roads, tiles[5:], box, max_gap=0.2)
+        self.assertIn("1 of them no local routing tile (25%)", lines[1])
+        self.assertTrue(errors)
+        # Other kinds never make a cell expect roads.
+        others = [["Hut", kind, 10.1 + 0.01 * i, 10.1, 15] for kind in ("building", "landmark", "airport", "area")
+                  for i in range(4)]
+        lines, errors = rc.coverage(roads + others, tiles, box)
+        self.assertIn("4 cells of 0.9°", lines[1])
+        self.assertEqual(errors, [])
 
     def published(self, rid="delhi-ncr", **sizes):
         entry = {"id": rid, "version": "20261201", "files": {

@@ -20,10 +20,24 @@ the data is all there, so a pack missing an area or a layer stops the build
            alone, even a piece smaller than a cell): Overture places come
            from outside the OSM extract, so a cell where Overture has places but the
            index has no OSM entry is an area the extract is missing (the Delhi NCR
-           extract without Uttar Pradesh: Noida had places but no streets). Likewise a
-           0.25° cell with OSM entries but no local routing tile has no roads to route
-           on. Cells with neither (sea, desert) never count. The check fails when more
-           than --max-gap of the cells with places are such gaps.
+           extract without Uttar Pradesh: Noida had places but no streets). A cell
+           counts when it has at least PLACES_MIN_ENTRIES Overture places: a lone
+           listing is often misplaced or a natural feature (Kivalliq, 2026-12-15: 15
+           of its 25 cells with Overture places had no OSM entry, each with one or
+           two places, among them a church in Lagos, a cycle path in Quebec, capes
+           and hills; every cell with three or more had OSM data), while a part the
+           extract misses has a town's worth.
+           Likewise a 0.25° cell (or a coverage cell, when bigger) with at least
+           ROUTING_MIN_ENTRIES named roads or addresses in the index (ROUTING_KINDS:
+           the streets the routing tiles are built from) but none of them in a local
+           routing tile has no roads to route on. Other OSM entries do not count:
+           in the Arctic, boundary stones, lakes, hills, huts and airstrips lie far
+           from any road (Kivalliq, 2026-12-15: 19 of its 27 cells with three OSM
+           entries had no routing tile, most of them boundary stones along 60° N;
+           in Kitikmeot's published index 30 of 41). Each entry is tested against
+           its own tile (a tile's centre may lie in the next cell). Cells with
+           neither (sea, desert) never count. The check fails when more than
+           --max-gap of the cells with places are such gaps.
         3. Size against the published entry (--published, the live packs.json): a map,
            search, features or routing file more than --max-shrink smaller than the
            published one fails, unless --allow-shrink (a deliberate change: lighter
@@ -71,8 +85,15 @@ MAX_CELLS = 400
 #: Valhalla's local (level 2) tiles are 0.25° squares, 1440 per row from -180°, -90°.
 LEVEL2_DEG = 0.25
 LEVEL2_COLUMNS = 1440
-#: A routing cell expects roads when it holds at least this many OSM index entries.
+#: A routing cell expects roads when it holds at least this many OSM index entries of
+#: ROUTING_KINDS: named roads (the very ways the routing tiles are built from) and addresses
+#: (points on a street). Place names, sights, boundary stones, lakes, huts and airstrips
+#: are left out: in roadless land (the Arctic) they lie far from any road.
 ROUTING_MIN_ENTRIES = 3
+ROUTING_KINDS = ("road", "address")
+#: A coverage cell expects OSM data when it holds at least this many Overture places: one
+#: or two may be misplaced listings or natural features; a missing part has many.
+PLACES_MIN_ENTRIES = 3
 #: Coverage needs at least this many cells with places to say anything.
 MIN_EVIDENCE_CELLS = 3
 #: An entry is inside the region's polygon when the middle of its sub-cell (1/INSIDE_STEPS
@@ -132,13 +153,15 @@ def routing_tiles(path):
     return out
 
 
-def level2_centre(tile_id):
-    row, col = divmod(tile_id, LEVEL2_COLUMNS)
-    return -180 + (col + 0.5) * LEVEL2_DEG, -90 + (row + 0.5) * LEVEL2_DEG
-
-
 def is_overture(row):
     return isinstance(row[-1], dict) and row[-1].get("s") == "o"
+
+
+def level2_tile(lon, lat):
+    """Id of the Valhalla local (level 2) tile that holds lon, lat."""
+    row = min(int((lat + 90) // LEVEL2_DEG), 180 * 4 - 1)
+    col = min(int((lon + 180) // LEVEL2_DEG), LEVEL2_COLUMNS - 1)
+    return row * LEVEL2_COLUMNS + col
 
 
 def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
@@ -148,8 +171,12 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
     cell = max(MIN_CELL, math.sqrt((e - w) * (n - s) / MAX_CELLS))
     rcell = max(LEVEL2_DEG, cell)
     sub = cell / INSIDE_STEPS
+    local = {tid for level, tid in tiles if level == 2}
     in_region = {}
-    osm, places, osm_routing = set(), set(), {}
+    osm, places = set(), {}
+    # Per routing cell: named roads and addresses, and whether one of them lies in a local tile.
+    # Each entry is tested against its own tile: a tile's centre may lie in the next cell.
+    streets, routed = {}, set()
     for it in items:
         if not (isinstance(it, list) and len(it) >= 5 and is_num(it[2]) and is_num(it[3])):
             continue
@@ -165,40 +192,44 @@ def coverage(items, tiles, bbox, region=None, max_gap=MAX_GAP):
                 continue
         key = (int((lon - w) // cell), int((lat - s) // cell))
         if is_overture(it):
-            places.add(key)
-        else:
-            osm.add(key)
+            places[key] = places.get(key, 0) + 1
+            continue
+        osm.add(key)
+        if it[1] in ROUTING_KINDS:
             rkey = (int((lon + 180) // rcell), int((lat + 90) // rcell))
-            osm_routing[rkey] = osm_routing.get(rkey, 0) + 1
+            streets[rkey] = streets.get(rkey, 0) + 1
+            if level2_tile(lon, lat) in local:
+                routed.add(rkey)
 
     lines, errors = [], []
-    if len(places) >= MIN_EVIDENCE_CELLS:
-        gaps = sorted(places - osm)
-        share = len(gaps) / len(places)
-        lines.append(f"coverage: {len(places)} cells of {cell:.3g}° have Overture places, "
+    placed = {k for k, c in places.items() if c >= PLACES_MIN_ENTRIES}
+    if len(placed) >= MIN_EVIDENCE_CELLS:
+        gaps = sorted(placed - osm)
+        share = len(gaps) / len(placed)
+        lines.append(f"coverage: {len(placed)} cells of {cell:.3g}° have {PLACES_MIN_ENTRIES} or more Overture places, "
                      f"{len(gaps)} of them no OSM entry ({share:.0%})")
         if share > max_gap:
             where = ", ".join(f"{w + (x + 0.5) * cell:.2f},{s + (y + 0.5) * cell:.2f}" for x, y in gaps[:8])
             errors.append(f"{share:.0%} of the region's cells with places have no OSM data (more than {max_gap:.0%}): "
                           f"the OSM extract is missing part of the region, e.g. around {where}")
     else:
-        lines.append("coverage: too few Overture places to compare the OSM data with (no Overture rows this time?)")
+        lines.append(f"coverage: too few Overture places to compare the OSM data with ({len(places)} cells of "
+                     f"{cell:.3g}° have some, {len(placed)} have {PLACES_MIN_ENTRIES} or more; "
+                     "no Overture rows this time?)")
 
-    covered = set()
-    for level, tid in tiles:
-        if level == 2:
-            lon, lat = level2_centre(tid)
-            covered.add((int((lon + 180) // rcell), int((lat + 90) // rcell)))
-    expected = {k for k, c in osm_routing.items() if c >= ROUTING_MIN_ENTRIES}
-    if len(expected) >= MIN_EVIDENCE_CELLS or (expected and not covered):
-        gaps = sorted(expected - covered)
+    expected = {k for k, c in streets.items() if c >= ROUTING_MIN_ENTRIES}
+    if len(expected) >= MIN_EVIDENCE_CELLS or (expected and not local):
+        gaps = sorted(expected - routed)
         share = len(gaps) / len(expected)
-        lines.append(f"coverage: {len(expected)} cells of {rcell:.3g}° have OSM entries, {len(gaps)} of them "
-                     f"no local routing tile ({share:.0%})")
+        lines.append(f"coverage: {len(expected)} cells of {rcell:.3g}° have {ROUTING_MIN_ENTRIES} or more named roads "
+                     f"or addresses, {len(gaps)} of them no local routing tile ({share:.0%})")
         if share > max_gap:
             where = ", ".join(f"{-180 + (x + 0.5) * rcell:.2f},{-90 + (y + 0.5) * rcell:.2f}" for x, y in gaps[:8])
-            errors.append(f"{share:.0%} of the region's cells with OSM data have no routing tiles (more than "
+            errors.append(f"{share:.0%} of the region's cells with OSM roads have no routing tiles (more than "
                           f"{max_gap:.0%}), e.g. around {where}")
+    else:
+        lines.append(f"coverage: {len(expected)} cells of {rcell:.3g}° have {ROUTING_MIN_ENTRIES} or more named roads "
+                     "or addresses: too few to compare the routing tiles with")
     return lines, errors
 
 

@@ -13,7 +13,12 @@
 # when there is one: its cities and towns with the most mapped streets inside
 # the region's polygon (OSM_CLIP_POLY) or box, each to the nearest other place
 # on the same patch of mapped land (an islet without a road link drives on
-# itself). Every drive from a
+# itself). When Valhalla finds no road between a drive's ends although both
+# lie on roads ("Impossible route between points": the end is on an island or
+# in a car-free quarter too near the start's shore to tell apart, Gulangyu off
+# Xiamen), the drive tries its next end (up to MAX_ENDS in routing_probes.py);
+# any other error, such as no road within reach, fails the drive at once, and
+# so does a drive whose every end is impossible. Every drive from a
 # main place must route (ROUTING_CHECK=all, the default), on the expected side;
 # the drive from the box's centre must too when there is no main place to try,
 # and otherwise may fail (the centre of a country-sized box is often sea or
@@ -29,7 +34,8 @@ require_docker
 [[ -s "$VALHALLA_DIR/valhalla.json" && -s "$VALHALLA_DIR/valhalla_tiles.tar" ]] ||
   die "no valhalla.json + valhalla_tiles.tar in $VALHALLA_DIR"
 
-# route REQUEST — "SIDES METRES" or "error MESSAGE".
+# route REQUEST — "SIDES METRES", "noroute MESSAGE" (both ends on roads, none between them)
+# or "error MESSAGE".
 route() {
   local response
   response="$(docker run --rm --network none -u "$DOCKER_USER" -v "$VALHALLA_DIR:/custom_files:ro" \
@@ -41,7 +47,9 @@ try:
 except ValueError:
     print("error no response"); sys.exit()
 if d.get("code") != "Ok":
-    print("error", d.get("error") or d.get("message") or d.get("code")); sys.exit()
+    message = d.get("error") or d.get("message") or d.get("code")
+    impossible = d.get("code") == "NoRoute" or "Impossible route" in str(message)
+    print("noroute" if impossible else "error", message); sys.exit()
 r = d["routes"][0]
 sides = sorted({s.get("driving_side") for l in r["legs"] for s in l["steps"]})
 print(",".join(map(str, sides)), round(r["distance"]))
@@ -66,10 +74,19 @@ for id in "$@"; do
   sides=()    # wrong driving side: "label: side"
   ok_line=""
   for i in "${!drives[@]}"; do
-    IFS=$'\t' read -r label request <<<"${drives[$i]}"
-    read -r got metres < <(route "$request" </dev/null)
-    if [[ "$got" == error ]]; then
+    # The drive, then its other ends: label, request, label, request…
+    IFS=$'\t' read -r -a ends <<<"${drives[$i]}"
+    for ((j = 0; j < ${#ends[@]}; j += 2)); do
+      label="${ends[j]}"
+      read -r got metres < <(route "${ends[j + 1]}" </dev/null)
+      [[ "$got" == noroute && $((j + 2)) -lt ${#ends[@]} ]] || break
+      log "check $id: no route from $label: $metres; trying the drive's next end"
+    done
+    if [[ "$got" == error || "$got" == noroute ]]; then
       log "check $id: no route from $label: $metres"
+      if [[ $j -gt 0 ]]; then
+        label="${ends[0]} (and $((j / 2)) other end$([[ $j -eq 2 ]] || echo s))"
+      fi
       # The box's centre (the first drive) may be sea or desert when there are main places.
       if [[ "$i" != 0 || ${#drives[@]} -eq 1 ]]; then missed+=("$label"); fi
       continue
