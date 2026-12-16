@@ -2,7 +2,6 @@ package org.orbitmaps.app.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +15,7 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.geo.cumulative
 
-/** The suggestions on the way as one system: the one ranking for the callout slot, car parks as suggestions, their words, the open list's room. */
+/** The suggestions on the way as one system: the one ranking for the callout slot, car parks as suggestions, their words, where the open list goes. */
 class OnTheWayTest {
     private val metric = Units(UnitSystem.METRIC, "NL")
 
@@ -78,7 +77,6 @@ class OnTheWayTest {
         // The charger note moves to the list.
         assertFalse(c.noteShown)
         assertEquals(OnTheWay.PARKING_HEADING, OnTheWay.heading(c))
-        assertEquals(OnTheWay.PARKING_SHORT, OnTheWay.shortHeading(c))
         assertEquals(listOf(p1, p2, service, toll), c.all)
     }
 
@@ -160,44 +158,14 @@ class OnTheWayTest {
         assertEquals("Show 3 more suggestions", OnTheWay.moreSaid(3))
     }
 
-    // ---- The open list's room in the slot ----
+    // ---- How the card fits a narrow slot ----
 
     private val layout = HudLayout(1f)
-    private val compact = CalloutSize(200f) { 64f }
 
     private fun car(w: Float, h: Float, turnH: Float): Slot {
         val base = layout.frame(w, h, turnH, 64f, 0f, 0f, 48f, 106f)
         return if (layout.isLandscape(w, h)) layout.carKeepOut(base.free, w, h, 24f, 0f, 0f, 48f, true) else layout.carKeepOut(base.free, w, h, 24f, 48f, 0f, 0f, true)
     }
-
-    private fun frame(w: Float, h: Float, turnH: Float, callout: CalloutSize, notes: List<Pair<Float, Float>> = emptyList()) =
-        layout.frame(w, h, turnH, 64f, 72f, 173f, 48f, 106f, notes = notes, callout = callout, car = car(w, h, turnH))
-
-    @Test
-    fun theOpenListAlwaysGetsTheSlotItMeasuredItselfFor() {
-        val screens = listOf(320f to 544f, 360f to 568f, 360f to 640f, 393f to 803f, 411f to 843f, 600f to 912f).flatMap { (w, h) -> listOf(w to h, h to w) }
-        var checked = 0
-        for ((w, h) in screens) for (turnH in listOf(80f, 132f, 170f)) for (notes in listOf(emptyList(), listOf(150f to 36f))) {
-            val before = frame(w, h, turnH, compact, notes)
-            if (before.callout == null) continue
-            val room = OnTheWay.openRoomDp(before, 1f, layout.gap, OnTheWay.OPEN_MAX_DP, CalloutPlacement.MIN_BESIDE_DP)!!
-            if (room < 1f) continue
-            // As tall as it may be (it scrolls inside): still placed, clear of the speed pill, its notes and the car.
-            val open = frame(w, h, turnH, CalloutSize(OnTheWay.OPEN_MAX_DP) { room }, notes)
-            val s = open.callout
-            assertNotNull("open list waits on ${w}x$h, turn $turnH, room $room", s)
-            for (o in listOfNotNull(open.speed, open.car) + open.notes) assertFalse("$s meets $o on ${w}x$h", s!!.overlaps(o))
-            checked++
-        }
-        assertTrue("checked $checked layouts", checked >= 20)
-    }
-
-    @Test
-    fun noFrameYetMeansNoCap() {
-        assertNull(OnTheWay.openRoomDp(null, 2f, 16f, 520f, 160f))
-    }
-
-    // ---- How the card fits a narrow slot ----
 
     @Test
     fun aDistanceIsScaledToFitNeverBroken() {
@@ -236,81 +204,30 @@ class OnTheWayTest {
         assertTrue("narrowed $narrowed", narrowed > 0)
     }
 
-    @Test
-    fun theListHeadingGetsTwoFullWidthLinesWithNoWordBrokenElseTheShortOne() {
-        // "Parking near destination" on the 86 dp line of a 110 dp list beside the ring: "destination"
-        // (its longest word, about 80 dp at 14 sp) fits, two lines, nothing cut: drawn in full.
-        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = CalloutFit.textDp(110f), cut = false))
-        // The old row left it about 40 dp beside the sign and Close: "destination" would break mid-word.
-        assertFalse(CalloutFit.headingFits(longestWord = 80f, lineWidth = 40f, cut = false))
-        // Every word fits but they need a third line: cut, so the short heading.
-        assertFalse(CalloutFit.headingFits(longestWord = 30f, lineWidth = 40f, cut = true))
-        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = 80f, cut = false))
-        assertTrue(CalloutFit.headingFits(longestWord = 80f, lineWidth = Float.POSITIVE_INFINITY, cut = false))
-        // Off a car park the heading is short already.
-        val c = OnTheWay.rank(highway(stop("services", 5_000.0)), 1_000.0, emptyList(), hasNote = false)!!
-        assertEquals(OnTheWay.HEADING, OnTheWay.heading(c))
-        assertEquals(OnTheWay.HEADING, OnTheWay.shortHeading(c))
-    }
+    // ---- Where the open list goes ----
 
     @Test
-    fun theShortHeadingStaysUntilTheLineIsWiderThanWhereTheFullOneFailed() {
-        assertFalse(CalloutFit.keepShort(null, 200))
-        assertTrue(CalloutFit.keepShort(120, 120))
-        assertTrue(CalloutFit.keepShort(120, 90))
-        // Wider (the list lifted above the ring): the full heading is tried again.
-        assertFalse(CalloutFit.keepShort(120, 121))
-    }
-
-    // ---- In place or as a sheet ----
-
-    @Test
-    fun theListStaysInPlaceOnlyWithRoomForItsHeadingAndTwoRows() {
-        // CI frame 11-parking-list: the junction view and the full speed column left the slot about 80 dp,
-        // the heading part alone; in place it showed no car park at all. Now: the sheet.
-        assertFalse(OnTheWay.fitsInPlace(82f, 88f, listOf(66f, 66f, 66f)))
-        // Room for the heading and two rows (the third scrolls): in place, as before.
-        assertTrue(OnTheWay.fitsInPlace(220f, 88f, listOf(66f, 66f, 66f)))
-        assertFalse(OnTheWay.fitsInPlace(219f, 88f, listOf(66f, 66f, 66f)))
-        // Rounding between px and dp never sends it to the sheet.
-        assertTrue(OnTheWay.fitsInPlace(219.6f, 88f, listOf(66f, 66f, 66f)))
-        // A single suggestion: the heading and that one row.
-        assertTrue(OnTheWay.fitsInPlace(154f, 88f, listOf(66f)))
-        assertFalse(OnTheWay.fitsInPlace(150f, 88f, listOf(66f)))
-        // A tall row (a two-line name, tags on two lines) counts as measured.
-        assertFalse(OnTheWay.fitsInPlace(220f, 88f, listOf(100f, 66f)))
-        // Before the first layout there is no cap.
-        assertTrue(OnTheWay.fitsInPlace(null, 88f, listOf(66f, 66f)))
-    }
-
-    @Test
-    fun aSheetStaysASheetUntilClosedAndOpeningTriesInPlaceFirst() {
-        val (closed, inPlace, sheet) = Triple(OnTheWay.ListMode.CLOSED, OnTheWay.ListMode.IN_PLACE, OnTheWay.ListMode.SHEET)
-        assertEquals(inPlace, OnTheWay.opened(closed))
-        assertEquals(inPlace, OnTheWay.opened(inPlace))
-        // "All places ahead" from a row of the sheet goes back to the sheet, not into the crowded slot.
+    fun everyOpeningOfTheListOpensItsOwnPanel() {
+        val (closed, sheet) = OnTheWay.ListMode.CLOSED to OnTheWay.ListMode.SHEET
+        // "+N", a tap on the card without a highway sheet, "All places ahead": the panel, never the callout slot.
+        assertEquals(sheet, OnTheWay.opened(closed))
+        // Already open (e.g. "All places ahead" from one of its rows): it stays open.
         assertEquals(sheet, OnTheWay.opened(sheet))
-        assertEquals(sheet, OnTheWay.afterLayout(inPlace, fits = false))
-        assertEquals(inPlace, OnTheWay.afterLayout(inPlace, fits = true))
-        // More room later does not pull an open sheet back into the slot.
-        assertEquals(sheet, OnTheWay.afterLayout(sheet, fits = true))
-        assertEquals(closed, OnTheWay.afterLayout(closed, fits = false))
+        assertEquals(listOf(closed, sheet), OnTheWay.ListMode.entries.toList())
     }
 
     @Test
-    fun withTheJunctionViewAndTheFullSpeedColumnTheListOpensAsASheet() {
-        val head = 88f
-        val rows = listOf(66f, 66f, 66f)
-        // A 411 x 891 dp phone, as in CI: the turn card with its junction view, and the speed column with the
-        // limit, average speed and remaining distance.
-        val (w, h) = 411f to 891f
-        val crowdedTurn = 360f
-        val crowded = layout.frame(w, h, crowdedTurn, 64f, 72f, 235f, 48f, 106f, callout = compact, car = car(w, h, crowdedTurn))
-        val tight = OnTheWay.openRoomDp(crowded, 1f, layout.gap, OnTheWay.OPEN_MAX_DP, CalloutPlacement.MIN_BESIDE_DP)!!
-        assertFalse("room $tight", OnTheWay.fitsInPlace(tight, head, rows))
-        // A plain turn card and the compact speed pill: in place, as before.
-        val calm = layout.frame(w, h, 132f, 64f, 72f, 120f, 48f, 106f, callout = compact, car = car(w, h, 132f))
-        val roomy = OnTheWay.openRoomDp(calm, 1f, layout.gap, OnTheWay.OPEN_MAX_DP, CalloutPlacement.MIN_BESIDE_DP)!!
-        assertTrue("room $roomy", OnTheWay.fitsInPlace(roomy, head, rows))
+    fun theOpenListHasEveryPlaceInTheCardsOrderUnderItsHeading() {
+        val service = stop("services", 5_000.0, "Hollandse Brug")
+        val toll = stop("toll", 8_000.0)
+        val p1 = park("Q-Park", "fee", 300.0)
+        val p2 = park("", "", 450.0)
+        val parked = OnTheWay.rank(highway(service, toll), 1_000.0, listOf(p1, p2), hasNote = true)!!
+        // The panel lists the card's place and every one behind "+N", in the card's order, under the car-park heading.
+        assertEquals(listOf(p1, p2, service, toll), parked.all)
+        assertEquals(OnTheWay.PARKING_HEADING, OnTheWay.heading(parked))
+        val plain = OnTheWay.rank(highway(service, toll), 1_000.0, emptyList(), hasNote = false)!!
+        assertEquals(OnTheWay.HEADING, OnTheWay.heading(plain))
+        assertEquals("Close the list", OnTheWay.CLOSE)
     }
 }

@@ -466,15 +466,13 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   - parking near the destination on the final approach, as one more suggestion
     on the way (`ui/OnTheWay`, unit-tested): within 1 km of the destination the
     nearest car park takes the highway card's place bottom-left (the "P" sign,
-    its name, its distance to the destination), and "+N" opens the other car
-    parks (with their tags) and the highway's places in the card's own list
-    (Close or Back folds it; its heading has its own line under the sign and
-    Close, "Parking" when "Parking near destination" would not fit two lines
-    whole; when the slot has no room for the heading and two rows, e.g. with
-    the junction view and the full speed column, the same list opens as a
-    sheet like the highway ahead's, `OnTheWay.fitsInPlace`). Every suggestion,
-    a car park too, taps into the
-    same add-as-stop choice. Squeezed beside the car's ring, every kind keeps
+    its name, its distance to the destination), and "+N" opens every
+    suggestion, the other car parks (with their tags) and the highway's places,
+    in a panel of its own over the map like the highway ahead's sheet (its
+    sign and heading with Close, the charger note and the highway ahead as
+    rows; Close, Continue, a tap beside it or Back folds it). The callout
+    itself stays the small card. Every suggestion, a car park too, taps into
+    the same add-as-stop choice. Squeezed beside the car's ring, every kind keeps
     its name on its own line (two at most) and its distance on one line with
     its unit, drawn smaller rather than broken (`CalloutFit`);
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,

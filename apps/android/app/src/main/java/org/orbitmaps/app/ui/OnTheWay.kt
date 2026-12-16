@@ -22,19 +22,12 @@ object OnTheWay {
     /** The list's heading otherwise. */
     const val HEADING = "On the way"
 
-    /** The car-park heading when [PARKING_HEADING] cannot fit its line budget (TalkBack still says it in full). */
-    const val PARKING_SHORT = "Parking"
-
     const val CLOSE = "Close the list"
 
-    /** The open list's narrowest and widest (dp); the slot may make it narrower still. */
-    const val OPEN_MIN_DP = 200f
-    const val OPEN_MAX_DP = 260f
-
     /**
-     * What the callout slot holds: [shown] on the card (top first), [more] behind its "+N" (the open
-     * list shows [shown] then [more]), and whether the electric car's charger note is on the card
-     * ([noteShown]; otherwise it is a row of the list).
+     * What the callout slot holds: [shown] on the card (top first), [more] behind its "+N" (the list,
+     * in its own panel, shows [shown] then [more]), and whether the electric car's charger note is on
+     * the card ([noteShown]; the list has it as a row of its own either way).
      */
     data class Callout(val shown: List<HighwayStop>, val more: List<HighwayStop>, val noteShown: Boolean) {
         val all: List<HighwayStop> get() = shown + more
@@ -84,9 +77,6 @@ object OnTheWay {
 
     fun heading(c: Callout): String = if (c.parkingFirst) PARKING_HEADING else HEADING
 
-    /** The heading drawn when [heading] does not fit ([CalloutFit.headingFits]); "On the way" is short already. */
-    fun shortHeading(c: Callout): String = if (c.parkingFirst) PARKING_SHORT else HEADING
-
     /**
      * The card as one TalkBack item: as before for the highway ([HighwayText.hudCard]); with a car park
      * first, "Parking near destination: Q-Park, 300 metres from the destination, Paid. 2 more suggestions".
@@ -125,57 +115,14 @@ object OnTheWay {
         return projectOnLine(line.subList(i, line.size), cum.copyOfRange(i, cum.size), p)
     }
 
-    /** Where the user's opened list is: not open, in place in the callout slot, or as a sheet over the map. */
-    enum class ListMode { CLOSED, IN_PLACE, SHEET }
-
-    /** The list opened in place shows at least this many suggestions (all of them when fewer) with its heading. */
-    const val MIN_LIST_ROWS = 2
-
     /**
-     * Whether the open list, measured in place, shows its heading and its first [MIN_LIST_ROWS] rows
-     * whole in the [roomDp] the slot leaves ([openRoomDp], from the last measured layout; null before
-     * the first one: no cap). [headDp] is the heading part as measured (padding, sign and Close, the
-     * heading's lines), [rowDp] the rows as measured, in order. Pure, unit-tested (OnTheWayTest).
+     * Whether the user's list is open. Open, it is a panel of its own over the map ([OnTheWaySheet]),
+     * the way the highway ahead's details open: never squeezed into the callout slot.
      */
-    fun fitsInPlace(roomDp: Float?, headDp: Float, rowDp: List<Float>): Boolean {
-        if (roomDp == null) return true
-        // Half a dp of slack for rounding between px and dp.
-        return headDp + rowDp.take(MIN_LIST_ROWS).sum() <= roomDp + 0.5f
-    }
+    enum class ListMode { CLOSED, SHEET }
 
-    /**
-     * The list's place after a layout of it: opened in place and it does not fit ([fitsInPlace]) -> the
-     * sheet, the way the highway ahead's details open; a sheet stays a sheet until it is closed, so the
-     * list never jumps back and forth while the room changes. Only on open and on a real change of the
-     * room or of the rows' measured sizes, never per frame.
-     */
-    fun afterLayout(mode: ListMode, fits: Boolean): ListMode = if (mode == ListMode.IN_PLACE && !fits) ListMode.SHEET else mode
-
-    /** What a tap on "+N" (or "All places ahead" in the choice) does: open in place first; an open list stays where it is. */
-    fun opened(mode: ListMode): ListMode = if (mode == ListMode.CLOSED) ListMode.IN_PLACE else mode
-
-    /**
-     * How tall (dp) the open list may be in the callout slot of [frame] (px, [density] px per dp) without
-     * meeting the speed pill, its notes or the alert column above it, or the car's ring below it: the
-     * slot gives way to those, and the list would wait off screen otherwise. It scrolls within this.
-     * [widthPx] is the widest the list is drawn; [minBesidePx] as [CalloutPlacement.MIN_BESIDE_DP].
-     */
-    fun openRoomDp(frame: HudFrame?, density: Float, gapPx: Float, widthPx: Float, minBesidePx: Float): Float? {
-        if (frame == null || density <= 0f) return null
-        val colX = frame.pill.x
-        val bottom0 = frame.pill.y - gapPx
-        // The list goes above the car's ring when there is too little room beside it (CalloutPlacement).
-        val keep = frame.car?.grow(gapPx)
-        val bottom = if (keep != null && keep.x - colX < minBesidePx && keep.y < bottom0 && keep.x < colX + widthPx) keep.y else bottom0
-        var top = frame.turn.bottom + gapPx
-        if (!frame.landscape && frame.stack.h > 0.1f) top = maxOf(top, frame.stack.bottom + gapPx)
-        for (s in listOfNotNull(frame.speed) + frame.notes) {
-            if (s.isEmpty || s.x >= colX + widthPx || s.right <= colX || s.y >= bottom) continue
-            top = maxOf(top, s.bottom + gapPx)
-        }
-        // A pixel short of the edge, so rounding never makes the slot wait.
-        return ((bottom - top - 1f) / density).coerceAtLeast(0f)
-    }
+    /** What a tap on "+N", on the card (with no highway sheet) or on "All places ahead" in the choice does: open the panel; an open one stays open. */
+    fun opened(mode: ListMode): ListMode = if (mode == ListMode.CLOSED) ListMode.SHEET else mode
 }
 
 /**
@@ -203,19 +150,4 @@ object CalloutFit {
         available <= 0f -> 0f
         else -> available / natural
     }
-
-    /**
-     * Whether the open list's heading fits its own full-width line of [lineWidth]: its longest word
-     * ([longestWord], same unit) fits on a line, so no word is broken in the middle, and the words took
-     * at most [NAME_MAX_LINES] lines, so nothing was [cut]. When not, the short heading is drawn
-     * ([OnTheWay.shortHeading]). An unbounded line always fits.
-     */
-    fun headingFits(longestWord: Float, lineWidth: Float, cut: Boolean): Boolean = !cut && longestWord <= lineWidth
-
-    /**
-     * Whether the short heading stays at [width], given it was chosen when the full one did not fit at
-     * [shortAt] (null: never). Only a wider line tries the full heading again, so it never flips back
-     * and forth at one width.
-     */
-    fun keepShort(shortAt: Int?, width: Int): Boolean = shortAt != null && width <= shortAt
 }

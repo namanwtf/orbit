@@ -18,10 +18,10 @@ import kotlin.math.abs
  * them: a suggestion on the way like the others (ui/OnTheWay), in the callout bottom-left above the
  * trip bar (not a card under the turn card). The drive is slowed to 1× before the approach
  * ([guardApproach], from the drive's start; [run] then sets the trip bar's button to 1× too), so every
- * part runs before the car arrives: the callout ("parking-callout"); its "+N" opening the list with
- * at least two car parks seen whole ("parking-list"), in place or, when the slot is crowded (the
- * junction view and the full speed column on this approach), as a sheet; and Close folding it back; then a tap on the car park
- * opening the add-a-stop choice, closed with Cancel so the trip goes on unchanged.
+ * part runs before the car arrives: the callout ("parking-callout"); its "+N" opening the full list
+ * in its own panel over the map (the sheet with Continue, never in the callout slot) with at least
+ * two car parks seen whole ("parking-sheet"); and Close folding it back into the callout; then a tap
+ * on the car park opening the add-a-stop choice, closed with Cancel so the trip goes on unchanged.
  *
  * The route and its map data are fixed (the test region, the destination's car parks): a callout
  * that never shows, a car that arrives first, or fewer than two car parks fail the run.
@@ -42,7 +42,7 @@ object ParkingCalloutCheck {
     /** The card: its words start "Parking near destination: …". */
     private val CARD = By.descStartsWith("${OnTheWay.PARKING_HEADING}:")
 
-    /** The open list's heading: drawn in full or short ("Parking"), it says the full heading to TalkBack. */
+    /** The open list's heading, in its panel. */
     private val LIST_HEADING = By.desc(OnTheWay.PARKING_HEADING)
 
     /**
@@ -82,7 +82,7 @@ object ParkingCalloutCheck {
         )
         shot("parking-callout", "Final approach: the car parks near the destination as a suggestion on the way, the small callout bottom-left above the trip bar")
 
-        // "+N" first: the other car parks in the list, opened in place (or as a sheet when the slot is crowded).
+        // "+N" first: the other car parks in the list, opened in its own panel.
         val more: Point? = read(MORE, 5_000) { it.visibleCenter }
         if (more == null && arrived()) return failArrived("\"+N\" was found")
         report.check("ui", "the parking callout has \"+N\" for the other car parks", more != null, if (more != null) "shown" else "not shown", "shown (the destination has several car parks)")
@@ -92,22 +92,20 @@ object ParkingCalloutCheck {
             // The arrival sheet has the same heading over its own list.
             if (arrived()) return failArrived("the list was checked")
             val heading = opened.heading
-            report.check("ui", "\"+N\" opens the list", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen", opened.taps.joinToString("; "))
+            report.check("ui", "\"+N\" opens the list in its own panel", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen", opened.taps.joinToString("; "))
             if (heading != null) {
-                // In place in the callout slot, or as a sheet over the map when the slot has no room for the
-                // heading and two rows (the junction view and the full speed column on this approach): either
-                // way at least two car parks must be seen whole.
-                // The sheet slides up (220 ms) a frame after the list found no room in place: give it that long.
+                // A panel of its own over the map, the way the highway ahead's details open: it slides up
+                // (220 ms), so give the rows that long to be seen whole.
                 Device.waitFor(5_000, 250) { wholeCarParks() >= 2 }
                 val headingBounds = read(LIST_HEADING, 1_000) { it.visibleBounds }
-                // The sheet ends with Continue, as the highway ahead's sheet does; the list in place has none.
-                val sheet = ui.findObject(By.text("Continue")) != null
-                report.metric("parking_list_mode", if (sheet) "sheet" else "in place")
+                // The panel ends with Continue, as the highway ahead's sheet does.
+                val sheet = Device.find(By.text("Continue"), 2_000) != null
+                report.check("ui", "the list opens as its own panel, not in the callout slot", sheet, if (sheet) "panel with Continue" else "no Continue", "the panel with Continue")
                 headingBounds?.let { report.metric("parking_list_heading_bounds", it.toShortString()) }
                 val rows = wholeCarParks()
                 report.metric("parking_list_rows", rows)
-                report.check("ui", "the list shows the car parks", rows >= 2, rows, "≥ 2 car parks seen whole", if (sheet) "as a sheet" else "in place")
-                shot("parking-list", "The callout opened: every car park with its tags and distance to the destination, each a tap into the add-a-stop choice (in place, or as a sheet when the slot is crowded)")
+                report.check("ui", "the panel shows the car parks", rows >= 2, rows, "≥ 2 car parks seen whole")
+                shot("parking-sheet", "\"+N\" opened: every suggestion in its own panel, each car park with its tags and distance to the destination, each a tap into the add-a-stop choice")
                 val close = read(By.desc(OnTheWay.CLOSE), 3_000) { it.visibleCenter }
                 if (close == null && arrived()) return failArrived("the list was closed")
                 report.check("ui", "the list has a Close button", close != null, if (close != null) "shown" else "not shown", "shown")
