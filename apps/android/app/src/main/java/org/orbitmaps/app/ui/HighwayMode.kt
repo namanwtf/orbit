@@ -30,13 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlin.math.roundToInt
@@ -50,9 +44,6 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -219,36 +210,28 @@ fun AmenityIcon(a: Amenity, tint: Color, size: Dp) {
  * its icon, name, the distance), a car park near the destination (the "P" sign, its name, its
  * distance to the destination, its tags muted), the next toll gate (blue: its name and distance), then
  * [note] (an electric car's last charger in range) when it is on the card; "+N" when the list has
- * more. A tap on a place is the add-as-stop choice ([onPlace]); "+N" opens the list in place
- * ([onExpand]), as does a tap elsewhere on the card when there is no [onOpen] (the [HighwaySheet]).
- * Open, it is the full list (each place again a tap into the choice; the note and the highway
- * sheet as rows of their own) with Close, scrolling within [openMaxDp].
+ * more. A tap on a place is the add-as-stop choice ([onPlace]); "+N" opens the full list in a panel
+ * of its own ([onExpand], [OnTheWaySheet]), as does a tap elsewhere on the card when there is no
+ * [onOpen] (the [HighwaySheet]). The card itself never opens into the list: the slot stays this card.
  */
 @Composable
 fun OnTheWayCard(
     callout: OnTheWay.Callout,
     travelled: Double,
     units: Units,
-    open: Boolean,
-    onExpand: (Boolean) -> Unit,
+    /** Opens the full list in its own panel ([OnTheWaySheet]). */
+    onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     note: String? = null,
     /** A tap on the card outside its places: the highway sheet, when on a highway. */
     onOpen: (() -> Unit)? = null,
     /** A tap on a place: the add-as-stop choice (the toll gate and note still open the sheet). */
     onPlace: ((HighwayStop) -> Unit)? = null,
-    openMaxDp: Float? = null,
-    /** The list opened in place does not show its heading and two rows in [openMaxDp] (OnTheWay.fitsInPlace): open it as a sheet. */
-    onNoRoom: () -> Unit = {},
 ) {
-    if (open && callout.all.isNotEmpty()) {
-        OnTheWayList(callout, travelled, units, onClose = { onExpand(false) }, modifier, note, onOpen, onPlace, openMaxDp, onNoRoom)
-        return
-    }
     val c = LocalOrbitColors.current
     val said = OnTheWay.cardSaid(callout, travelled, units, note)
     val more = callout.more.size
-    val cardTap = onOpen ?: if (more > 0) ({ onExpand(true) }) else null
+    val cardTap = onOpen ?: if (more > 0) onExpand else null
     Frosted(modifier.widthIn(min = 150.dp, max = 220.dp), RoundedCornerShape(16.dp)) {
         Column(
             Modifier
@@ -264,7 +247,7 @@ fun OnTheWayCard(
                     if (chip) {
                         Row(Modifier.padding(start = CalloutFit.PAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
                             SuggestionSign(stop, 16)
-                            MoreChip(more) { onExpand(true) }
+                            MoreChip(more, onExpand)
                         }
                     }
                     Column(
@@ -313,7 +296,7 @@ private fun suggestionTint(stop: HighwayStop): Color = when {
     else -> stationTint()
 }
 
-/** "+N": the rest of the suggestions, opened in place. A small chip in a 48 dp button of its own, next to the first sign. */
+/** "+N": the rest of the suggestions, opened in their own panel ([OnTheWaySheet]). A small chip in a 48 dp button of its own, next to the first sign. */
 @Composable
 private fun MoreChip(more: Int, onExpand: () -> Unit) {
     val c = LocalOrbitColors.current
@@ -357,95 +340,13 @@ private fun SuggestionSign(stop: HighwayStop, size: Int) {
     }
 }
 
-/** The callout opened in place: every suggestion as a row by kind, the note and the highway sheet as rows, Close. */
-@Composable
-private fun OnTheWayList(
-    callout: OnTheWay.Callout,
-    travelled: Double,
-    units: Units,
-    onClose: () -> Unit,
-    modifier: Modifier,
-    note: String?,
-    onSheet: (() -> Unit)?,
-    onPlace: ((HighwayStop) -> Unit)?,
-    openMaxDp: Float?,
-    onNoRoom: () -> Unit,
-) {
-    val c = LocalOrbitColors.current
-    // The system Back closes the open list too (only while it is open), as Close does.
-    BackHandler(onBack = onClose)
-    val capped = if (openMaxDp != null) Modifier.heightIn(max = openMaxDp.dp) else Modifier
-    // The heading part and the rows as measured (px; the rows scroll, so they are measured whole even
-    // when the slot shows none of them): with the slot's room they decide whether the list stays here
-    // or opens as a sheet (OnTheWay.fitsInPlace). Read when a size or the room changes, not per frame.
-    val density = LocalDensity.current.density
-    var headPx by remember { mutableIntStateOf(0) }
-    val rowPx = remember(callout.all.size) { mutableStateListOf<Int>().apply { repeat(callout.all.size) { add(0) } } }
-    val want = minOf(OnTheWay.MIN_LIST_ROWS, callout.all.size)
-    val measured = headPx > 0 && (0 until want).all { rowPx[it] > 0 }
-    val fits = !measured || OnTheWay.fitsInPlace(openMaxDp, headPx / density + LIST_PAD_DP * 2, rowPx.take(want).map { it / density })
-    LaunchedEffect(measured, fits) { if (measured && !fits) onNoRoom() }
-    val shown = measured && fits
-    Frosted(
-        // Not drawn until measured and fitting, so a list with no room for its rows never shows (it opens as a sheet).
-        modifier.widthIn(min = OnTheWay.OPEN_MIN_DP.dp, max = OnTheWay.OPEN_MAX_DP.dp).graphicsLayer { alpha = if (shown) 1f else 0f },
-        RoundedCornerShape(16.dp),
-    ) {
-        Column(capped.padding(vertical = LIST_PAD_DP.dp)) {
-            Column(Modifier.onSizeChanged { headPx = it.height }) {
-                // The sign and Close on the top row; the heading on its own full-width line below them, two
-                // lines at most and no word broken, else the short heading (TalkBack still says it in full).
-                Row(Modifier.fillMaxWidth().padding(start = CalloutFit.PAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-                    callout.all.firstOrNull()?.let { if (it.isParking) SuggestionSign(it, 18) else GlyphIcon(Glyph.SERVICES, c.goodInk, 18.dp, Modifier.clearAndSetSemantics {}) }
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        Modifier
-                            .minTouchSize()
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable(role = Role.Button, onClick = onClose)
-                            .semantics { contentDescription = OnTheWay.CLOSE },
-                        contentAlignment = Alignment.Center,
-                    ) { GlyphIcon(Glyph.CLOSE, c.muted, 18.dp) }
-                }
-                val full = OnTheWay.heading(callout)
-                // The line width the full heading last failed at (null: it fits); decided from the text's own layout.
-                var shortAt by remember(full) { mutableStateOf<Int?>(null) }
-                Text(
-                    if (shortAt != null) OnTheWay.shortHeading(callout) else full,
-                    color = c.text,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = CalloutFit.NAME_MAX_LINES,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CalloutFit.PAD_DP.dp)
-                        .padding(bottom = 4.dp)
-                        .semantics { heading(); contentDescription = full },
-                    onTextLayout = { r ->
-                        val box = r.layoutInput.constraints
-                        val width = if (box.hasBoundedWidth) box.maxWidth else Int.MAX_VALUE
-                        if (shortAt == null) {
-                            if (!CalloutFit.headingFits(r.multiParagraph.intrinsics.minIntrinsicWidth, width.toFloat(), r.hasVisualOverflow)) shortAt = width
-                        } else if (!CalloutFit.keepShort(shortAt, width)) {
-                            shortAt = null
-                        }
-                    },
-                )
-            }
-            // The rows scroll when the slot is short; the heading and Close stay.
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                OnTheWayRows(callout, travelled, units, note, onSheet, onPlace) { i, h -> if (i < rowPx.size) rowPx[i] = h }
-            }
-        }
-    }
-}
-
 /**
- * The open list as a sheet over the map, the way the highway ahead's details open ([HighwaySheet]):
- * when the callout slot has no room for the list's heading and two rows (OnTheWay.fitsInPlace), e.g.
- * with the junction view and the full speed column on screen. Same heading, same rows, the same tap
- * into the add-as-stop choice; Close, Continue, a tap on the scrim and Back close it.
+ * The suggestions on the way, all of them, in a panel of their own over the map, the way the highway
+ * ahead's details open ([HighwaySheet]): opened by the card's "+N", by a tap on the card when there is
+ * no highway sheet, and by "All places ahead" in the add-as-stop choice. Its kind's sign and heading
+ * ("Parking near destination" when a car park leads, else "On the way") with Close; every suggestion
+ * as a row by kind with its sign and distance, each a tap into the add-as-stop choice; the charger
+ * note and the highway sheet as rows of their own; Close, Continue, a tap on the scrim and Back close it.
  */
 @Composable
 fun OnTheWaySheet(
@@ -519,13 +420,9 @@ fun OnTheWaySheet(
     }
 }
 
-/** The open list's top and bottom padding (dp). */
-private const val LIST_PAD_DP = 4f
-
 /**
- * The open list's rows, in place or in the sheet: every suggestion by kind (a tap into the add-as-stop
- * choice), then the charger note and the highway sheet as rows. [onRowSize] gets each suggestion row's
- * measured height (px) when it changes.
+ * The open list's rows ([OnTheWaySheet]): every suggestion by kind (a tap into the add-as-stop
+ * choice), then the charger note and the highway sheet as rows.
  */
 @Composable
 private fun OnTheWayRows(
@@ -535,10 +432,9 @@ private fun OnTheWayRows(
     note: String?,
     onSheet: (() -> Unit)?,
     onPlace: ((HighwayStop) -> Unit)?,
-    onRowSize: ((Int, Int) -> Unit)? = null,
 ) {
     val c = LocalOrbitColors.current
-    callout.all.forEachIndexed { i, stop ->
+    callout.all.forEach { stop ->
         val said = OnTheWay.said(stop, travelled, units)
         val tap = if (onPlace != null && HighwayText.canStop(stop)) {
             Modifier
@@ -553,8 +449,7 @@ private fun OnTheWayRows(
         }
         // As narrow as the card may be beside the car's ring: the name on its own full-width line (two at most),
         // then the sign, the distance on one line with its unit, and the tags or brand, muted.
-        val sized = if (onRowSize != null) Modifier.onSizeChanged { onRowSize(i, it.height) } else Modifier
-        Column(Modifier.fillMaxWidth().then(sized).heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp)) {
             Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = CalloutFit.NAME_MAX_LINES, overflow = TextOverflow.Ellipsis)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 SuggestionSign(stop, 14)
