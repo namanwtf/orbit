@@ -175,6 +175,20 @@ class HudLayout(
         return Slot(carX - half, carY - half, 2 * half, 2 * half)
     }
 
+    /**
+     * The room (width to height, px) the map buttons are measured in, from the [free] band of a
+     * frame laid out without them: the band's whole height (so a column that fits is never left
+     * out as too tall, and in landscape it is not cut at half the screen), and in width a third of
+     * the screen but no further left than the [car]'s ring, at least one button wide. The buttons
+     * (ui/DriveButtonColumn) wrap into a second column only inside that width.
+     */
+    fun buttonsRoom(free: Slot, car: Slot?, width: Float): Pair<Float, Float> {
+        val third = width / 3
+        val beside = car?.let { free.right - (it.right + gap) } ?: third
+        val w = beside.coerceAtMost(third).coerceAtLeast(DriveButtonStack.BUTTON_DP * dp)
+        return w to free.h.coerceAtLeast(0f)
+    }
+
     fun frame(
         width: Float,
         height: Float,

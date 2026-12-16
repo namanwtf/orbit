@@ -81,8 +81,10 @@ Play Services, and one switch, **Private mode**, turns every online feature off.
   Private mode.
 - Saved places in named, coloured lists with notes, Home and Work, back up to
   GeoJSON or GPX, and import from a Google Takeout export.
-- Where I parked, Share ETA, an emergency card that works with no signal, and
-  "Report a problem" on a place, sent as an anonymous OpenStreetMap note.
+- Where I parked, Share ETA, an emergency card that works with no signal (from
+  the More menu, or the red Emergency button on the drive screen without
+  ending the trip), and "Report a problem" on a place, sent as an anonymous
+  OpenStreetMap note.
 - GPX tracks (record, import, export) and a trip diary with fuel cost and CSV
   export.
 

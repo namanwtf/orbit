@@ -947,7 +947,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
         if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
         val emergencyOpen by vm.tripSafety.emergencyOpen.collectAsStateWithLifecycle()
-        if (emergencyOpen && !nav.active) EmergencyScreen(vm, units)
+        // Over the browse map, a free drive or a trip (the drive screen's red button): the trip goes on underneath. Never in the mini-map window.
+        if (emergencyOpen && !compact) EmergencyScreen(vm, units)
         if (tracksPage && !nav.active) TracksScreen(vm, units)
         // A quiet recording pill over the map while recording with the page closed, so it is
         // clear a track is being recorded; a tap opens the Tracks page to stop and save it.

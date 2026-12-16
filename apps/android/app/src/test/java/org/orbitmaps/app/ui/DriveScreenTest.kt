@@ -158,6 +158,13 @@ class DriveScreenTest {
     }
 
     @Test
+    fun emergencyIsOnTheDriveScreenInEveryCameraState() {
+        for (following in listOf(true, false)) for (overview in listOf(true, false)) for (northUp in listOf(true, false)) {
+            assertTrue("following $following, overview $overview, north-up $northUp", DriveButtons.of(following, overview, northUp).emergency)
+        }
+    }
+
+    @Test
     fun aCompassTapOnAPannedDriveHoldsNorthUpForTheReCenter() {
         val a = CompassReset.onTap(currentBearingDeg = 120.0, courseDeg = 90.0, following = false, northUpMode = false, driving = true)
         assertTrue(a.northUpMode)

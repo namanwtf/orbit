@@ -206,9 +206,10 @@ fun FreeDriveHost(
             // Fixes stopped (a tunnel, indoors, GPS off): said plainly; it goes with the next fix.
             AlertChip("GPS signal lost", Modifier.align(Alignment.Center))
         }
-        // Right edge: the compass, and re-center once the map is panned (ui/DriveButtons).
+        // Right edge: Emergency (the card over the drive, ui/DriveEmergency), the compass, and re-center once the map is panned (ui/DriveButtons).
         val shown = DriveButtons.of(following, overview = false, northUp = northUp)
         Column(Modifier.align(Alignment.CenterEnd).onGloballyPositioned { panels?.put("buttons", it.boundsInRoot()) }, verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+            if (shown.emergency) EmergencyHudButton(onClick = vm.tripSafety::openEmergency)
             if (shown.compass) CompassButton(cameraBearing, DriveButtons.compassLabel(following, northUp), onCompass)
             if (shown.locate) HudButton(Glyph.LOCATE, "Re-center on your position") { onFollowing(true) }
         }

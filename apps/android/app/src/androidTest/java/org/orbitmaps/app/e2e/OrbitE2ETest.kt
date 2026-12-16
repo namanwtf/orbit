@@ -331,6 +331,12 @@ class OrbitE2ETest {
             // reached the destination between finding the following car and reading MapLibre's placement (and
             // arrived, the app rightly takes the car and its boxes away), so the check read nothing to judge.
             frames?.let { CarLabels.check(report, it, "navigating_night") }
+            // The red Emergency button on the drive screen: the card over the drive, closed again, the trip going on (still at 1×).
+            val tripVm = viewModel()
+            EmergencyButtonCheck.run(report, "simulated drive", {
+                val n = tripVm.nav.value
+                EmergencyButtonCheck.Trip(n.active, n.arrived, n.hud?.remainingM)
+            }, ::screenshot)
             var speed = 1
             while (speed < args.simSpeed) {
                 // Matched by prefix: the accessibility description can lag one tap behind the label.
