@@ -7,16 +7,18 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- Drive: "+N" on the on-the-way card opens all suggestions in their own panel (tap one to add it as a stop) instead of a cramped list in the corner. (2026-12-16)
-
 ### In progress
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+## 1.1.70 — 2026-12-16
+
 ### Added
 - Drive: a red Emergency button on the drive screen opens the emergency card (call, share your location, nearest hospital, police and fuel) without ending the trip; "Go" there makes it the new destination straight away. (2026-12-16)
+
+### Changed
+- Drive: "+N" on the on-the-way card opens all suggestions in their own panel (tap one to add it as a stop) instead of a cramped list in the corner. (2026-12-16)
 
 ### Fixed
 - Region downloads for places with a car-free island just off the coast (Xiamen, in Fujian) or with no roads between their towns (Kivalliq and Kitikmeot, in Nunavut) get their updates again: the pack checks no longer mistake these for missing roads or missing map data. (2026-12-16)
