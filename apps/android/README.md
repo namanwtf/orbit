@@ -1346,6 +1346,22 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
   route data only has the route's own geometry, so the branch not taken is
   placed where such junctions usually have it (`branchesInferred = true`,
   drawn fainter than mapped roads).
+- **Emergency during a trip.** The drive screen's round map buttons start
+  with a red Emergency button, there for the whole trip (driving, walking,
+  cycling, and in free drive) in the day and night themes, never in the
+  mini-map window. It opens the same emergency card as Emergency in the map's
+  More menu, over the drive, which goes on underneath: call the local
+  emergency number (the phone app opens with it dialled), send the last
+  measured position by SMS (never a simulated drive's), and the nearest
+  hospital, police station and fuel station from the offline map. "Go" during
+  a trip makes that place the destination at once, on a new route from where
+  you are, without the stops still ahead; if no route is found the trip goes
+  on as it was and says so. In free drive, "Go" ends the free drive and shows
+  the route to start. Close or Back returns to the drive. No new location
+  requests and no network (`ui/DriveEmergency`, `trip/EmergencyGo`). When the
+  room between the turn card and the trip bar is short (a small phone,
+  landscape, a junction picture), the buttons wrap into a second column
+  beside the first, never over the car's ring (`HudLayout.buttonsRoom`).
 
 ### Lane view
 

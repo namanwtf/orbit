@@ -505,9 +505,12 @@ fun NavigationOverlay(
             }
         },
         buttons = {
-            Column(Modifier.hudOrder(HudOrder.BUTTONS), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+            // One column at the right edge, wrapped into a second one when the band is short (ui/DriveButtonColumn).
+            DriveButtonColumn(Modifier.hudOrder(HudOrder.BUTTONS)) {
                 // As before the calmer redesign: overview, search, compass and sound; re-center once panned (ui/DriveButtons).
                 val shown = DriveButtons.of(following, overview, northUp)
+                // Emergency first, for the whole trip: the emergency card over the drive, which goes on underneath (ui/DriveEmergency).
+                if (shown.emergency) EmergencyHudButton(onClick = vm.tripSafety::openEmergency)
                 HudButton(Glyph.OVERVIEW, if (overview) "Back to guidance" else "Route overview", active = overview) { onOverview(!overview) }
                 // Fuel, charging, toilets… ahead on the route (ui/SearchCategories, opened over the HUD).
                 if (shown.search) HudButton(Glyph.SEARCH, "Search along route") { vm.categories.openAlongRoute() }
@@ -661,11 +664,20 @@ private fun HudScaffold(
         val col = rules.columnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val pillP = m[1].firstOrNull()?.measure(Constraints(minWidth = col, maxWidth = col, maxHeight = (h * pillMaxFraction).toInt()))
         val pillH = pillP?.height ?: 0
-        val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h / 2))
         val turnMax = rules.turnMaxHeight(w.toFloat(), h.toFloat(), pillH.toFloat(), turnJunction).toInt().coerceAtLeast(0)
         // Anchored to the top edge: the whole width in portrait, the left column in landscape.
         val turnW = rules.turnWidth(w.toFloat(), h.toFloat()).toInt().coerceAtLeast(0)
         val turnP = m[0].firstOrNull()?.measure(Constraints(minWidth = turnW, maxWidth = turnW, maxHeight = turnMax))
+        // The car's place depends only on the free band (turn card, trip pill), never on the buttons, the speed pill or the callout.
+        val band = rules.frame(w.toFloat(), h.toFloat(), (turnP?.height ?: 0).toFloat(), pillH.toFloat(), 0f, 0f, 0f, 0f).free
+        val car = rules.carKeepOut(
+            band, w.toFloat(), h.toFloat(),
+            bars.getTop(this).toFloat(), bars.getBottom(this).toFloat(), bars.getLeft(this, direction).toFloat(), bars.getRight(this, direction).toFloat(),
+            headingUp,
+        )
+        // The map buttons: the band's height, and the width beside the car's ring (ui/DriveButtonColumn wraps them in it).
+        val buttonsRoom = rules.buttonsRoom(band, car, w.toFloat())
+        val buttonsP = m[5].firstOrNull()?.measure(Constraints(maxWidth = buttonsRoom.first.toInt().coerceAtLeast(0), maxHeight = buttonsRoom.second.toInt().coerceAtLeast(0)))
         // The speed pill takes its natural size (over the limit it grows downward); the layout compacts it if need be.
         val speedP = m[4].firstOrNull()?.measure(Constraints(maxWidth = w / 3, maxHeight = h))
         // The notes and the callout take their natural width, up to what is left beside the buttons and the rail.
@@ -684,12 +696,6 @@ private fun HudScaffold(
             wideStack = wideStack, stackContentHeight = contentH.toFloat(),
             notes = noteP.map { it.width.toFloat() to it.height.toFloat() },
             callout = calloutSize, car = car,
-        )
-        // The car's place depends only on the free band (turn card, trip pill), never on the speed pill or the callout.
-        val car = rules.carKeepOut(
-            frameFor(0, null).free, w.toFloat(), h.toFloat(),
-            bars.getTop(this).toFloat(), bars.getBottom(this).toFloat(), bars.getLeft(this, direction).toFloat(), bars.getRight(this, direction).toFloat(),
-            headingUp,
         )
         // First the alert column, in the room under the turn card: the speed pill shares that room, so the
         // panels it shows are picked to leave the pill's height free below them.

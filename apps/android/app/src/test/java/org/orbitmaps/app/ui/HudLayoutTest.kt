@@ -112,6 +112,38 @@ class HudLayoutTest {
     }
 
     @Test
+    fun theMapButtonsGetTheBandAndStayOffTheCar() {
+        // Four to six round buttons (Emergency, overview, search, compass, re-center, sound), measured in buttonsRoom.
+        for ((w, h) in screens) for (t in turnHeights) for (count in 4..6) for (withCar in listOf(true, false)) {
+            val what = "${w}x$h, turn $t, $count buttons, car $withCar"
+            val free = layout.frame(w, h, t, pillH, 0f, 0f, 0f, 0f).free
+            val car = if (withCar) car(w, h, t) else null
+            val (roomW, roomH) = layout.buttonsRoom(free, car, w)
+            assertTrue("one button wide at least on $what", roomW >= DriveButtonStack.BUTTON_DP)
+            val grid = DriveButtonStack.grid(count, 48, 48, 10, roomW.toInt(), roomH.toInt())
+            val f = layout.frame(w, h, t, pillH, speedW, speedH, grid.width.toFloat(), grid.height.toFloat(), car = car)
+            assertApart(f, what)
+            // Never left out as too tall when the band holds one button.
+            if (roomH >= 48f) assertNotNull("buttons on $what", f.buttons)
+            // A second column never reaches the car's ring.
+            val b = f.buttons
+            if (b != null && car != null && grid.width > 48) assertFalse("$b covers the car $car on $what", b.overlaps(car))
+        }
+    }
+
+    @Test
+    fun commonPhonesShowEveryMapButtonWhole() {
+        // Following (Emergency, overview, search, compass, sound) and panned (re-center as well), the car in its place.
+        for ((w, h) in listOf(360f to 568f, 393f to 803f, 411f to 843f, 568f to 360f, 803f to 393f, 843f to 411f)) for (count in 5..6) {
+            val free = layout.frame(w, h, 132f, pillH, 0f, 0f, 0f, 0f).free
+            val (roomW, roomH) = layout.buttonsRoom(free, car(w, h, 132f), w)
+            val grid = DriveButtonStack.grid(count, 48, 48, 10, roomW.toInt(), roomH.toInt())
+            assertTrue("all $count buttons on ${w}x$h", grid.cells.all { it != null })
+            assertNotNull("buttons on ${w}x$h", layout.frame(w, h, 132f, pillH, speedW, speedH, grid.width.toFloat(), grid.height.toFloat(), car = car(w, h, 132f)).buttons)
+        }
+    }
+
+    @Test
     fun railNeverMeetsTheTurnCardOrThePill() {
         for ((w, h) in screens) for (t in turnHeights) {
             val f = frame(w, h, t)

@@ -33,7 +33,7 @@ can be (`app/src/test/.../ui/AccessibilityTest.kt`,
   trip pill (End, distance, time left and arrival, simulation speed, sound:
   "Sound: voice. Switch to alerts only", "Sound: alerts only. Mute",
   "Sound: muted. Turn voice on"),
-  map buttons (overview, re-center), trip bar ("40 percent of the trip
+  map buttons (Emergency, overview, re-center), trip bar ("40 percent of the trip
   driven"), map credit. Then the car ("Your position", or "Your estimated
   position" in a tunnel). Each part is a traversal group, so its contents stay
   together.

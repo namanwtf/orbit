@@ -1841,8 +1841,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * never stops if no route is found. It stays the same trip: the distance
      * driven, the trip time and the mute switch carry over, and the user is
      * told (on screen, and by voice unless muted) that the destination changed.
+     * [keepStops] false (the emergency card's "Go") drops the stops still ahead: straight there.
      */
-    fun goThereInstead(place: Place) {
+    fun goThereInstead(place: Place, keepStops: Boolean = true) {
         categories.close()
         val n = _nav.value
         if (!n.active || n.arrived) {
@@ -1852,7 +1853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val from = origin() ?: return
         savedPlaces.remember(place)
         // The stops still ahead stay on the trip: only the destination changes.
-        val keptStops = (legEndTrip ?: n.trip).remaining.filterNot { StopPlan.sameAs(it, place) }
+        val keptStops = if (keepStops) (legEndTrip ?: n.trip).remaining.filterNot { StopPlan.sameAs(it, place) } else emptyList()
         detourJob?.cancel()
         _message.value = DestinationChange.searching(place.name)
         detourJob = viewModelScope.launch {
@@ -2908,7 +2909,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Go" in the emergency card: directions to the nearest hospital, police station or fuel. */
     fun goToHelp(hit: org.orbitmaps.app.search.categories.NearbyPlace) {
         tripSafety.closeEmergency()
-        routeTo(Place(hit.place.name, hit.place.category.placeLabel, hit.place.position))
+        val place = Place(hit.place.name, hit.place.category.placeLabel, hit.place.position)
+        val n = _nav.value
+        // Mid-trip the help replaces the destination straight away (trip/EmergencyGo).
+        when (org.orbitmaps.app.trip.EmergencyGo.way(n.active, n.arrived, freeDrive.active)) {
+            org.orbitmaps.app.trip.EmergencyGo.Way.NEW_DESTINATION -> goThereInstead(place, keepStops = false)
+            org.orbitmaps.app.trip.EmergencyGo.Way.END_FREE_DRIVE -> {
+                stopFreeDrive()
+                routeTo(place)
+            }
+            org.orbitmaps.app.trip.EmergencyGo.Way.FINISH_ARRIVAL -> {
+                finishArrival()
+                routeTo(place)
+            }
+            org.orbitmaps.app.trip.EmergencyGo.Way.PREVIEW -> routeTo(place)
+        }
     }
 
     /** The one-shot "Share ETA" text for the trip on screen, or null with no trip. */
