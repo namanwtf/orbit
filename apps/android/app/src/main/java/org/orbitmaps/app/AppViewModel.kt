@@ -250,6 +250,12 @@ data class NavUi(
     val progressBeforeM: Double = 0.0,
     /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
     val tripTimeS: Double = 0.0,
+    /**
+     * Display-only ETA slowdown factor, eased across fixes ([org.orbitmaps.app.nav.EtaCorrection]):
+     * 1.0 when the car keeps the route's planned pace, higher when it is moving slower. Resets to 1.0
+     * for a new trip (carried across a "go there instead"). Only the shown arrival time uses it.
+     */
+    val etaFactor: Double = 1.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
     val mode: TravelMode = TravelMode.DEFAULT,
     /** Over-speed warning, limit-change cue, camera / limit callout, average-speed zone (nav/SpeedWatch). */
@@ -3023,7 +3029,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
                 val routeInfo = currentRouteInfo(ui.route) ?: return
                 val fresh = org.orbitmaps.app.nav.RerouteShown.hud(
-                    ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })),
+                    ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }, ui.etaFactor)),
                 ) { engine.judgesOffRoute(trip) }
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
@@ -3047,6 +3053,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
                 val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
                 val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - tripStartedAt) / 1000.0
+                // Display-only ETA correction, eased from the kept factor (EtaCorrection): compared each fix
+                // against the route's planned pace, applied next fix to the shown arrival time and the notification.
+                val etaFactor = org.orbitmaps.app.nav.EtaCorrection.smoothed(ui.etaFactor, routeInfo.length, routeInfo.duration, ui.drivenM + step, tripTime)
+                engine.etaFactor = etaFactor
                 // Held still: the same Location object, so nothing keyed on it reruns.
                 val shown = lastShown
                 if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
@@ -3092,6 +3102,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // A reroute replaced the route: what was driven on the old one stays on the trip rail.
                     progressBeforeM = if (routeInfo === ui.route) ui.progressBeforeM else org.orbitmaps.app.nav.TripProgress.carried(ui.progressBeforeM, ui.route?.length ?: 0.0, ui.hud?.remainingM),
                     tripTimeS = tripTime,
+                    etaFactor = etaFactor,
                     gpsLost = estimatedFix,
                     estimating = estimatedFix,
                 )
