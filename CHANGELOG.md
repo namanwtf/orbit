@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
+
 ## 1.1.70 — 2026-12-16
 
 ### Added
