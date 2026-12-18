@@ -13,6 +13,7 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
 ### Changed
+- Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
 - On-the-way: each suggestion in the full list now shows a small “+ Add” hint, making it clear a tap adds that place as a stop.
 
 ## 1.1.70 — 2026-12-16
