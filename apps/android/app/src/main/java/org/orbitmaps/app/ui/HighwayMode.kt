@@ -436,26 +436,37 @@ private fun OnTheWayRows(
     val c = LocalOrbitColors.current
     callout.all.forEach { stop ->
         val said = OnTheWay.said(stop, travelled, units)
-        val tap = if (onPlace != null && HighwayText.canStop(stop)) {
+        val canAdd = onPlace != null && HighwayText.canStop(stop)
+        val tap = if (canAdd) {
             Modifier
-                .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace(stop) }
+                .clickable(role = Role.Button, onClickLabel = AheadStop.ACTION) { onPlace!!(stop) }
                 .clearAndSetSemantics {
                     contentDescription = said
                     role = Role.Button
-                    onClick(AheadStop.ACTION) { onPlace(stop); true }
+                    onClick(AheadStop.ACTION) { onPlace!!(stop); true }
                 }
         } else {
             Modifier.clearAndSetSemantics { contentDescription = said }
         }
         // As narrow as the card may be beside the car's ring: the name on its own full-width line (two at most),
-        // then the sign, the distance on one line with its unit, and the tags or brand, muted.
-        Column(Modifier.fillMaxWidth().heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp)) {
-            Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = CalloutFit.NAME_MAX_LINES, overflow = TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                SuggestionSign(stop, 14)
-                Text(RouteCardLabel.keepUnits(units.roadDistance(OnTheWay.distanceM(stop, travelled)).toString()), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                val sub = if (stop.isParking) HighwayText.parkingTags(stop) else if (stop.isPetrol) HighwayText.stationBrand(stop) else null
-                sub?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        // then the sign, the distance on one line with its unit, and the tags or brand, muted; the "+ Add" hint
+        // in the trailing slot when a tap adds the stop (the whole row is still the one tap target).
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = MinTouch).then(tap).padding(horizontal = CalloutFit.PAD_DP.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(HighwayText.placeName(stop), color = c.text, fontSize = 14.sp, maxLines = CalloutFit.NAME_MAX_LINES, overflow = TextOverflow.Ellipsis)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    SuggestionSign(stop, 14)
+                    Text(RouteCardLabel.keepUnits(units.roadDistance(OnTheWay.distanceM(stop, travelled)).toString()), color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    val sub = if (stop.isParking) HighwayText.parkingTags(stop) else if (stop.isPetrol) HighwayText.stationBrand(stop) else null
+                    sub?.let { Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+            if (canAdd) {
+                Spacer(Modifier.width(8.dp))
+                AddHint()
             }
         }
     }
@@ -482,6 +493,29 @@ private fun OnTheWayRows(
             Spacer(Modifier.width(8.dp))
             Text(HighwayText.TITLE, color = c.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/**
+ * The small "+ Add" hint in a suggestion row's trailing slot: a leading "+" glyph and the word "Add"
+ * on an inset pill, the accent as its ink so it reads clearly by day and night ([OrbitColors.accentInk],
+ * [OrbitColors.inset], the same chip as "+N"). A cue only, not a tap target of its own: the row stays
+ * the one button and the row's own semantics speak the add action, so this is cleared for TalkBack.
+ */
+@Composable
+private fun AddHint() {
+    val c = LocalOrbitColors.current
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.inset)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .clearAndSetSemantics { contentDescription = OnTheWay.ADD_SAID },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphIcon(Glyph.PLUS, c.accentInk, 12.dp)
+        Spacer(Modifier.width(3.dp))
+        Text(OnTheWay.ADD_HINT, color = c.accentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 

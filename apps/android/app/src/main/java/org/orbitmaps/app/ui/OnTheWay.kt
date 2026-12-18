@@ -24,6 +24,12 @@ object OnTheWay {
 
     const val CLOSE = "Close the list"
 
+    /** The small trailing hint on each suggestion row ("+ Add"): a visible cue that a tap on the row adds it as a stop. */
+    const val ADD_HINT = "Add"
+
+    /** The hint's TalkBack words. */
+    const val ADD_SAID = "Add as stop"
+
     /**
      * What the callout slot holds: [shown] on the card (top first), [more] behind its "+N" (the list,
      * in its own panel, shows [shown] then [more]), and whether the electric car's charger note is on

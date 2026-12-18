@@ -12,6 +12,9 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- On-the-way: each suggestion in the full list now shows a small “+ Add” hint, making it clear a tap adds that place as a stop.
+
 ## 1.1.70 — 2026-12-16
 
 ### Added

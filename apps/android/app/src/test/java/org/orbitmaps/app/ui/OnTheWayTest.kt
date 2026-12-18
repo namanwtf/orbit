@@ -230,4 +230,11 @@ class OnTheWayTest {
         assertEquals(OnTheWay.HEADING, OnTheWay.heading(plain))
         assertEquals("Close the list", OnTheWay.CLOSE)
     }
+
+    @Test
+    fun theAddHintReadsAddAndSaysAddAsStop() {
+        // The small trailing cue on every suggestion row: a short visible word, a plain TalkBack phrase.
+        assertEquals("Add", OnTheWay.ADD_HINT)
+        assertEquals("Add as stop", OnTheWay.ADD_SAID)
+    }
 }
