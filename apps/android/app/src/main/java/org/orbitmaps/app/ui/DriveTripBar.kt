@@ -97,8 +97,8 @@ fun DriveTripBar(
             ) {
                 if (hud != null) {
                     val d = units.distance(hud.remainingM)
-                    val left = units.duration(hud.remainingS)
-                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+                    val left = units.duration(hud.remainingSShown)
+                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingSShown * 1000).toLong())
                     // One TalkBack item; with large text the arrival and distance wrap under the minutes instead of being cut.
                     Column(
                         Modifier.weight(1f).semantics(mergeDescendants = true) {

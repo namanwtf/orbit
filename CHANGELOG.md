@@ -14,6 +14,7 @@ Dates are UTC.
 
 ### Changed
 - Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
+- Arrival time: while you're moving slower than the road normally allows, the estimated arrival now eases toward what you're actually doing instead of staying optimistic. (2026-12-18)
 
 ## 1.1.70 — 2026-12-16
 
