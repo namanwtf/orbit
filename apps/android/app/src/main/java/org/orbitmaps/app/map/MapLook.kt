@@ -152,10 +152,10 @@ object MapLooks {
         motorway = 0xFFD484, primary = 0xFFF4D2, minor = 0xFFFFFF,
         casing = 0xDADDE3, casingMajor = 0xE6CC7E, casingHighway = 0xE0A63A,
         label = 0x4B5563, labelStrong = 0x111827, halo = 0xFFFFFF,
-        wood = 0xC7E2B4, sand = 0xEFE6CF, waterLine = 0x80BAE2, buildingOutline = 0xD3CCBF, building3d = 0xEEF0F3,
+        wood = 0xC7E2B4, sand = 0xEFE6CF, waterLine = 0x80BAE2, buildingOutline = 0xD3CCBF, building3d = 0xE9E2D4,
         path = 0xC9C3B8, rail = 0xB8BCC6, boundary = 0x9AA3B5, country = 0x7C8599, waterLabel = 0x3B6D99, poi = 0x4B5563,
-        shadow = 0x4B5263, building3dLow = 0xEAE9E5, building3dTall = 0xF7F8FA,
-        deckHighway = 0xD29A3C, deckMajor = 0xCDB36A, deckPillar = 0xD4CFC3, deckShadow = 0xC8CDD6,
+        shadow = 0x4B5263, building3dLow = 0xDED6C8, building3dTall = 0xF4EFE4,
+        deckHighway = 0xD29A3C, deckMajor = 0xCDB36A, deckPillar = 0xC3B9A4, deckShadow = 0xC8CDD6,
     )
 
     /** The night template's colours (assets/styles/orbit-night.json). */
@@ -164,10 +164,10 @@ object MapLooks {
         motorway = 0x45588A, primary = 0x37445F, minor = 0x28303F,
         casing = 0x151C28, casingMajor = 0x19212F, casingHighway = 0x1C2538,
         label = 0x98A4BA, labelStrong = 0xD3DCEC, halo = 0x0A0E17,
-        wood = 0x102A1E, sand = 0x1A1D22, waterLine = 0x16364F, buildingOutline = 0x243247, building3d = 0x1B2333,
+        wood = 0x102A1E, sand = 0x1A1D22, waterLine = 0x16364F, buildingOutline = 0x243247, building3d = 0x1E2838,
         path = 0x2B3547, rail = 0x2A3346, boundary = 0x3A4560, country = 0x5A6684, waterLabel = 0x5A8CB2, poi = 0x98A4BA,
-        shadow = 0x000000, building3dLow = 0x171E2C, building3dTall = 0x2E3A52,
-        deckHighway = 0x7686B0, deckMajor = 0x66759B, deckPillar = 0x1B2232, deckShadow = 0x121826,
+        shadow = 0x000000, building3dLow = 0x141B28, building3dTall = 0x33425C,
+        deckHighway = 0x7686B0, deckMajor = 0x66759B, deckPillar = 0x26324A, deckShadow = 0x121826,
     )
 
     val AUTO = MapLook(

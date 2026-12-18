@@ -67,10 +67,10 @@ const NIGHT = {
   building: '#172230',
   buildingOutline: '#243247',
   /** 3D buildings: muted slate, a little lighter than the land (the light shades walls darker). */
-  building3d: '#1b2333',
-  /** Low blocks (no height in the data, a storey or so) sink towards the land; tall ones (40 m and up) lighten. */
-  building3dLow: '#171e2c',
-  building3dTall: '#2e3a52',
+  building3d: '#1e2838',
+  /** Low blocks (no height in the data, a storey or so) sink towards the land; tall ones (40 m and up) lift further, so towers stand out of the dark ground. */
+  building3dLow: '#141b28',
+  building3dTall: '#33425c',
   residential: '#121a27',
   rail: '#2a3346',
   path: '#2b3547',
@@ -88,7 +88,7 @@ const NIGHT = {
   bridgeHighwayCase: '#4b5d86',
   /** The soft ground shadow under a bridge (drawn at bridgeShadowOpacity, blurred). */
   bridgeShadow: '#000000',
-  bridgeShadowOpacity: 0.55,
+  bridgeShadowOpacity: 0.62,
   /**
    * Flyover decks (3D, flyoverDeckLayer): clearly lighter than the bridge casing and the roads below
    * at night, so the slab and its sides stand out of the dark ground; the light shades the sides.
@@ -96,17 +96,18 @@ const NIGHT = {
   deckHighway: '#7686b0',
   deckMajor: '#66759b',
   /**
-   * The pillars under long decks (flyoverPillarLayer): dark posts under the lit deck, no lighter
-   * than the darkest ground (the light shades their sides), so a panel over them reads as well.
+   * The pillars under long decks (flyoverPillarLayer): posts under the lit deck, lifted just
+   * clear of the dark ground so they read as columns (the light shades their sides), still below
+   * the deck's own tone, so a panel over them reads as well.
    */
-  deckPillar: '#1b2232',
+  deckPillar: '#26324a',
   /**
    * The ground under a deck (flyoverDeckShadowLayer), at deckShadowOpacity: the ground's own
    * colour by night, dimming the roads and lines under the deck; never darker than the ground,
    * so a panel over it reads as well as over the ground.
    */
   deckShadow: '#121826',
-  deckShadowOpacity: 0.5,
+  deckShadowOpacity: 0.62,
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -130,10 +131,11 @@ const DAY: Palette = {
   cemetery: '#d8e6cf',
   building: '#e7e1d6',
   buildingOutline: '#d3ccbf',
-  /** 3D buildings: very light cool grey, as pale as the land, so roofs and walls read by shading alone. */
-  building3d: '#eef0f3',
-  building3dLow: '#eae9e5',
-  building3dTall: '#f7f8fa',
+  /** 3D buildings: a warm neutral, spread wide enough that a skyline of mixed heights reads as varied masses rather than one pale slab; the light and gradient then shade the faces. */
+  building3d: '#e9e2d4',
+  /** Low blocks (a storey or so) a warm stone that sits above the land; tall ones (40 m and up) a lighter warm off-white, so height reads as a clear tonal rise. */
+  building3dLow: '#ded6c8',
+  building3dTall: '#f4efe4',
   residential: '#edeae3',
   rail: '#b8bcc6',
   path: '#c9c3b8',
@@ -147,14 +149,15 @@ const DAY: Palette = {
   bridgeMajorCase: '#ead693',
   bridgeHighwayCase: '#e6b558',
   bridgeShadow: '#4b5263',
-  bridgeShadowOpacity: 0.3,
+  bridgeShadowOpacity: 0.42,
   /** By day a deck is darker than the pale ground (its sides darker still), so its edge reads. */
   deckHighway: '#d29a3c',
   deckMajor: '#cdb36a',
-  deckPillar: '#d4cfc3',
+  /** Posts a warm grey, darker than the pale ground, so the columns under a deck read by day. */
+  deckPillar: '#c3b9a4',
   /** By day a soft grey band, no darker than the water (a panel over it reads as well). */
   deckShadow: '#c8cdd6',
-  deckShadowOpacity: 0.6,
+  deckShadowOpacity: 0.72,
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',
@@ -266,16 +269,18 @@ export const BUILDING_3D_LAYER = 'building-3d';
 /**
  * Light of the 3D buildings and decks, per theme (it only shades
  * fill-extrusion layers). Fixed to the viewport, from the upper left and
- * fairly high, so roofs face it and stay near their colour while walls are
- * darker; MapLibre shades a face between 1 - intensity and 1 of its colour,
- * and the vertical gradient darkens each wall towards its foot, so a block
- * reads as soft massing (dark at the base, light at the roof) rather than
- * a flat-coloured box. Strong enough by day that a deck's sides read darker
- * than the pale ground, and at night that a roof stands off its walls.
+ * raked a little lower than overhead, so the three faces of a block each
+ * catch the light differently: the roof brightest, the sunward wall next,
+ * the away wall darkest. MapLibre shades a face between 1 - intensity and 1
+ * of its colour, and the vertical gradient darkens each wall towards its
+ * foot, so a block reads as lit massing with distinct faces rather than a
+ * flat-coloured box. By day a soft warm sun, bright enough that walls stand
+ * clearly off the roofs and a deck's sides read darker than the ground; by
+ * night a dimmer, cooler light that still lifts a roof off its walls.
  */
 export const LIGHTS: Record<ThemeId, LightSpecification> = {
-  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.32, position: [1.15, 210, 40] },
-  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.4, position: [1.15, 210, 40] },
+  day: { anchor: 'viewport', color: '#fff1dd', intensity: 0.5, position: [1.5, 205, 55] },
+  night: { anchor: 'viewport', color: '#cfd8ec', intensity: 0.38, position: [1.5, 205, 55] },
 };
 
 /**
@@ -507,17 +512,17 @@ function bridgeShadowLayer(palette: Palette): LayerSpecification {
         18,
         byClass(40, 31, 17),
       ] as ExpressionSpecification,
-      'line-blur': ['interpolate', ['linear'], ['zoom'], 13, 1, 15, 3, 18, 8] as ExpressionSpecification,
+      'line-blur': ['interpolate', ['linear'], ['zoom'], 13, 1.5, 15, 4, 18, 10] as ExpressionSpecification,
       'line-translate': [
         'interpolate',
         ['linear'],
         ['zoom'],
         13,
-        ['literal', [0.5, 1]],
+        ['literal', [1, 2]],
         15,
-        ['literal', [1.5, 3]],
+        ['literal', [2.5, 5]],
         18,
-        ['literal', [3, 7]],
+        ['literal', [5, 11]],
       ] as unknown as ExpressionSpecification,
       'line-translate-anchor': 'viewport',
     },
@@ -653,13 +658,13 @@ function flyoverDeckShadowLayer(palette: Palette): LayerSpecification {
         ['linear'],
         ['zoom'],
         14,
-        ['literal', [1, 2]],
+        ['literal', [1.5, 3]],
         15,
-        ['literal', [2, 4]],
+        ['literal', [3, 6]],
         17,
-        ['literal', [4, 9]],
-        18,
         ['literal', [6, 13]],
+        18,
+        ['literal', [9, 19]],
       ] as unknown as ExpressionSpecification,
       'fill-translate-anchor': 'viewport',
     },

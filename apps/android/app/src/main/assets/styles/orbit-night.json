@@ -5,12 +5,12 @@
  "sprite": "asset://sprites/orbit-night",
  "light": {
   "anchor": "viewport",
-  "color": "#ffffff",
-  "intensity": 0.4,
+  "color": "#cfd8ec",
+  "intensity": 0.38,
   "position": [
-   1.15,
-   210,
-   40
+   1.5,
+   205,
+   55
   ]
  },
  "sources": {
@@ -1450,7 +1450,7 @@
    },
    "paint": {
     "line-color": "#000000",
-    "line-opacity": 0.55,
+    "line-opacity": 0.62,
     "line-width": [
      "interpolate",
      [
@@ -1530,11 +1530,11 @@
       "zoom"
      ],
      13,
-     1,
+     1.5,
      15,
-     3,
+     4,
      18,
-     8
+     10
     ],
     "line-translate": [
      "interpolate",
@@ -1548,24 +1548,24 @@
      [
       "literal",
       [
-       0.5,
-       1
+       1,
+       2
       ]
      ],
      15,
      [
       "literal",
       [
-       1.5,
-       3
+       2.5,
+       5
       ]
      ],
      18,
      [
       "literal",
       [
-       3,
-       7
+       5,
+       11
       ]
      ]
     ],
@@ -1974,7 +1974,7 @@
    "minzoom": 14,
    "paint": {
     "fill-color": "#121826",
-    "fill-opacity": 0.5,
+    "fill-opacity": 0.62,
     "fill-antialias": true,
     "fill-translate": [
      "interpolate",
@@ -1988,32 +1988,32 @@
      [
       "literal",
       [
-       1,
-       2
+       1.5,
+       3
       ]
      ],
      15,
      [
       "literal",
       [
-       2,
-       4
+       3,
+       6
       ]
      ],
      17,
      [
       "literal",
       [
-       4,
-       9
+       6,
+       13
       ]
      ],
      18,
      [
       "literal",
       [
-       6,
-       13
+       9,
+       19
       ]
      ]
     ],
@@ -2027,7 +2027,7 @@
    "source-layer": "flyover_pillar",
    "minzoom": 15,
    "paint": {
-    "fill-extrusion-color": "#1b2232",
+    "fill-extrusion-color": "#26324a",
     "fill-extrusion-height": [
      "interpolate",
      [
@@ -2468,11 +2468,11 @@
       ]
      ],
      4,
-     "#171e2c",
+     "#141b28",
      15,
-     "#1b2333",
+     "#1e2838",
      40,
-     "#2e3a52"
+     "#33425c"
     ],
     "fill-extrusion-height": [
      "interpolate",
@@ -5098,9 +5098,9 @@
    "cemetery": "#132a20",
    "building": "#172230",
    "buildingOutline": "#243247",
-   "building3d": "#1b2333",
-   "building3dLow": "#171e2c",
-   "building3dTall": "#2e3a52",
+   "building3d": "#1e2838",
+   "building3dLow": "#141b28",
+   "building3dTall": "#33425c",
    "residential": "#121a27",
    "rail": "#2a3346",
    "path": "#2b3547",
@@ -5114,12 +5114,12 @@
    "bridgeMajorCase": "#3e4b66",
    "bridgeHighwayCase": "#4b5d86",
    "bridgeShadow": "#000000",
-   "bridgeShadowOpacity": 0.55,
+   "bridgeShadowOpacity": 0.62,
    "deckHighway": "#7686b0",
    "deckMajor": "#66759b",
-   "deckPillar": "#1b2232",
+   "deckPillar": "#26324a",
    "deckShadow": "#121826",
-   "deckShadowOpacity": 0.5,
+   "deckShadowOpacity": 0.62,
    "label": "#98a4ba",
    "labelStrong": "#d3dcec",
    "halo": "#0a0e17",

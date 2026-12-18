@@ -12,6 +12,10 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 
+### Changed
+- The 3D map now lights buildings so their roofs and walls catch the light differently, and tints them a warmer tone that steps from short blocks to tall towers, so a tilted city reads as lit, solid massing instead of flat grey boxes. (2026-12-18)
+- Elevated roads and flyovers read more clearly as raised above the road beneath: their support pillars now stand out as columns and a stronger soft ground shadow makes the deck look like it is floating, by day and night. (2026-12-18)
+
 ## 1.1.70 — 2026-12-16
 
 ### Added
