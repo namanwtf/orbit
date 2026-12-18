@@ -271,6 +271,14 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
         const val BROWSE_INTERVAL_MS = 5_000L
         const val BROWSE_SAVER_INTERVAL_MS = 10_000L
 
+        /**
+         * The browse map's GPS interval once the user has been standing still for a while (30 s):
+         * widened from the 5–10 s above to save battery while the position is not changing, and
+         * only while browsing, never navigating (location/BrowseStill). Snaps back the moment a
+         * move resumes.
+         */
+        const val BROWSE_STILL_INTERVAL_MS = 30_000L
+
         /** How old a cached last-known fix may be and still seed the first position (6 h). */
         const val LAST_KNOWN_MAX_AGE_MS = 6 * 60 * 60 * 1_000L
 
