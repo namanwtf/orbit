@@ -90,6 +90,13 @@ data class HudState(
      * starts before it, so it shows the bend and then the turn.
      */
     val stepBendM: Double? = null,
+    /**
+     * The remaining time to SHOW (seconds): [remainingS] eased toward what the car is actually doing
+     * when it is moving slower than the route was planned for ([EtaCorrection]). Equal to [remainingS]
+     * unless a correction applies. Display only — the trip bar, overview, per-stop lines and
+     * notification read this; routing, guidance and arrival detection keep the router's [remainingS].
+     */
+    val remainingSShown: Double = remainingS,
 ) {
     /** The limit to draw: the posted one, else the inferred one (in its lighter style). */
     val shownSpeedLimit: SpeedLimit? get() = speedLimit ?: inferredSpeedLimit
@@ -112,7 +119,7 @@ data class HudState(
         /** Junction views appear this far before the fork or exit. */
         const val JUNCTION_WINDOW_M = 800.0
 
-        fun from(trip: TripState.Navigating, route: RouteInfo, destination: String?, guidance: RouteGuidance? = null): HudState {
+        fun from(trip: TripState.Navigating, route: RouteInfo, destination: String?, guidance: RouteGuidance? = null, etaFactor: Double = 1.0): HudState {
             val steps = trip.remainingSteps
             val current: RouteStep? = steps.firstOrNull()
             val visual: VisualInstruction? = trip.visualInstruction ?: current?.visualInstructions?.firstOrNull()
@@ -161,6 +168,8 @@ data class HudState(
                 road = current?.roadName.orEmpty(),
                 remainingM = remaining,
                 remainingS = trip.progress.durationRemaining,
+                // Display-only nudge toward the car's actual pace; the router's own seconds stay in [remainingS].
+                remainingSShown = EtaCorrection.correctedRemainingS(trip.progress.durationRemaining, etaFactor, remaining, route.length),
                 travelled = travelled,
                 routeLength = route.lineLength,
                 speedLimit = posted(annotation),

@@ -229,8 +229,8 @@ fun NavigationOverlay(
     // and "Arrived at stop 1 of 3" with Continue (stops/).
     val trip = nav.trip
     val stopClock: (Double) -> String = { units.clock(System.currentTimeMillis() + (it * 1000).toLong()) }
-    val stopLine = if (hud != null && trip.remaining.isNotEmpty()) StopHud.nextLine(trip, route?.legs, hud.remainingS, stopClock) else null
-    val stopLines = if (overview && hud != null && trip.remaining.isNotEmpty()) StopHud.overviewLines(trip, route?.legs, routing.destination?.name, hud.remainingS, stopClock) else emptyList()
+    val stopLine = if (hud != null && trip.remaining.isNotEmpty()) StopHud.nextLine(trip, route?.legs, hud.remainingSShown, stopClock) else null
+    val stopLines = if (overview && hud != null && trip.remaining.isNotEmpty()) StopHud.overviewLines(trip, route?.legs, routing.destination?.name, hud.remainingSShown, stopClock) else emptyList()
     trip.arrival?.let { arrival ->
         Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp), contentAlignment = Alignment.Center) {
             StopArrivalCard(arrival, onContinue = vm::continueFromStop, modifier = Modifier.widthIn(max = 420.dp))
