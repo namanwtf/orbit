@@ -732,6 +732,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val browseIntervals = MutableStateFlow(GpsLocationProvider.BROWSE_INTERVAL_MS)
     /** Browse fixes within a few metres of the last, skipped while a current GPS fix is shown (location/SameSpot). */
     private val browseSameSpot = org.orbitmaps.app.location.SameSpot()
+    /** The position the browse still-detector measures movement from; a fix farther than BrowseStill.STILL_RADIUS_M resets it and the clock (location/BrowseStill). */
+    private var browseStillAnchor: LngLat? = null
+    /** Elapsed-realtime of the last browse move (so, since when the user has been still); null until the first browse fix, so the interval never widens before a fix. */
+    private var browseStillSinceMs: Long? = null
     private var searchJob: Job? = null
     /** A query opened from a link or shared text: offline only, online search offered (search/LinkQuery). */
     private val linkQuery = org.orbitmaps.app.search.LinkQuery()
@@ -1172,7 +1176,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         networkAuto.watch(_screen.value == Screen.MAP)
         val saver = store.value.batterySaver || _powerSave.value
-        val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        val normalInterval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        // Battery: standing still (and only once a fix is in hand, so a cold first fix is never delayed),
+        // the browse GPS is asked less often; any move snaps it back (location/BrowseStill). Movement is
+        // tracked per fix in the stream below; this reads the state it keeps.
+        val interval = org.orbitmaps.app.location.BrowseStill.interval(
+            hasPosition = _location.value != null,
+            lastMoveMs = browseStillSinceMs,
+            nowMs = SystemClock.elapsedRealtime(),
+            normalMs = normalInterval,
+            stillMs = GpsLocationProvider.BROWSE_STILL_INTERVAL_MS,
+        )
         // One GPS request while browsing: kept as it is when the position turns old or current, a new
         // interval changed in place, never dropped and asked for again (location/BrowseRequest).
         when (org.orbitmaps.app.location.BrowseRequest.change(browseJob?.isActive == true, browseIntervals.value, interval)) {
@@ -1187,6 +1201,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         browseIntervals.value = interval
         browsePositioner.reset()
         browseSameSpot.reset()
+        // A real start of browsing: forget the old anchor so stillness is re-earned from the first fix.
+        browseStillAnchor = null
+        browseStillSinceMs = null
         browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
@@ -1202,6 +1219,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             gps.browseUpdates(browseIntervals).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                // Battery: track movement against an anchor (before the same-spot filter, so every arriving
+                // fix counts) so the interval can widen while parked and snap back on the first move. A move
+                // resets the anchor and the still clock; then re-evaluate the interval (idempotent: a KEEP
+                // when nothing changed, a RETUNE in place otherwise) (location/BrowseStill).
+                val stillNow = SystemClock.elapsedRealtime()
+                val stillHere = LngLat(loc.longitude, loc.latitude)
+                val stillAnchor = browseStillAnchor
+                if (stillAnchor == null || org.orbitmaps.app.location.BrowseStill.moved(stillAnchor, stillHere)) {
+                    browseStillAnchor = stillHere
+                    browseStillSinceMs = stillNow
+                }
+                updateBrowseLocation()
                 // Within a few metres of the last while a current GPS fix is shown: it only says the position is
                 // still current (the dot stays live), with no positioning work (location/SameSpot).
                 val shownIsCurrentGps = _location.value != null && shownFix.newest?.live == true && !shownFix.isOld()
