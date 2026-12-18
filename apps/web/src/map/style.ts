@@ -306,6 +306,14 @@ const BUILDING_HEIGHT: ExpressionSpecification = [
 
 /** The 3D buildings' opacity: a little see-through, so blocks read as soft massing and the streets behind show faintly. */
 export const BUILDING_3D_OPACITY = 0.82;
+/**
+ * The 3D buildings' rounded corner distance, in metres: eases the hard
+ * vertical edges of each block so a tilted skyline reads as modelled massing
+ * rather than sharp cubes. A honoured paint property on MapLibre Android
+ * 13.8.0 (fill-extrusion-rounded-corner-distance); kept small so small
+ * footprints do not round away.
+ */
+export const BUILDING_3D_CORNER_M = 3;
 
 /**
  * The 3D buildings: OpenMapTiles' render_height and render_min_height (a
@@ -325,6 +333,8 @@ function building3dLayer(palette: Palette): LayerSpecification {
     'source-layer': 'building',
     minzoom: 15,
     filter: ['!=', ['get', 'hide_3d'], true],
+    // Rounded corners are a layout property on MapLibre 13.8.0 (and gl-js), not paint.
+    layout: { 'fill-extrusion-rounded-corner-distance': BUILDING_3D_CORNER_M } as unknown as LayerSpecification['layout'],
     paint: {
       'fill-extrusion-color': [
         'interpolate',
@@ -566,6 +576,8 @@ export const DECK_THICKNESS_M = 2.5;
  * (with the deck's shadow on it), as passing beneath.
  */
 export const DECK_OPACITY = 0.85;
+/** The decks' rounded corner distance, in metres: a slight easing of the slab's edges (kept small; a thin slab rounds quickly). */
+export const DECK_CORNER_M = 1.5;
 /**
  * The decks' height by zoom, as [zoom, factor] stops (linear between them): flat at 14 (where the
  * tiles' decks start), then raised by half again at 15 and back to true height at 17. At the
@@ -625,6 +637,8 @@ function flyoverDeckLayer(palette: Palette): LayerSpecification {
     source: 'omt',
     'source-layer': FLYOVER_DECK_SOURCE_LAYER,
     minzoom: DECK_ZOOM_SCALE[0]![0],
+    // Rounded corners are a layout property on MapLibre 13.8.0 (and gl-js), not paint.
+    layout: { 'fill-extrusion-rounded-corner-distance': DECK_CORNER_M } as unknown as LayerSpecification['layout'],
     paint: {
       'fill-extrusion-color': deckColor(palette),
       'fill-extrusion-height': deckByZoom(DECK_TOP),

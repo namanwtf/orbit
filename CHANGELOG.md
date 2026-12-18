@@ -14,7 +14,7 @@ Dates are UTC.
 
 ### Changed
 - Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
-- The 3D map now lights buildings so their roofs and walls catch the light differently, and tints them a warmer tone that steps from short blocks to tall towers, so a tilted city reads as lit, solid massing instead of flat grey boxes. (2026-12-18)
+- The 3D map now lights buildings so their roofs and walls catch the light differently, tints them a warmer tone that steps from short blocks to tall towers, and softens their hard corners, so a tilted city reads as lit, solid massing instead of sharp flat boxes. (2026-12-18)
 - Elevated roads and flyovers read more clearly as raised above the road beneath: their support pillars now stand out as columns and a stronger soft ground shadow makes the deck look like it is floating, by day and night. (2026-12-18)
 
 ## 1.1.70 — 2026-12-16

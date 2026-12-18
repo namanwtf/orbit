@@ -2167,6 +2167,9 @@
    "source": "omt",
    "source-layer": "flyover_deck",
    "minzoom": 14,
+   "layout": {
+    "fill-extrusion-rounded-corner-distance": 1.5
+   },
    "paint": {
     "fill-extrusion-color": [
      "match",
@@ -2441,6 +2444,9 @@
     ],
     true
    ],
+   "layout": {
+    "fill-extrusion-rounded-corner-distance": 3
+   },
    "paint": {
     "fill-extrusion-color": [
      "interpolate",
