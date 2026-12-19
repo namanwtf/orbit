@@ -13,6 +13,8 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
 
+## 1.1.71 — 2026-12-19
+
 ### Changed
 - Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
 - Arrival time: while you're moving slower than the road normally allows, the estimated arrival now eases toward what you're actually doing instead of staying optimistic. (2026-12-18)
