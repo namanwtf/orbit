@@ -13,6 +13,9 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
 
+### Changed
+- Drive: when you look around a tilted map while driving, your car now stands up as a real 3D vehicle instead of a flat drawing, and lies flat again when you turn the map so it would face sideways or toward you.
+
 ## 1.1.71 — 2026-12-19
 
 ### Changed

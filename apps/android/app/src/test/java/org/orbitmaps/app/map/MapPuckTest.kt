@@ -300,8 +300,9 @@ class MapPuckTest {
         val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
         val layers = (0 until style.getJSONArray("layers").length()).map { style.getJSONArray("layers").getJSONObject(it) }
         val ids = layers.map { it.getString("id") }
-        // The car has its own layer, on top, above the 3D buildings and the arrow/dot layer.
-        assertEquals(OrbitStyle.PUCK_CAR_LAYER, ids.last())
+        // The flat car has its own layer, above the 3D buildings and the arrow/dot layer; the chase
+        // car's layer (theOnMapCarStandsUpAsAThreeDChaseSprite) is the only thing on top of it.
+        assertEquals(listOf(OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER), ids.takeLast(2))
         assertTrue(ids.indexOf(OrbitStyle.PUCK_CAR_LAYER) > ids.indexOf("building-3d"))
         val car = layers.first { it.getString("id") == OrbitStyle.PUCK_CAR_LAYER }
         val layout = car.getJSONObject("layout")
@@ -310,13 +311,51 @@ class MapPuckTest {
         assertEquals("map", layout.getString("icon-pitch-alignment"))
         assertEquals("map", layout.getString("icon-rotation-alignment"))
         assertEquals(OrbitStyle.PUCK_CAR, layout.getString("icon-image"))
-        assertEquals(OrbitStyle.CAR_FILTER.replace(" ", ""), car.getJSONArray("filter").toString())
+        // It is the car with no chase look (the default): a flat car never shows at the same time as the chase one.
+        assertEquals(OrbitStyle.FLAT_CAR_FILTER.replace(" ", ""), car.getJSONArray("filter").toString())
         // The arrow/dot layer never draws the car, so the two never show at once; both dim alike.
         val puck = layers.first { it.getString("id") == OrbitStyle.PUCK }
         assertEquals(OrbitStyle.ARROW_FILTER.replace(" ", ""), puck.getJSONArray("filter").toString())
         assertTrue(OrbitStyle.ARROW_FILTER.contains("[\"!\",${OrbitStyle.CAR_FILTER}]"))
         assertFalse(puck.getJSONObject("layout").toString().contains(OrbitStyle.PUCK_CAR))
         assertEquals(puck.getJSONObject("paint").toString(), car.getJSONObject("paint").toString())
+    }
+
+    @Test
+    fun theOnMapCarStandsUpAsAThreeDChaseSpriteWhenItPointsAwayOnATiltedMap() {
+        val candidates = listOf(File("src/main/assets/styles/orbit-night.json"), File("app/src/main/assets/styles/orbit-night.json"))
+        val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
+        val layers = (0 until style.getJSONArray("layers").length()).map { style.getJSONArray("layers").getJSONObject(it) }
+        val chase = layers.first { it.getString("id") == OrbitStyle.PUCK_CAR_CHASE_LAYER }
+        val layout = chase.getJSONObject("layout")
+        // The pre-pitched sprite stands up to the screen (billboard) but turns with the map, like the
+        // arrow, so it reads as a real vehicle instead of a flat drawing on a slope.
+        assertEquals("viewport", layout.getString("icon-pitch-alignment"))
+        assertEquals("map", layout.getString("icon-rotation-alignment"))
+        // Its image is the sprite the feature names (picked from the camera pitch, nav/CarPuckLook).
+        assertEquals("""["get","${OrbitStyle.PUCK_CAR_SPRITE}"]""", layout.getJSONArray("icon-image").toString())
+        assertEquals(OrbitStyle.CHASE_CAR_FILTER.replace(" ", ""), chase.getJSONArray("filter").toString())
+        // The chase feature carries the look flag and the sprite id for its pitch bucket; the flat one neither.
+        val chaseLook = org.orbitmaps.app.nav.CarPuckLook(chase = true, spritePitch = 30)
+        val props = JSONObject(
+            MapController.puckGeoJson(MapPuck(LngLat(4.9, 52.0), 90.0, dimmed = false, car = true), null, chaseLook),
+        ).getJSONObject("properties")
+        assertEquals(OrbitStyle.PUCK_CAR_LOOK_CHASE, props.getString(OrbitStyle.PUCK_CAR_LOOK))
+        assertEquals(OrbitStyle.carSpriteImage(30), props.getString(OrbitStyle.PUCK_CAR_SPRITE))
+        assertEquals("orbit-puck-car-p30", props.getString(OrbitStyle.PUCK_CAR_SPRITE))
+        // Flat (no chase look): neither property, so the flat layer draws it and the chase layer does not.
+        val flat = JSONObject(
+            MapController.puckGeoJson(
+                MapPuck(LngLat(4.9, 52.0), 90.0, dimmed = false, car = true), null,
+                org.orbitmaps.app.nav.CarPuckLook(chase = false, spritePitch = 0),
+            ),
+        ).getJSONObject("properties")
+        assertFalse(flat.has(OrbitStyle.PUCK_CAR_LOOK))
+        assertFalse(flat.has(OrbitStyle.PUCK_CAR_SPRITE))
+        // The sprite ids are the car-pXX assets the app bundles, zero-padded to two digits.
+        assertEquals("orbit-puck-car-p00", OrbitStyle.carSpriteImage(0))
+        assertEquals("orbit-puck-car-p05", OrbitStyle.carSpriteImage(5))
+        assertEquals("orbit-puck-car-p60", OrbitStyle.carSpriteImage(60))
     }
 
     @Test

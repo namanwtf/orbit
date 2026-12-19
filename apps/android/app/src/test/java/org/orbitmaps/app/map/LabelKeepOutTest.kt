@@ -153,10 +153,13 @@ class LabelKeepOutTest {
         val at = ids.indexOf(LabelKeepOut.LAYER)
         assertTrue(at >= 0)
         // MapLibre places symbols from the top layer down: above every symbol layer of the map style,
-        // right under the puck's arrow and car (which stay the last two layers).
+        // right under the puck's arrow and car (which stay the last layers: flat car then chase car).
         val symbols = layers.filter { it.optString("type") == "symbol" }.map { it.getString("id") }
         for (id in symbols) if (!id.startsWith("orbit-")) assertTrue(id, ids.indexOf(id) < at)
-        assertEquals(listOf(LabelKeepOut.LAYER, OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), ids.takeLast(3))
+        assertEquals(
+            listOf(LabelKeepOut.LAYER, OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER),
+            ids.takeLast(4),
+        )
         val keep = layers[at]
         assertEquals(OrbitStyle.PUCK, keep.getString("source"))
         assertEquals("""["==",["get","kind"],"keep-out"]""", keep.getJSONArray("filter").toString())
@@ -176,7 +179,7 @@ class LabelKeepOutTest {
     @Test
     fun theMapPuckIsAlwaysDrawnAndNamesKeepOffIt() {
         val layers = style().getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-        for (id in listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER)) {
+        for (id in listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER)) {
             val layout = layers.single { it.getString("id") == id }.getJSONObject("layout")
             assertTrue(id, layout.getBoolean("icon-allow-overlap"))
             assertFalse(id, layout.getBoolean("icon-ignore-placement"))
