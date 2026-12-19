@@ -1,0 +1,99 @@
+name: Publish e2e screenshots
+
+# Re-publishes the screenshots captured by an "Android e2e" run as assets on a
+# single rolling pre-release ("screens-latest"), so they can be fetched over the
+# normal releases/download path. Manual only; never runs on push.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Android e2e run id to pull orbit-e2e-screenshots from"
+        required: true
+      label:
+        description: "Short prefix for the asset names (e.g. ws356-3d). a-z0-9-_ only."
+        required: false
+        default: "latest"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish screenshots to screens-latest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sanitise label
+        id: lbl
+        run: |
+          raw='${{ inputs.label }}'
+          clean=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-_' '-' | sed 's/^-*//; s/-*$//')
+          [ -n "$clean" ] || clean=latest
+          echo "label=$clean" >> "$GITHUB_OUTPUT"
+          echo "Using label: $clean"
+
+      - name: Download screenshots from the e2e run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p shots zips
+          # There may be more than one artifact named orbit-e2e-screenshots
+          # (renamed jobs). Take the most recent by id.
+          aid=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name=="orbit-e2e-screenshots" and .expired==false)] | sort_by(.id) | last | .id')
+          if [ -z "$aid" ] || [ "$aid" = "null" ]; then
+            echo "No orbit-e2e-screenshots artifact on run $RUN_ID" >&2
+            exit 1
+          fi
+          echo "Using artifact id $aid"
+          gh api "repos/$REPO/actions/artifacts/$aid/zip" > zips/shots.zip
+          unzip -o -q zips/shots.zip -d shots
+          echo "PNG files found:"
+          find shots -name '*.png' | sort
+
+      - name: Rename with label prefix
+        id: stage
+        env:
+          LABEL: ${{ steps.lbl.outputs.label }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          n=0
+          while IFS= read -r -d '' f; do
+            base=$(basename "$f")
+            cp "$f" "out/${LABEL}__${base}"
+            n=$((n+1))
+          done < <(find shots -name '*.png' -print0)
+          echo "Staged $n screenshots"
+          [ "$n" -gt 0 ] || { echo "No screenshots to publish" >&2; exit 1; }
+          ls -1 out
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure screens-latest release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! gh release view screens-latest -R "$REPO" >/dev/null 2>&1; then
+            gh release create screens-latest -R "$REPO" \
+              --prerelease \
+              --title "e2e screenshots (rolling)" \
+              --notes "Latest emulator screenshots, re-published by the Publish e2e screenshots workflow. Rolling; assets are overwritten per label."
+          fi
+
+      - name: Upload screenshots as assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # --clobber so re-running with the same label overwrites in place.
+          find out -name '*.png' -print0 | xargs -0 -r -n 20 \
+            gh release upload screens-latest -R "$REPO" --clobber
+          echo "Uploaded. Fetch e.g.:"
+          echo "  https://github.com/$REPO/releases/download/screens-latest/${{ steps.lbl.outputs.label }}__map-day.png"
