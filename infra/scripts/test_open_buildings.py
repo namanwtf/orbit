@@ -150,6 +150,44 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(self.h(height=float("nan")), (None, None))
 
 
+class EstimateFootprintTest(unittest.TestCase):
+    """Population A: an Overture footprint with no height/num_floors gets a
+    plausible render_height from its type/class and area; real data is kept."""
+    RING = FilterTest.RING  # ~0.001° square at 28° N, several thousand m²
+
+    def test_type_drives_a_varied_height(self):
+        rec, why = ob.to_footprint(row([self.RING], **{"class": "apartments"}), estimate=True)
+        self.assertIsNone(why)
+        self.assertIn("h", rec, "no exact height, so it is estimated")
+        self.assertTrue(9 <= rec["h"] <= 24, rec["h"])  # apartments 3-8 storeys × 3 m
+
+    def test_off_by_default_and_with_the_flag(self):
+        self.assertNotIn("h", ob.to_footprint(row([self.RING], **{"class": "apartments"}))[0],
+                         "estimate is off unless asked")
+        self.assertNotIn("h", ob.to_footprint(row([self.RING], **{"class": "apartments"}), estimate=False)[0])
+
+    def test_real_height_is_never_overwritten(self):
+        rec, _ = ob.to_footprint(row([self.RING], height=30.0, **{"class": "house"}), estimate=True)
+        self.assertEqual(rec["h"], 30, "a mapped height wins over the estimate")
+        rec, _ = ob.to_footprint(row([self.RING], num_floors=5), estimate=True)
+        self.assertEqual(rec["h"], 15, "mapped levels win over the estimate")
+
+    def test_typeless_still_gets_a_height_from_area(self):
+        rec, _ = ob.to_footprint(row([self.RING]), estimate=True)  # no class/subtype
+        self.assertIn("h", rec)
+        self.assertTrue(3 <= rec["h"] <= 12, rec["h"])
+
+    def test_deterministic(self):
+        a = ob.to_footprint(row([self.RING], **{"class": "office"}), estimate=True)[0]["h"]
+        b = ob.to_footprint(row([self.RING], **{"class": "office"}), estimate=True)[0]["h"]
+        self.assertEqual(a, b)
+
+    def test_convert_stream_fills_only_when_asked(self):
+        rows = [row([self.RING], **{"class": "apartments"})]
+        self.assertNotIn("h", ob.convert(rows)[0][0])
+        self.assertIn("h", ob.convert(rows, estimate=True)[0][0])
+
+
 class WkbTest(unittest.TestCase):
     def test_polygon_multipolygon_and_byte_order(self):
         ring = [(1.0, 2.0), (3.0, 2.0), (3.0, 4.0), (1.0, 2.0)]
@@ -417,6 +455,92 @@ class MergeTest(ArchiveBase):
         self.assertEqual(sorted(os.listdir(self.dir)), ["rt.jsonl.gz"], "no temporary files left")
 
 
+class EstimateTileTest(ArchiveBase):
+    """Population B: the estimate pass fills a render_height on the tiles' own
+    building polygons that carry none, and leaves everything else untouched."""
+
+    def square(self, x0, y0, x1, y1):
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]  # clockwise in tile units
+
+    def est_archive(self):
+        """A z13 tile (no building layer) and a z14 tile whose building layer
+        mixes heighted, un-heighted, hidden and point features, plus water."""
+        building = T.layer_bytes("building", [
+            (3, {"render_height": 5}, self.square(1000, 1000, 1200, 1200), 1),   # has a height: kept as is
+            (3, {}, self.square(2000, 2000, 2200, 2200), 2),                     # no height: a big low-rise
+            (3, {}, self.square(2500, 2500, 2560, 2560), 3),                     # no height: a mid footprint
+            (3, {"hide_3d": True}, self.square(3000, 3000, 3100, 3100), 4),      # hidden from 3D: left alone
+            (3, {"render_min_height": 4}, self.square(3200, 3200, 3300, 3300), 5),  # only a base: left alone
+            (1, {}, [(500, 500)], 6),                                            # a point: not extruded
+        ])
+        water = T.layer_bytes("water", [(3, {}, self.square(0, 0, 50, 50), None)])
+        z14 = bytes([0x1a]) + _len(building) + building + bytes([0x1a]) + _len(water) + water
+        z13 = T.tile_bytes({"water": [(3, {}, self.square(0, 0, 9, 9), None)]})
+        tiles = {ob.tile_id(13, TX // 2, TY // 2): z13, ob.tile_id(Z, TX, TY): z14}
+        data = bytearray()
+        entries = []
+        for tid in sorted(tiles):
+            comp = gzip.compress(tiles[tid], 6, mtime=0)
+            entries.append((tid, 1, len(comp), len(data)))
+            data += comp
+        with open(self.p("archive.data"), "wb") as f:
+            f.write(data)
+        h = {"tile_type": 1, "min_zoom": 0, "max_zoom": Z, "bounds": (0, 0, 0, 0), "center_zoom": 14,
+             "center": (0, 0)}
+        meta = {"vector_layers": [{"id": "building", "fields": {"render_height": "Number"}}, {"id": "water"}]}
+        st.write_archive(self.p("in.pmtiles"), h, meta, entries, self.p("archive.data"), len(data), len(entries))
+        return self.p("in.pmtiles")
+
+    def test_fills_only_the_un_heighted_polygons(self):
+        src = self.est_archive()
+        before = self.tiles(src)[2]
+        summary = ob.estimate_heights(src, self.p("out.pmtiles"), jobs=1, log=lambda m: None)
+        self.assertEqual(summary["candidates"], 2, "two un-heighted, un-hidden polygons")
+        self.assertEqual(summary["filled"], 2)
+        _, meta, after = self.tiles(self.p("out.pmtiles"))
+        feats = {f[3]: f for f in T.read_tile(after[ob.tile_id(Z, TX, TY)])["building"]["features"]}
+        self.assertEqual(feats[1][1], {"render_height": 5}, "a mapped height is untouched")
+        self.assertEqual(feats[4][1], {"hide_3d": True}, "hidden-from-3D building left alone")
+        self.assertEqual(feats[5][1], {"render_min_height": 4}, "a base-only building left alone")
+        self.assertNotIn("render_height", feats[6][1], "the point is not extruded")
+        for fid in (2, 3):
+            h = feats[fid][1]["render_height"]
+            self.assertTrue(3 <= h <= 24 and h % 3 == 0, (fid, h))
+        self.assertEqual(meta["orbit_estimated_heights"], {"filled": 2, "candidates": 2, "floor_m": 3.0})
+
+    def test_geometry_and_other_layers_preserved(self):
+        src = self.est_archive()
+        before = self.tiles(src)[2]
+        ob.estimate_heights(src, self.p("out.pmtiles"), jobs=1, log=lambda m: None)
+        after = self.tiles(self.p("out.pmtiles"))[2]
+        # the z13 tile (no building layer) is byte-for-byte identical
+        z13 = ob.tile_id(13, TX // 2, TY // 2)
+        self.assertEqual(after[z13], before[z13])
+        b = T.read_tile(before[ob.tile_id(Z, TX, TY)])
+        a = T.read_tile(after[ob.tile_id(Z, TX, TY)])
+        self.assertEqual(a["water"], b["water"], "water layer unchanged")
+        bg = {f[3]: f[2] for f in b["building"]["features"]}
+        ag = {f[3]: f[2] for f in a["building"]["features"]}
+        self.assertEqual(ag, bg, "every geometry is preserved exactly")
+
+    def test_deterministic_and_idempotent(self):
+        src = self.est_archive()
+        ob.estimate_heights(src, self.p("a.pmtiles"), jobs=1, log=lambda m: None)
+        ob.estimate_heights(src, self.p("b.pmtiles"), jobs=1, log=lambda m: None)
+        self.assertEqual(self.tiles(self.p("a.pmtiles"))[2], self.tiles(self.p("b.pmtiles"))[2],
+                         "same input, same tiles every run")
+        # running it again fills nothing more (everything now has a height)
+        s = ob.estimate_heights(self.p("a.pmtiles"), self.p("c.pmtiles"), jobs=1, log=lambda m: None)
+        self.assertEqual(s["filled"], 0)
+
+    def test_cli(self):
+        src = self.est_archive()
+        p = subprocess.run([sys.executable, "-I", SCRIPT, "estimate", src, self.p("out.pmtiles"), "--jobs", "1"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("2 of 2 un-heighted buildings", p.stderr)
+
+
 def _len(b):
     out = bytearray()
     st.put_varint(out, len(b))
@@ -608,7 +732,14 @@ class ShellTest(ArchiveBase):
         self.assertEqual(p.returncode, 0, p.stderr)
         with open(self.p("calls")) as f:
             (call,) = f.read().splitlines()
-        self.assertIn("fetch --bbox=77.0,28.4,77.7,28.6 --poly  --release  --index ", call)
+        self.assertIn("fetch --bbox=77.0,28.4,77.7,28.6 --poly  --release  --estimate-heights --index ", call)
+
+    def test_add_no_estimate_flag(self):
+        p = self.add(MAP_ESTIMATE_BUILDING_HEIGHTS="0")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(self.p("calls")) as f:
+            (call,) = f.read().splitlines()
+        self.assertIn("--release  --no-estimate-heights --index ", call)
         _, meta, _ = self.tiles(self.p("data/tiles/testregion.pmtiles"))
         self.assertEqual(meta["orbit_open_buildings"]["added"], 1)
         self.assertEqual(meta["orbit_open_buildings"]["min_area_m2"], 50)

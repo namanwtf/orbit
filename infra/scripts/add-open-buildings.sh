@@ -20,10 +20,15 @@ py="$(overture_python)" || unavailable "no Python with pyarrow"
 mkdir -p "$SOURCES_DIR"
 log "fetching open building footprints (at most ${MAP_OPEN_BUILDINGS_TIMEOUT} s)"
 status=0
+# MAP_ESTIMATE_BUILDING_HEIGHTS=0 leaves footprints without a mapped height
+# unestimated (the style's one-storey default applies); on (the default) a
+# plausible height is filled from type/class and area (building_heights.py).
+estimate_flag="--estimate-heights"
+[[ "$MAP_ESTIMATE_BUILDING_HEIGHTS" == 1 ]] || estimate_flag="--no-estimate-heights"
 # --bbox=…: a box west of Greenwich starts with "-". The index of the release's
 # row groups is kept in sources/, so the next region reads only its own files.
 timeout "$MAP_OPEN_BUILDINGS_TIMEOUT" "$py" -I "$here/open_buildings.py" fetch --bbox="$BBOX" \
-  --poly "${OSM_CLIP_POLY:-}" --release "$OVERTURE_RELEASE" \
+  --poly "${OSM_CLIP_POLY:-}" --release "$OVERTURE_RELEASE" "$estimate_flag" \
   --index "$SOURCES_DIR/overture-buildings.index.json" "$buildings" || status=$?
 if [[ "$status" == 124 ]]; then unavailable "no answer within ${MAP_OPEN_BUILDINGS_TIMEOUT} s"; fi
 if [[ "$status" != 0 || ! -s "$buildings" ]]; then unavailable "exit $status"; fi
