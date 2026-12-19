@@ -1181,8 +1181,9 @@ cover such places. With `MAP_OPEN_BUILDINGS=1`, `build-pmtiles.sh` runs
    (ODbL, CC BY 4.0, CDLA Permissive, CC0, PDDL; anything else is counted
    and dropped). Heights: Overture's `height`, else `num_floors` × 3 m, as
    `render_height` (and `min_height` as `render_min_height`); a footprint
-   with neither gets no attribute, so the style's default (10 m, as for OSM
-   buildings without a height) applies.
+   with neither gets a plausible estimate from its Overture type/class and
+   footprint area (see "Estimated building heights" below;
+   `--no-estimate-heights` leaves it unset so the style's default applies).
    The row-group boxes of the release are kept in
    `data/sources/overture-buildings.index.json` (3 MB): the next fetch of
    the same release reads only the files it needs (Noida test box: 481.7 →
@@ -1216,13 +1217,12 @@ turning it on or off rebuilds the tiles and leaving it off changes nothing.
 `open_buildings.py count FILE.pmtiles --at LON,LAT` prints the buildings of
 the z14 tile at a point.
 
-Heights: Delhi NCR's footprints have none (neither `height` nor
-`num_floors` in Overture's data there), so every one of them is drawn at the
-style's default of 10 m, the same as an OSM building without a height
-(`BUILDING_DEFAULT_HEIGHT` in `apps/web/src/map/style.ts`, which also reads
-OpenMapTiles' 5 m "unknown" as 10 m). With the footprints under 50 m² left
-out (sheds and the smallest houses), the 10 m default fits the rest
-(houses of two to four floors) better than it fits the sheds.
+Heights: Delhi NCR's footprints mostly have none in Overture's data (neither
+`height` nor `num_floors`), so without estimation every one of them is drawn
+at the style's one-storey default, the same as an OSM building without a
+height (`BUILDING_DEFAULT_HEIGHT` in `apps/web/src/map/style.ts`). That is why
+`MAP_ESTIMATE_BUILDING_HEIGHTS` (below) is on: it fills a varied,
+type-and-area-driven `render_height` for those footprints instead.
 
 **Measured** (2026-12-07, Overture release 2026-11-18.0, merged into the
 published `delhi-ncr.pmtiles` of 2026-12-07; no pack was rebuilt or
@@ -1246,9 +1246,10 @@ Connaught Place); the counts are footprints:
 | Greater Noida West (77.4250, 28.6050; 11715/6832) | 304 (1 feature) | 4,775 |
 
 All of Delhi NCR's added footprints are from Google Open Buildings and
-Microsoft ML Buildings (ODbL in Overture's sources), none has a height (the
-style's 10 m applies), 898 were left out for an OSM building in the same
-place, and they average 4.6 points. The biggest z14 tile grows from 91 to
+Microsoft ML Buildings (ODbL in Overture's sources), none has a height in
+Overture's data (so each gets an estimate; see "Estimated building heights"),
+898 were left out for an OSM building in the same place, and they average
+4.6 points. The biggest z14 tile grows from 91 to
 160 KB (gzip), the mean from 10.7 to 29.6 KB. Half of them are small:
 14 % under 20 m², 48 % under 50 m² (the houses of urban villages, and
 sheds). Variants on the whole region:
@@ -1283,11 +1284,68 @@ licences), as do the [data sources](../docs/data-sources.md) and the
 OpenMapTiles only.
 
 Tests: `python3 -I infra/scripts/test_open_buildings.py` (the filters and
-heights, WKB, tile ids, clipping and orientation, the merge into a small
+heights, the type/area estimate on fetched footprints and on the tiles' own
+buildings, WKB, tile ids, clipping and orientation, the merge into a small
 archive with run-length tiles and a missing tile, grouping, de-duplication,
 the map options, `add-open-buildings.sh` with a stand-in fetch; the fetch
 and convert tests need pyarrow and read from a local stand-in for
 Overture's bucket).
+
+### Estimated building heights
+
+**On by default** (`MAP_ESTIMATE_BUILDING_HEIGHTS=1`), for every region. The
+3D buildings read `render_height` from the tiles (style layer `building-3d`,
+from zoom 15); where it is absent the style falls back to a flat one storey
+(`BUILDING_DEFAULT_HEIGHT`). Most buildings carry no mapped height — OSM tags
+`height`/`building:levels` on only a minority, and the open footprints
+(above) almost never have one — so a city of 3- and 12-storey blocks extrudes
+as one uniform slab. This fills a plausible, varied `render_height` where the
+data is silent, so buildings differ even when their exact height is not
+mapped. A building that carries a real height or levels is never touched; the
+estimate only fills the gaps. Estimates are **approximate**.
+
+The heuristic lives in `building_heights.py` (a pure, unit-tested function):
+type/class first, footprint area second, with a mild deterministic variation
+(a hash of the footprint's centroid, so neighbouring same-type buildings
+differ by a storey or two and every rebuild is identical). Storey ranges are
+conservative norms (OSM `building`/`building:levels` wiki, common urban
+massing): a house 1–2, a terrace 2–3, apartments several, an office taller, a
+warehouse one, and so on. A tiny footprint is never a tower; a very large
+footprint with no type is a low-rise (a mall or shed). Storeys convert to
+metres at 3 m (the same `FLOOR_M` the rest of the pipeline uses), clamped so
+an estimate is never below one storey or absurdly tall.
+
+Two populations, because a tile's building features keep no building type
+(the styles read only `render_height`/`render_min_height`/`hide_3d`, so the
+slimming drops everything else):
+
+1. **The open footprints** (Overture, `MAP_OPEN_BUILDINGS` regions) are
+   estimated at fetch time (`open_buildings.py fetch`, in `heights()`), where
+   Overture's `subtype`/`class` is still available — so these get a
+   **type-and-area-driven** height. `--no-estimate-heights` turns it off.
+2. **The tiles' own OpenStreetMap buildings** are estimated by a post-build
+   pass over the finished tiles (`open_buildings.py estimate`, wired into
+   `build-pmtiles.sh` for every region). No type survives on a tile feature,
+   so this estimate is **area-driven only** (plus the deterministic
+   variation); it adds a `render_height` to each building polygon that has
+   neither `render_height` nor `render_min_height` and is not hidden from 3D.
+   Every other feature, tag and geometry is kept, other layers are copied byte
+   for byte, and the metadata gets `orbit_estimated_heights` (how many were
+   filled).
+
+The pass adds only a small height tag per building (no new footprints), so
+the map grows little. The setting is part of the map options (stamped as
+`estimate_building_heights`), so turning it on or off rebuilds the tiles. To
+see it in an already-published region the owner rebuilds that region's map.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MAP_ESTIMATE_BUILDING_HEIGHTS` | `1` | `1`: fill a plausible height where none is mapped; `0`: leave it to the style's default |
+
+Tests: `python3 -I infra/scripts/test_building_heights.py` (the type mapping,
+area ranges and clamps, deterministic variation stable across runs, the metre
+conversion and its bounds) and the estimate cases in
+`test_open_buildings.py`.
 
 ### Flyover decks
 

@@ -378,7 +378,7 @@ esac
 class ShellTest(TOB.ArchiveBase):
     def env(self, **over):
         e = dict(os.environ, DATA_DIR=self.p("data"), REGION="testregion", BBOX="77.0,28.4,77.7,28.6",
-                 OSM_EXTRACT_URL="stub", MAP_SLIM="0", STUB_DIR=self.dir,
+                 OSM_EXTRACT_URL="stub", MAP_SLIM="0", MAP_ESTIMATE_BUILDING_HEIGHTS="0", STUB_DIR=self.dir,
                  PATH=self.p("bin") + os.pathsep + os.environ.get("PATH", ""), USE_HOST_OSMIUM="1")
         e.update(over)
         return e

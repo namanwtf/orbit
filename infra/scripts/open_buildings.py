@@ -13,6 +13,7 @@ layer of the region's z14 tiles, where the app's style already draws them.
   open_buildings.py convert --bbox W,S,E,N [--poly FILE] [--release R] IN.parquet… OUT.jsonl.gz
   open_buildings.py merge IN.pmtiles BUILDINGS.jsonl.gz OUT.pmtiles [--no-dedupe] [--no-group]
                     [--min-area M2] [--jobs N]
+  open_buildings.py estimate IN.pmtiles OUT.pmtiles [--jobs N]
   open_buildings.py count FILE.pmtiles --at LON,LAT [--at …]
 
 fetch reads the release's buildings GeoParquet files over HTTPS like
@@ -30,9 +31,14 @@ needs) and keeps, for each footprint whose centre lies in the region's box
 
 Heights: Overture's height, else num_floors × FLOOR_M (3 m), as render_height
 (whole metres, like OpenMapTiles), and min_height as render_min_height. A
-footprint without either gets no attribute: the style's default height
-applies (10 m, as for OSM buildings without one), so old and new packs draw
-alike.
+footprint with neither gets a plausible estimate (building_heights, from its
+type/class and footprint area), unless --no-estimate-heights, when it gets no
+attribute and the style's one-storey default applies.
+
+estimate fills a render_height on a built archive's OWN building features (the
+tiles' OpenStreetMap buildings) that carry none, so those vary too; a tile's
+features keep no building type (the styles read none, so slimming drops it), so
+that estimate is area-driven. See building_heights.py for the heuristic.
 
 convert does the same on local Parquet files (tests, a copy made elsewhere).
 
@@ -90,6 +96,7 @@ def _load(name):
 
 st = _load("slim_tiles")  # MVT and PMTiles reading/writing
 op = _load("overture_places")  # Overture release, HTTP range reads, the region filter
+bh = _load("building_heights")  # plausible heights where the data gives none
 
 FLOOR_M = 3.0
 MAX_HEIGHT_M = 900.0  # taller is a data error: no attribute, the style's default
@@ -97,7 +104,8 @@ MAX_HEIGHT_M = 900.0  # taller is a data error: no attribute, the style's defaul
 # stored in the ODbL map tiles with attribution.
 LICENSES = frozenset(("ODbL-1.0", "CC-BY-4.0", "CDLA-Permissive-2.0", "CC0-1.0", "PDDL-1.0"))
 OSM_DATASET = "OpenStreetMap"
-COLUMNS = ["sources", "height", "min_height", "num_floors", "is_underground", "geometry", "bbox"]
+COLUMNS = ["sources", "height", "min_height", "num_floors", "is_underground", "geometry", "bbox",
+           "subtype", "class"]  # subtype/class drive the height estimate where height/num_floors are absent
 MAX_ZOOM = 14
 EXTENT = 4096
 BUFFER = 64
@@ -188,8 +196,26 @@ def parse_wkb(buf):
     return out
 
 
-def to_footprint(r, contains=None):
-    """A building row (pyarrow to_pylist) → (record, reason): the record, or None and why it is left out."""
+def estimate_height(r, polys):
+    """A plurality estimated render_height (whole metres) for a footprint whose
+    height and num_floors are both absent, from its Overture type/class and the
+    area of its exterior ring, varied by position (building_heights). None when
+    there is no ring to measure."""
+    ring = polys[0][0] if polys and polys[0] else None
+    if not ring:
+        return None
+    kind = bh.normalize_kind(r.get("subtype"), r.get("class"))
+    area = bh.polygon_area_m2(ring)
+    cx = sum(p[0] for p in ring) / len(ring)
+    cy = sum(p[1] for p in ring) / len(ring)
+    key = bh.variation_key(cx * 1e5, cy * 1e5)
+    return bh.estimate_height_m(kind, area, key)
+
+
+def to_footprint(r, contains=None, estimate=False):
+    """A building row (pyarrow to_pylist) → (record, reason): the record, or None and why it is left out.
+    With estimate, a footprint that carries neither height nor num_floors gets a plausible render_height
+    from its type/class and footprint area (building_heights) instead of none."""
     if r.get("is_underground") is True:
         return None, "underground"
     if is_osm(r):
@@ -211,6 +237,8 @@ def to_footprint(r, contains=None):
         return None, "geometry"
     rec = {"g": polys}
     rh, rmh = heights(r)
+    if rh is None and estimate:
+        rh = estimate_height(r, polys)  # type/area guess; the style no longer falls back to one storey
     if rh is not None:
         rec["h"] = rh
     if rmh is not None:
@@ -219,13 +247,13 @@ def to_footprint(r, contains=None):
     return rec, None
 
 
-def convert_stream(rows, contains=None, datasets=None, dropped=None):
+def convert_stream(rows, contains=None, datasets=None, dropped=None, estimate=False):
     """The footprints of rows (to_footprint), one at a time; fills datasets ({dataset: licence} of the
-    kept ones) and dropped ({reason: count})."""
+    kept ones) and dropped ({reason: count}). estimate: fill a missing height from type/area."""
     datasets = {} if datasets is None else datasets
     dropped = {} if dropped is None else dropped
     for r in rows:
-        rec, why = to_footprint(r, contains)
+        rec, why = to_footprint(r, contains, estimate)
         if rec is None:
             dropped[why] = dropped.get(why, 0) + 1
             continue
@@ -233,10 +261,10 @@ def convert_stream(rows, contains=None, datasets=None, dropped=None):
         yield rec
 
 
-def convert(rows, contains=None):
+def convert(rows, contains=None, estimate=False):
     """(records, {dataset: licence} of the kept ones, {reason: count} of the dropped ones)."""
     datasets, dropped = {}, {}
-    out = list(convert_stream(rows, contains, datasets, dropped))
+    out = list(convert_stream(rows, contains, datasets, dropped, estimate))
     return out, datasets, dropped
 
 
@@ -1042,6 +1070,221 @@ def merge(src, buildings, dst, dedupe=True, group=True, min_area=0.0, jobs=None,
     return summary
 
 
+# --------------------------------------------------------------------------
+# estimate: fill a render_height on the tiles' own buildings that lack one
+# --------------------------------------------------------------------------
+def estimate_layer(layer, x, y, z=MAX_ZOOM):
+    """(layer bytes, filled, candidates): the building layer with an estimated
+    render_height added to each polygon feature that has neither render_height
+    nor render_min_height (and is not hidden from 3D). Every existing feature,
+    tag, id and geometry is kept; only the new tag is added. candidates counts
+    the features considered (polygons without a height)."""
+    name = None
+    extent, version = EXTENT, 2
+    feats, keys, vals = [], [], []
+    for fn, _wt, v in st.fields(layer):
+        if fn == 1:
+            name = bytes(v).decode()
+        elif fn == 2:
+            feats.append(bytes(v))
+        elif fn == 3:
+            keys.append(bytes(v).decode("utf-8", "replace"))
+        elif fn == 4:
+            vals.append(bytes(v))
+        elif fn == 5:
+            extent = v
+        elif fn == 15:
+            version = v
+    if extent != EXTENT:
+        raise ValueError(f"layer building: extent {extent}, expected {EXTENT}")
+    rh_key = keys.index("render_height") if "render_height" in keys else None
+    rmh_key = keys.index("render_min_height") if "render_min_height" in keys else None
+    hide_key = keys.index("hide_3d") if "hide_3d" in keys else None
+    # a value index whose decoded value is boolean true (for hide_3d)
+    true_vals = {i for i, vb in enumerate(vals) if _value_is_true(vb)}
+    key_ix = {k: i for i, k in enumerate(keys)}
+    val_ix = {v: i for i, v in enumerate(vals)}
+
+    def add_value(v):
+        vb = uint_value(v)
+        if vb not in val_ix:
+            val_ix[vb] = len(vals)
+            vals.append(vb)
+        return val_ix[vb]
+
+    if "render_height" not in key_ix:
+        key_ix["render_height"] = len(keys)
+        keys.append("render_height")
+
+    out_feats = []
+    filled = candidates = 0
+    for feat in feats:
+        fid, tags, gtype, geom = None, (), 0, None
+        for fn, _wt, v in st.fields(feat):
+            if fn == 1:
+                fid = v
+            elif fn == 2:
+                tags = st.packed(v)
+            elif fn == 3:
+                gtype = v
+            elif fn == 4:
+                geom = v
+        tag_keys = set(tags[0::2])
+        has_height = (rh_key is not None and rh_key in tag_keys) or (rmh_key is not None and rmh_key in tag_keys)
+        hidden = False
+        if hide_key is not None:
+            for i in range(0, len(tags) - 1, 2):
+                if tags[i] == hide_key and tags[i + 1] in true_vals:
+                    hidden = True
+                    break
+        if gtype == 3 and geom is not None and not has_height and not hidden:
+            candidates += 1
+            h = _estimate_from_geom(geom, x, y, z)
+            if h is not None:
+                tags = list(tags) + [key_ix["render_height"], add_value(h)]
+                filled += 1
+        out_feats.append(_encode_feature(fid, tags, gtype, geom))
+
+    out = bytearray()
+    st.put_varint(out, 15 << 3)
+    st.put_varint(out, version)
+    st.put_bytes(out, 1, (name or "building").encode())
+    for f in out_feats:
+        st.put_bytes(out, 2, f)
+    for k in keys:
+        st.put_bytes(out, 3, k.encode())
+    for v in vals:
+        st.put_bytes(out, 4, v)
+    st.put_varint(out, 5 << 3)
+    st.put_varint(out, extent)
+    return bytes(out), filled, candidates
+
+
+def _value_is_true(vb):
+    """True when an MVT value (field 7, bool) decodes to true."""
+    for fn, _wt, v in st.fields(vb):
+        if fn == 7:
+            return bool(v)
+    return False
+
+
+def _encode_feature(fid, tags, gtype, geom):
+    f = bytearray()
+    if fid is not None:
+        st.put_varint(f, 1 << 3)
+        st.put_varint(f, fid)
+    if tags:
+        t = bytearray()
+        for v in tags:
+            st.put_varint(t, v)
+        st.put_bytes(f, 2, t)
+    if gtype:
+        st.put_varint(f, 3 << 3)
+        st.put_varint(f, gtype)
+    if geom is not None:
+        st.put_bytes(f, 4, geom)
+    return bytes(f)
+
+
+def _estimate_from_geom(geom, x, y, z):
+    """Estimated render_height (metres) for a tile polygon feature with no
+    mapped height: the m² of its exterior rings and the centroid of its first
+    exterior ring, through building_heights. No building type is available on a
+    tile's own features (the style reads none, so slimming drops it), so this is
+    an area-driven estimate. None when there is no exterior ring to measure."""
+    exteriors = [r for r in decode_rings(geom) if ring_area2(r) > 0]
+    if not exteriors:
+        return None
+    units_per_m2 = unit_m2(y, z)
+    area_m2 = sum(ring_area2(r) for r in exteriors) / 2.0 * units_per_m2
+    cx, cy = centroid(exteriors[0])
+    key = bh.variation_key(x, y, cx, cy)
+    return bh.estimate_height_m(None, area_m2, key)
+
+
+def estimate_tile(raw, x, y, z=MAX_ZOOM, layer_name="building"):
+    """(tile bytes, filled, candidates): tile (x, y) with the building layer's
+    own un-heighted polygons given an estimated render_height. Other layers are
+    copied byte for byte; raw is returned unchanged when nothing is filled."""
+    target = None
+    parts = []
+    for fn, _wt, v in st.fields(raw):
+        if fn != 3:
+            parts.append((fn, None))
+            continue
+        name = None
+        for lfn, _lwt, lv in st.fields(v):
+            if lfn == 1:
+                name = bytes(lv).decode()
+                break
+        if name == layer_name and target is None:
+            target = len(parts)
+        parts.append((fn, bytes(v)))
+    if target is None:
+        return raw, 0, 0
+    layer, filled, candidates = estimate_layer(parts[target][1], x, y, z)
+    if not filled:
+        return raw, 0, candidates
+    out = bytearray()
+    for i, (fn, v) in enumerate(parts):
+        if fn != 3:
+            continue
+        st.put_bytes(out, 3, layer if i == target else v)
+    return bytes(out), filled, candidates
+
+
+_WE = {}
+
+
+def _init_est(path, level, z):
+    _WE.update(fh=open(path, "rb"), level=level, z=z)
+
+
+def _work_est(job):
+    tid, x, y, off, ln = job
+    _WE["fh"].seek(off)
+    raw = gzip.decompress(_WE["fh"].read(ln))
+    tile, filled, candidates = estimate_tile(raw, x, y, _WE["z"])
+    comp = gzip.compress(tile, compresslevel=_WE["level"], mtime=0) if filled else None
+    return tid, comp, filled, candidates
+
+
+def estimate_heights(src, dst, jobs=None, level=9, log=print):
+    """Write src to dst with an estimated render_height added to the max-zoom
+    tiles' own building polygons that carry none. Returns a summary dict."""
+    h, meta, entries = st.read_archive(src)
+    if h["tile_type"] != 1 or h["tile_comp"] != 2:
+        raise ValueError("not an MVT archive with gzip tiles")
+    z = h["max_zoom"]
+    jobs_in = []
+    for tid, rl, ln, off in entries:
+        if st.zoom_of(tid) != z:
+            continue
+        for t in range(tid, tid + rl):
+            _z, x, y = tile_zxy(t)
+            jobs_in.append((t, x, y, off, ln))
+    jobs_in.sort()
+    replaced = {}
+    filled = candidates = tiles = 0
+    with Pool(jobs or os.cpu_count(), initializer=_init_est, initargs=(src, level, z)) as pool:
+        for tid, comp, f, c in pool.imap_unordered(_work_est, jobs_in, chunksize=8):
+            candidates += c
+            if comp is not None:
+                replaced[tid] = comp
+                filled += f
+                tiles += 1
+    meta = dict(meta)
+    meta["orbit_estimated_heights"] = {"filled": filled, "candidates": candidates, "floor_m": bh.FLOOR_M}
+    rewrite(src, dst, h, meta, entries, replaced)
+    before, after = os.path.getsize(src), os.path.getsize(dst)
+    summary = {"candidates": candidates, "filled": filled, "tiles": tiles,
+               "bytes_before": before, "bytes_after": after}
+    log(f"{filled:,} of {candidates:,} un-heighted buildings in {tiles:,} z{z} tiles given an estimated height; "
+        f"{before:,} -> {after:,} bytes (+{(after - before) / 1e6:.2f} MB, "
+        f"+{100 * (after - before) / max(before, 1):.1f} %)")
+    return summary
+
+
 def count(path, points, layer_name="building"):
     """[(lon, lat, z, x, y, buildings, with render_height)] for the max-zoom tile at each point
     (buildings: polygons, so the footprints of a MultiPolygon feature count one by one)."""
@@ -1129,7 +1372,8 @@ def cmd_fetch(a):
             yield r
     datasets, dropped = {}, {}
     opened = []
-    records = convert_stream(counted(read_buildings(sources, box, log, index, opened)), contains, datasets, dropped)
+    records = convert_stream(counted(read_buildings(sources, box, log, index, opened)), contains, datasets, dropped,
+                             estimate=a.estimate)
     n = write(a.out, release, bbox, records, datasets, dropped)
     if a.index and a.cmd == "fetch":
         save_index(a.index, release, index)
@@ -1142,6 +1386,17 @@ def cmd_fetch(a):
 def cmd_merge(a):
     merge(a.input, a.buildings, a.output, dedupe=not a.no_dedupe, group=not a.no_group, min_area=a.min_area,
           jobs=a.jobs, level=a.gzip_level, log=log)
+    return 0
+
+
+def cmd_estimate(a):
+    estimate_heights(a.input, a.output, jobs=a.jobs, level=a.gzip_level, log=log)
+    return 0
+
+
+def cmd_version(a):
+    """The estimate heuristic's version, for config.sh's map-options stamp."""
+    print(f"estimate-v{bh.HEURISTIC_VERSION} floor_m={bh.FLOOR_M}")
     return 0
 
 
@@ -1161,6 +1416,10 @@ def main(argv=None):
         p.add_argument("--poly", default="", help="the region's .poly outline (optional)")
         p.add_argument("--release", default="", help="release id (default: OVERTURE_RELEASE, else the newest)")
         p.add_argument("--index", default="", help="row-group index file kept between fetches (optional)")
+        p.add_argument("--estimate-heights", dest="estimate", action="store_true", default=True,
+                       help="fill a missing height from type/area (default)")
+        p.add_argument("--no-estimate-heights", dest="estimate", action="store_false",
+                       help="leave footprints without a height (the style's default applies)")
         if name == "convert":
             p.add_argument("parquet", nargs="+")
         p.add_argument("out")
@@ -1173,11 +1432,18 @@ def main(argv=None):
     m.add_argument("--min-area", type=float, default=0.0, help="leave out footprints smaller than this (m²)")
     m.add_argument("--jobs", type=int, default=None)
     m.add_argument("--gzip-level", type=int, default=9, choices=range(1, 10))
+    e = sub.add_parser("estimate")
+    e.add_argument("input")
+    e.add_argument("output")
+    e.add_argument("--jobs", type=int, default=None)
+    e.add_argument("--gzip-level", type=int, default=9, choices=range(1, 10))
     c = sub.add_parser("count")
     c.add_argument("file")
     c.add_argument("--at", action="append", required=True, help="LON,LAT (repeatable)")
+    sub.add_parser("version")
     a = ap.parse_args(argv)
-    return {"fetch": cmd_fetch, "convert": cmd_fetch, "merge": cmd_merge, "count": cmd_count}[a.cmd](a)
+    return {"fetch": cmd_fetch, "convert": cmd_fetch, "merge": cmd_merge, "estimate": cmd_estimate,
+            "count": cmd_count, "version": cmd_version}[a.cmd](a)
 
 
 if __name__ == "__main__":
