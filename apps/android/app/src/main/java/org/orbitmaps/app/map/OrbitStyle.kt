@@ -229,11 +229,32 @@ object OrbitStyle {
     const val PUCK_KIND = "kind"
     const val PUCK_KIND_CAR = "car"
 
+    /**
+     * The puck feature property that picks the car's look while looking around a tilted map
+     * (nav/CarPuckLook): set to [PUCK_CAR_LOOK_CHASE] for the standing-up 3D chase sprite, absent
+     * for the flat top-down car. [PUCK_CAR_SPRITE] then names the chase sprite image (car-pXX).
+     */
+    const val PUCK_CAR_LOOK = "carLook"
+    const val PUCK_CAR_LOOK_CHASE = "chase"
+    const val PUCK_CAR_SPRITE = "carSprite"
+
     /** The layer drawing the car puck flat on the road; the [PUCK] layer draws the arrow and the dot. */
     const val PUCK_CAR_LAYER = "orbit-puck-car-layer"
 
+    /** The layer drawing the car puck as a standing-up 3D chase sprite, billboarded like the arrow. */
+    const val PUCK_CAR_CHASE_LAYER = "orbit-puck-car-chase-layer"
+
+    /** The style image id of the chase-view car sprite (nav/CarPuckLook CarSprite) for a pitch bucket: car-p00…car-p60. */
+    fun carSpriteImage(pitchBucket: Int): String = String.format(java.util.Locale.ROOT, "$PUCK_CAR-p%02d", pitchBucket)
+
     /** Matches the puck feature that is the car: it has a bearing and its [PUCK_KIND] is [PUCK_KIND_CAR]. */
     internal const val CAR_FILTER = """["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]]"""
+
+    /** The car feature drawn flat (top-down): a car whose [PUCK_CAR_LOOK] is not [PUCK_CAR_LOOK_CHASE] (the default). */
+    internal const val FLAT_CAR_FILTER = """["all",$CAR_FILTER,["!=",["get","$PUCK_CAR_LOOK"],"$PUCK_CAR_LOOK_CHASE"]]"""
+
+    /** The car feature drawn as the standing 3D chase sprite: a car whose [PUCK_CAR_LOOK] is [PUCK_CAR_LOOK_CHASE]. */
+    internal const val CHASE_CAR_FILTER = """["all",$CAR_FILTER,["==",["get","$PUCK_CAR_LOOK"],"$PUCK_CAR_LOOK_CHASE"]]"""
 
     /** Matches the arrow or dot puck feature: neither the car ([CAR_FILTER]) nor a keep-out box (map/LabelKeepOut). */
     internal const val ARROW_FILTER = """["all",["!",$CAR_FILTER],["!=",["get","$PUCK_KIND"],"${LabelKeepOut.KIND}"]]"""
@@ -697,8 +718,10 @@ object OrbitStyle {
             // drawn around it. Stood up to the screen it was a flat picture on a tilted map, so a car
             // turned off the screen's up looked as if it were parked on a slope. A drawing seen from
             // straight above only looks right when the ground plane foreshortens it with the roads.
+            // It is the default: a car feature with no [PUCK_CAR_LOOK] (flat), and the one shown
+            // when the map is near flat or the car faces across or toward the viewer (nav/CarPuckLook).
             JSONObject().put("id", PUCK_CAR_LAYER).put("type", "symbol").put("source", PUCK)
-                .put("filter", JSONArray(CAR_FILTER))
+                .put("filter", JSONArray(FLAT_CAR_FILTER))
                 .put(
                     "layout",
                     JSONObject()
@@ -706,6 +729,24 @@ object OrbitStyle {
                         .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
                         .put("icon-rotation-alignment", "map")
                         .put("icon-pitch-alignment", "map")
+                        .put("icon-allow-overlap", true)
+                        .put("icon-ignore-placement", false),
+                )
+                .put("paint", puckPaint()),
+            // The 3D chase car: shown only on a tilted map while the car points roughly away from the
+            // camera, so you see the rear 3/4 the single chase sprite is drawn for (nav/CarPuckLook).
+            // The pre-pitched sprite ([PUCK_CAR_SPRITE], picked from the camera pitch) stands up to the
+            // screen (pitch alignment = viewport) and turns with the map (rotation alignment = map) just
+            // like the arrow, so it reads as a real vehicle instead of a flat drawing on a slope.
+            JSONObject().put("id", PUCK_CAR_CHASE_LAYER).put("type", "symbol").put("source", PUCK)
+                .put("filter", JSONArray(CHASE_CAR_FILTER))
+                .put(
+                    "layout",
+                    JSONObject()
+                        .put("icon-image", JSONArray("""["get","$PUCK_CAR_SPRITE"]"""))
+                        .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
+                        .put("icon-rotation-alignment", "map")
+                        .put("icon-pitch-alignment", "viewport")
                         .put("icon-allow-overlap", true)
                         .put("icon-ignore-placement", false),
                 )

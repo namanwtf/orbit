@@ -42,7 +42,7 @@ class OrbitStyleTest {
         assertTrue(order.indexOf(OrbitStyle.ROUTE) < order.indexOf("road-label"))
         assertTrue(order.indexOf(OrbitStyle.ROUTE_RAISED) < order.indexOf("road-label"))
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
-        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
+        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER), order.takeLast(3))
         // The accuracy circle sits under the dot (and under the keep-out boxes the names keep off).
         assertTrue(order.indexOf(OrbitStyle.PUCK_ACCURACY) in 0 until order.indexOf(OrbitStyle.PUCK))
         // The whole line's speed colours are a line gradient (RouteLevels.WHOLE): line metrics, as before levels.

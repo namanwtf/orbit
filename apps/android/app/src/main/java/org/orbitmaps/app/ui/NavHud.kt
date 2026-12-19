@@ -495,7 +495,8 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier
     }
     if (sprites.size < 13) return false
     val step by androidx.compose.runtime.remember {
-        androidx.compose.runtime.derivedStateOf { ((pitch.value / 5f).roundToInt() * 5).coerceIn(0, 60) }
+        // Shared with the map-puck chase car so the two can't drift (nav/CarPuckLook CarSprite).
+        androidx.compose.runtime.derivedStateOf { org.orbitmaps.app.nav.CarSprite.bucket(pitch.value.toDouble()) }
     }
     // A touch of desaturation takes the plastic edge off the pre-rendered sprite so it
     // sits on the map instead of reading like a toy. Static (built once), not per frame.

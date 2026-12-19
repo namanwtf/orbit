@@ -84,7 +84,7 @@ class KeepOutState(
             val whole = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
             val rendered = runCatching {
                 val keepOut = map.queryRenderedFeatures(whole, LabelKeepOut.LAYER)
-                val puck = map.queryRenderedFeatures(whole, OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER)
+                val puck = map.queryRenderedFeatures(whole, OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER)
                 "keep-out layer ${boxes(keepOut)}; puck layers ${puck.size}"
             }.getOrElse { "query failed: $it" }
             return KeepOutState(source, images, layer, rendered)

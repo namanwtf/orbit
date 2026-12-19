@@ -39,6 +39,7 @@ import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
+import org.orbitmaps.app.nav.CarPuckLook
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
@@ -314,6 +315,9 @@ class MapController(
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            // The on-map car reads as a 3D vehicle or lies flat by the camera (map/CarPuckLook); only
+            // rewritten when the look bucket changes, not per frame.
+            refreshCarLook()
             // Not per frame: at most every RESTACK_MS, and a change only when the decision changed.
             val now = SystemClock.uptimeMillis()
             if (cameraKnown && now - lastRestack >= RESTACK_MS) {
@@ -324,6 +328,7 @@ class MapController(
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            refreshCarLook()
             // Every frame of the gliding follow camera ends in an idle: the work runs at most once
             // every FOLLOW_IDLE_MS meanwhile, and once more after the last frame.
             val now = SystemClock.uptimeMillis()
@@ -645,6 +650,10 @@ class MapController(
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
         for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
+        // The 3D chase-car sprites, one per camera-pitch bucket, for the map puck's chase layer
+        // (map/OrbitStyle PUCK_CAR_CHASE_LAYER, nav/CarPuckLook): the same pre-rendered frames the
+        // follow car uses, scaled to the puck size.
+        for (p in org.orbitmaps.app.nav.CarSprite.pitches()) builder.withImage(OrbitStyle.carSpriteImage(p), puckCarSprite(context, p))
         LaneLayers.addTo(builder, context)
         // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
         PatternBitmaps.addTo(builder, context, look)
@@ -1106,12 +1115,47 @@ class MapController(
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
+    /** The map puck last set, and the look its car is drawn with now, so a camera turn can re-skin it ([refreshCarLook]). */
+    private var lastPuck: MapPuck? = null
+    private var lastPuckKeepOut: LabelKeepOut.At? = null
+    private var lastCarLook: CarPuckLook? = null
+
     /**
      * Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it.
      * With [keepOut], the same source also holds the invisible boxes the map's names keep off while the
      * drive camera follows (map/LabelKeepOut): one write per change, as before.
+     *
+     * A car puck is skinned for the live camera (nav/CarPuckLook): the standing 3D chase sprite when the
+     * map is tilted and the car points away from the camera, else the flat top-down car. [refreshCarLook]
+     * re-skins it as the camera turns or tilts, without the caller having to set the puck again.
      */
-    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) = put(OrbitStyle.PUCK, puckGeoJson(puck, keepOut))
+    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) {
+        lastPuck = puck
+        lastPuckKeepOut = keepOut
+        lastCarLook = carLookFor(puck)
+        put(OrbitStyle.PUCK, puckGeoJson(puck, keepOut, lastCarLook))
+    }
+
+    /** The map-puck car's look for where the camera is now, or null when the puck is not a directional car. */
+    private fun carLookFor(puck: MapPuck?): CarPuckLook? {
+        if (puck == null || !puck.car) return null
+        val carBearing = puck.bearing ?: return null
+        val c = map.cameraPosition
+        return CarPuckLook.of(c.tilt, c.bearing, carBearing)
+    }
+
+    /**
+     * Re-skin the on-map car for the camera as it moves: the 3D chase sprite or the flat top-down car
+     * (nav/CarPuckLook). Cheap — the look is a couple of comparisons, and the source is only rewritten
+     * when the pitch bucket or the away/side state actually changes, never per frame (docs/battery.md).
+     */
+    private fun refreshCarLook() {
+        val puck = lastPuck ?: return
+        val look = carLookFor(puck) ?: return
+        if (look == lastCarLook) return
+        lastCarLook = look
+        put(OrbitStyle.PUCK, puckGeoJson(puck, lastPuckKeepOut, look))
+    }
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -1337,10 +1381,19 @@ class MapController(
         /** The gate key of the one frame [onFrameDrawn] asks for. */
         private const val FRAME_ASK = "frame-ask"
 
-        /** The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out boxes, if any. */
-        internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?): String {
+        /**
+         * The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out
+         * boxes, if any. [carLook] (nav/CarPuckLook) skins a car marker — the standing 3D chase sprite
+         * when [CarPuckLook.chase], else the flat top-down car; null for a non-car puck.
+         */
+        internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?, carLook: CarPuckLook? = null): String {
             val marker = puck?.let {
-                pointFeature(it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM)
+                val chase = it.car && carLook?.chase == true
+                pointFeature(
+                    it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null,
+                    estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM,
+                    carChase = chase, carSprite = if (chase) OrbitStyle.carSpriteImage(carLook!!.spritePitch) else null,
+                )
             }
             val boxes = LabelKeepOut.features(keepOut)
             return if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes)
@@ -1364,13 +1417,18 @@ class MapController(
 
         fun lineFeature(line: List<LngLat>): String = GeoJsonText.lineFeature(line)
 
-        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false, accuracyM: Double? = null): String {
+        fun pointFeature(
+            p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false,
+            accuracyM: Double? = null, carChase: Boolean = false, carSprite: String? = null,
+        ): String {
             val props = buildList {
                 if (bearing != null) add(String.format(Locale.ROOT, "\"bearing\":%.1f", bearing))
                 if (kind != null) add("\"kind\":\"$kind\"")
                 if (estimated) add("\"${OrbitStyle.ESTIMATED}\":true")
                 if (stale) add("\"${OrbitStyle.STALE}\":true")
                 OrbitStyle.accuracyPxAtZoom0(accuracyM, p.lat)?.let { add(String.format(Locale.ROOT, "\"${OrbitStyle.ACCURACY_PX0}\":%.9g", it)) }
+                if (carChase) add("\"${OrbitStyle.PUCK_CAR_LOOK}\":\"${OrbitStyle.PUCK_CAR_LOOK_CHASE}\"")
+                if (carSprite != null) add("\"${OrbitStyle.PUCK_CAR_SPRITE}\":\"$carSprite\"")
             }.joinToString(",")
             return """{"type":"Feature","properties":{$props},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
         }
@@ -1416,14 +1474,19 @@ class MapController(
             return bmp
         }
 
+        /** The flat top-down car for the free-look drive puck: the least-pitched frame ([puckCarSprite]). */
+        fun puckCar(context: Context): Bitmap = puckCarSprite(context, 0)
+
         /**
-         * The top-down car for the free-look drive puck: the least-pitched frame of the
-         * follow car's sprite set, nose up = north before rotation, scaled to the map-puck
-         * size. Falls back to the arrow if the sprite is not bundled.
+         * The chase-view car for the free-look drive puck at camera-pitch bucket [pitch]
+         * (nav/CarSprite), nose up = north before rotation, scaled to the map-puck size. The flat
+         * top-down car is the [pitch] 0 frame ([puckCar]); the chase layer (map/OrbitStyle) uses the
+         * tilted frames. Falls back to the arrow if the sprite is not bundled.
          */
-        fun puckCar(context: Context): Bitmap {
+        fun puckCarSprite(context: Context, pitch: Int): Bitmap {
+            val name = String.format(Locale.ROOT, "car/car-p%02d.png", pitch)
             val sprite = runCatching {
-                context.assets.open("car/car-p00.png").use { android.graphics.BitmapFactory.decodeStream(it) }
+                context.assets.open(name).use { android.graphics.BitmapFactory.decodeStream(it) }
             }.getOrNull() ?: return puckArrow(context)
             val size = (org.orbitmaps.app.nav.CarScale.MIN_DP * density(context)).toInt().coerceAtLeast(1)
             return Bitmap.createScaledBitmap(sprite, size, size, true)
