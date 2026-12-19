@@ -1,0 +1,1 @@
+Changed: the map checks your position less often while you're parked and not navigating (back to the usual rate the moment you move); the estimated arrival now eases toward your real speed in slow traffic instead of staying optimistic; each on-the-way suggestion shows a small "+ Add" hint so it's clear a tap adds it as a stop.
