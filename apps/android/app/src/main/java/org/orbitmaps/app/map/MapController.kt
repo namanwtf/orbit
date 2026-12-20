@@ -650,10 +650,14 @@ class MapController(
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
         for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
-        // The 3D chase-car sprites, one per camera-pitch bucket, for the map puck's chase layer
-        // (map/OrbitStyle PUCK_CAR_CHASE_LAYER, nav/CarPuckLook): the same pre-rendered frames the
-        // follow car uses, scaled to the puck size.
-        for (p in org.orbitmaps.app.nav.CarSprite.pitches()) builder.withImage(OrbitStyle.carSpriteImage(p), puckCarSprite(context, p))
+        // The 3D chase-car sprites for the map puck's chase layer (map/OrbitStyle PUCK_CAR_CHASE_LAYER,
+        // nav/CarPuckLook): the pitch×relative-yaw grid, so the car's facing is baked into the chosen
+        // frame and it reads as a real vehicle at every map rotation. Pre-rendered, scaled to the puck
+        // size; all are registered up front so the chosen frame is always present as the camera turns.
+        for (p in org.orbitmaps.app.nav.CarSprite.chasePitches()) for (y in org.orbitmaps.app.nav.CarSprite.yaws()) {
+            val sprite = org.orbitmaps.app.nav.CarSprite.chaseSprite(p, y)
+            builder.withImage(OrbitStyle.carSpriteImage(sprite), puckCarSprite(context, sprite))
+        }
         LaneLayers.addTo(builder, context)
         // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
         PatternBitmaps.addTo(builder, context, look)
@@ -1389,10 +1393,11 @@ class MapController(
         internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?, carLook: CarPuckLook? = null): String {
             val marker = puck?.let {
                 val chase = it.car && carLook?.chase == true
+                val carSprite = if (chase) carLook?.sprite?.let { s -> OrbitStyle.carSpriteImage(s) } else null
                 pointFeature(
                     it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null,
                     estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM,
-                    carChase = chase, carSprite = if (chase) OrbitStyle.carSpriteImage(carLook!!.spritePitch) else null,
+                    carChase = chase, carSprite = carSprite,
                 )
             }
             val boxes = LabelKeepOut.features(keepOut)
@@ -1474,19 +1479,18 @@ class MapController(
             return bmp
         }
 
-        /** The flat top-down car for the free-look drive puck: the least-pitched frame ([puckCarSprite]). */
-        fun puckCar(context: Context): Bitmap = puckCarSprite(context, 0)
+        /** The flat top-down car for the free-look drive puck: the top-down rear-3/4 frame ([puckCarSprite]). */
+        fun puckCar(context: Context): Bitmap = puckCarSprite(context, "car-p00")
 
         /**
-         * The chase-view car for the free-look drive puck at camera-pitch bucket [pitch]
-         * (nav/CarSprite), nose up = north before rotation, scaled to the map-puck size. The flat
-         * top-down car is the [pitch] 0 frame ([puckCar]); the chase layer (map/OrbitStyle) uses the
-         * tilted frames. Falls back to the arrow if the sprite is not bundled.
+         * A pre-rendered car sprite [name] (nav/CarSprite: a rear-3/4 "car-pXX" frame or a chase-grid
+         * "car-pXX-yYYY" frame), scaled to the map-puck size. The flat top-down car is the "car-p00"
+         * frame ([puckCar]); the chase layer (map/OrbitStyle) uses the pitch×relative-yaw grid frames.
+         * Falls back to the arrow if the sprite is not bundled.
          */
-        fun puckCarSprite(context: Context, pitch: Int): Bitmap {
-            val name = String.format(Locale.ROOT, "car/car-p%02d.png", pitch)
+        fun puckCarSprite(context: Context, name: String): Bitmap {
             val sprite = runCatching {
-                context.assets.open(name).use { android.graphics.BitmapFactory.decodeStream(it) }
+                context.assets.open("car/$name.png").use { android.graphics.BitmapFactory.decodeStream(it) }
             }.getOrNull() ?: return puckArrow(context)
             val size = (org.orbitmaps.app.nav.CarScale.MIN_DP * density(context)).toInt().coerceAtLeast(1)
             return Bitmap.createScaledBitmap(sprite, size, size, true)

@@ -232,7 +232,8 @@ object OrbitStyle {
     /**
      * The puck feature property that picks the car's look while looking around a tilted map
      * (nav/CarPuckLook): set to [PUCK_CAR_LOOK_CHASE] for the standing-up 3D chase sprite, absent
-     * for the flat top-down car. [PUCK_CAR_SPRITE] then names the chase sprite image (car-pXX).
+     * for the flat top-down car. [PUCK_CAR_SPRITE] then names the chase sprite image id for the
+     * chosen pitch×relative-yaw frame ([carSpriteImage], e.g. orbit-puck-car-p45-y090).
      */
     const val PUCK_CAR_LOOK = "carLook"
     const val PUCK_CAR_LOOK_CHASE = "chase"
@@ -244,8 +245,12 @@ object OrbitStyle {
     /** The layer drawing the car puck as a standing-up 3D chase sprite, billboarded like the arrow. */
     const val PUCK_CAR_CHASE_LAYER = "orbit-puck-car-chase-layer"
 
-    /** The style image id of the chase-view car sprite (nav/CarPuckLook CarSprite) for a pitch bucket: car-p00…car-p60. */
-    fun carSpriteImage(pitchBucket: Int): String = String.format(java.util.Locale.ROOT, "$PUCK_CAR-p%02d", pitchBucket)
+    /**
+     * The style image id of a chase-view car sprite (nav/CarSprite.chaseSprite) from its base name:
+     * "car-p45-y090" → "orbit-puck-car-p45-y090". The same id is used to register the bitmap
+     * (map/MapController) and to name it in the chase feature's [PUCK_CAR_SPRITE] property.
+     */
+    fun carSpriteImage(sprite: String): String = "orbit-puck-$sprite"
 
     /** Matches the puck feature that is the car: it has a bearing and its [PUCK_KIND] is [PUCK_KIND_CAR]. */
     internal const val CAR_FILTER = """["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]]"""
@@ -733,19 +738,19 @@ object OrbitStyle {
                         .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
-            // The 3D chase car: shown only on a tilted map while the car points roughly away from the
-            // camera, so you see the rear 3/4 the single chase sprite is drawn for (nav/CarPuckLook).
-            // The pre-pitched sprite ([PUCK_CAR_SPRITE], picked from the camera pitch) stands up to the
-            // screen (pitch alignment = viewport) and turns with the map (rotation alignment = map) just
-            // like the arrow, so it reads as a real vehicle instead of a flat drawing on a slope.
+            // The 3D chase car: shown on any tilted map (nav/CarPuckLook). The car's facing is baked
+            // into the chosen frame of the pitch×relative-yaw grid ([PUCK_CAR_SPRITE]), so the car is a
+            // real vehicle at every map rotation. The sprite is an upright screen billboard (pitch and
+            // rotation alignment both = viewport) drawn unrotated (icon-rotate 0): the facing comes from
+            // the frame, not from turning a single sprite, so nothing is foreshortened or spun flat.
             JSONObject().put("id", PUCK_CAR_CHASE_LAYER).put("type", "symbol").put("source", PUCK)
                 .put("filter", JSONArray(CHASE_CAR_FILTER))
                 .put(
                     "layout",
                     JSONObject()
                         .put("icon-image", JSONArray("""["get","$PUCK_CAR_SPRITE"]"""))
-                        .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
-                        .put("icon-rotation-alignment", "map")
+                        .put("icon-rotate", 0)
+                        .put("icon-rotation-alignment", "viewport")
                         .put("icon-pitch-alignment", "viewport")
                         .put("icon-allow-overlap", true)
                         .put("icon-ignore-placement", false),
