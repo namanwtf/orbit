@@ -726,8 +726,21 @@ export class CarSprite {
   /**
    * Render the car as seen by a map camera with this pitch (0 = top-down),
    * looking along the car's direction of travel. Returns a PNG data URL.
+   *
+   * [yawDeg] turns the car about its vertical (z) axis before rendering, the
+   * camera left as it is: it is the car's heading relative to the map camera.
+   * yaw 0 is the rear 3/4 (the car pointing away from the viewer, exactly as
+   * before); increasing yaw swings the nose clockwise on screen (to the right
+   * at 90°, toward the viewer at 180°, to the left at 270°), so the map-puck
+   * chase car can show the right facing at every map rotation (map/OrbitStyle
+   * PUCK_CAR_CHASE_LAYER, nav/CarPuckLook). The follow-nav focal car always
+   * points away, so it keeps calling render(pitch) with yaw 0 (ui/NavHud).
    */
-  render(pitchDeg: number): string {
+  render(pitchDeg: number, yawDeg = 0): string {
+    // Turn the car in the ground plane. A map bearing runs clockwise, but a
+    // positive rotation about +z is counter-clockwise seen from above, so the
+    // relative bearing is applied negated; yaw 0 leaves the rear 3/4 untouched.
+    this.car.rotation.z = (-yawDeg * Math.PI) / 180;
     // Show the car a little more from behind than the map's own tilt, as
     // navigation apps do, so its rear and roof both read.
     const tilt = Math.min(70, Math.max(0, pitchDeg + 8));

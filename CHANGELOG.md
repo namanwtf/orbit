@@ -11,6 +11,7 @@ Dates are UTC.
 - 3D map: stronger lighting and more solid buildings give the map real depth — buildings now look sculpted, with lit and shaded sides, instead of flat.
 - Raised flyovers now float higher above the road below, and their on- and off-ramps climb as a smooth incline instead of a staircase of blocks. (Rebuild a downloaded region to pick up the smoother ramps.)
 - Raised flyovers now read as one continuous raised road across joins and short gaps, instead of a section breaking off in mid-air before an interchange. (Rebuild a downloaded region to pick up the change.)
+- The driving car now stays a 3D vehicle from every angle as you rotate the map.
 
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
