@@ -33,13 +33,16 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      # guidance-core is a Kotlin Multiplatform library; on Linux the iOS targets
+      # are disabled, so this runs the shared tests on the JVM target. The iOS
+      # targets are built and tested on macOS by the iOS workflow.
       # Also writes the junction schematics from the tests as SVGs for review.
-      - run: ./gradlew test --no-daemon -PschematicOut="$RUNNER_TEMP/schematics"
+      - run: ./gradlew jvmTest --no-daemon -PschematicOut="$RUNNER_TEMP/schematics"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: guidance-test-report
           path: |
-            packages/guidance-core/build/reports/tests/test/
+            packages/guidance-core/build/reports/tests/jvmTest/
             ${{ runner.temp }}/schematics/
           retention-days: 14

@@ -1,8 +1,16 @@
 package org.orbitmaps.guidance.junction
 
 import org.orbitmaps.guidance.Point
-import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.round
+
+/** Locale-independent "%.2f": two decimals, half rounded away from zero. Keeps SVG output identical on every platform. */
+private fun fmt2(v: Double): String {
+    val scaled = round(v * 100.0).toLong()
+    val a = abs(scaled)
+    return (if (scaled < 0) "-" else "") + "${a / 100}." + (a % 100).toString().padStart(2, '0')
+}
 
 /** Colours for [toSvg]; defaults follow the night theme tokens of the web prototype. */
 public data class SchematicColors(
@@ -17,7 +25,7 @@ public data class SchematicColors(
 /** SVG path data ("M x y L x y …") for a path scaled to [size] pixels. */
 public fun SchematicPath.toSvgPathData(size: Double = 1.0): String =
     points.mapIndexed { i, p ->
-        (if (i == 0) "M " else "L ") + "%.2f %.2f".format(Locale.ROOT, p.x * size, p.y * size)
+        (if (i == 0) "M " else "L ") + "${fmt2(p.x * size)} ${fmt2(p.y * size)}"
     }.joinToString(" ")
 
 /**
@@ -27,7 +35,7 @@ public fun SchematicPath.toSvgPathData(size: Double = 1.0): String =
  */
 public fun JunctionSchematic.toSvg(sizePx: Int = 320, colors: SchematicColors = SchematicColors()): String {
     val s = sizePx.toDouble()
-    fun f(v: Double) = "%.2f".format(Locale.ROOT, v)
+    fun f(v: Double) = fmt2(v)
     val sb = StringBuilder()
     sb.append("""<svg xmlns="http://www.w3.org/2000/svg" width="$sizePx" height="$sizePx" viewBox="0 0 $sizePx $sizePx">""")
     sb.append("""<rect width="100%" height="100%" fill="${colors.background}"/>""")

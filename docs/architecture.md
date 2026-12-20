@@ -51,7 +51,7 @@ The diagram is the target shape; the tables below say what exists today.
 | App | State | Stack |
 | --- | --- | --- |
 | [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute have passed end to end (not re-run since the tests switched to Private mode); positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; test builds are being tried on a real phone, no phone results published yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
-| iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
+| iOS | Groundwork started: `guidance-core` now builds for Apple as a shared XCFramework and is checked on a macOS runner; the SwiftUI app shell comes next (see [ios.md](ios.md)) | SwiftUI, MapLibre Native, Ferrostar, and the shared Kotlin Multiplatform core — sharing packs and the pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
 The Android app is organised by concern: `packs/` (manifest contract,
@@ -74,15 +74,20 @@ See the [Android README](../apps/android/README.md#layout).
 
 ### Shared Kotlin packages
 
-Logic that is not about Android UI lives in plain Kotlin/JVM libraries under
+Logic that is not about Android UI lives in plain Kotlin libraries under
 `packages/`, so it can be unit-tested and benchmarked on any JVM in CI, reused
-by every Kotlin client, and kept free of Android dependencies:
+by every Kotlin client, and kept free of Android dependencies. `guidance-core`
+is a **Kotlin Multiplatform** module — it compiles to the JVM (for Android)
+*and* to the Apple targets, building a `GuidanceCore.xcframework` the iOS app
+links directly, so both platforms give identical directions from one source.
+search-core and transit-core are still JVM-only and convert the same way when
+iOS needs them:
 
-| Package | Does | Input |
-| --- | --- | --- |
-| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` |
-| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` |
-| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data |
+| Package | Does | Input | Targets |
+| --- | --- | --- | --- |
+| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` | JVM |
+| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` | JVM |
+| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data | JVM + iOS (KMP) |
 
 Each package is its own Gradle build with its own wrapper, tests and CI
 workflow, and depends on nothing beyond the Kotlin standard library. The
@@ -101,8 +106,11 @@ APK. In the app:
 - `transit/TransitController` plans journeys with transit-core from the
   region's timetable file.
 
-iOS will reach the same logic either through Kotlin Multiplatform or a port,
-decided when iOS work starts.
+The iOS app reaches this logic through Kotlin Multiplatform: SwiftUI calls
+the Kotlin code directly through the generated XCFramework, with no second
+copy to keep in step. guidance-core is converted; search-core and transit-core
+follow as the iOS app needs them. See [ios.md](ios.md) for the plan and how
+the two apps share a core while each keeps a native UI.
 
 ### Pack builder
 
