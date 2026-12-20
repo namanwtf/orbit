@@ -134,20 +134,30 @@ class GeometryTest(unittest.TestCase):
         self.assertLessEqual(math.hypot(*sharp[1]), 2.0 + 1e-9)
 
     def test_ramps(self):
-        # A 200 m deck between two ground roads: steps up over 60 m, flat, steps down.
+        # A 200 m deck between two ground roads: steps up over 60 m in fine twentieth-height pieces, flat, steps down.
         p = fd.pieces(200.0, 0.0, 0.0)
-        self.assertEqual([t for _a, _b, t in p], [1, 3, 4, 6, 8, 9, 10, 9, 8, 6, 4, 3, 1])
+        self.assertEqual([t for _a, _b, t in p],
+                         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+                          19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
         self.assertEqual((p[0][0], p[-1][1]), (0.0, 200.0))
         for (_a, b, _t), (a2, _b2, _t2) in zip(p, p[1:]):
             self.assertEqual(b, a2, "end to end")
-        self.assertEqual(p[6], (60.0, 140.0, 10))
+        # The ramp climbs one twentieth per RAMP_STEP_M piece: a smooth incline, not a coarse staircase.
+        first_full = next(i for i, (_a, _b, t) in enumerate(p) if t == 20)
+        self.assertEqual([t for _a, _b, t in p[:first_full]], list(range(1, 20)))
+        self.assertTrue(all(b - a <= fd.RAMP_STEP_M + 1e-6 for a, b, t in p if t < 20), "ramp pieces are RAMP_STEP_M short")
+        # The one full-height stretch in the middle has no ramp (drawn at the deck's full height).
+        self.assertEqual([(a, b, t) for a, b, t in p if t == 20], [(57.0, 143.0, 20)])
+        # A long ramp now yields many fine pieces, not the half-dozen of the old coarse stepping.
+        self.assertGreater(len(p), 30)
         # Both ends land on decks of its own level: one piece.
-        self.assertEqual(fd.pieces(200.0, 1.0, 1.0), [(0.0, 200.0, 10)])
+        self.assertEqual(fd.pieces(200.0, 1.0, 1.0), [(0.0, 200.0, 20)])
         # Landing on a deck one level lower (a level-2 deck from a level-1 one): from half the height.
-        self.assertEqual([t for *_x, t in fd.pieces(200.0, 0.5, 1.0)], [5, 6, 7, 8, 9, 10])
+        self.assertEqual([t for *_x, t in fd.pieces(200.0, 0.5, 1.0)],
+                         [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
         # A short bridge does not reach its full height.
         short = fd.pieces(40.0, 0.0, 0.0)
-        self.assertLess(max(t for *_x, t in short), 10)
+        self.assertLess(max(t for *_x, t in short), 20)
         self.assertGreaterEqual(min(t for *_x, t in short), 1)
 
 
@@ -161,9 +171,11 @@ class DecksTest(unittest.TestCase):
             way(east((77.39, LAT0), 100), layer="-1"),                     # under the ground
         ]
         out, counts = fd.decks(ways)
-        self.assertEqual(counts, {"ways": 1, "short": 1, "pieces": 13})
+        self.assertEqual(counts, {"ways": 1, "short": 1, "pieces": 39})
         self.assertEqual({(c, lv) for _r, c, lv, _t in out}, {("trunk", 1)})
-        self.assertEqual([t for *_x, t in out], [1, 3, 4, 6, 8, 9, 10, 9, 8, 6, 4, 3, 1])
+        self.assertEqual([t for *_x, t in out],
+                         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+                          19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
         area = 0.0
         for ring, *_x in out:
             self.assertEqual(ring[0], ring[-1], "closed")
@@ -171,7 +183,7 @@ class DecksTest(unittest.TestCase):
             area += a
         # 300 m x (4 lanes x 3.5 m + 1 m) = 4,500 m²
         self.assertAlmostEqual(area / 4500.0, 1.0, delta=0.01)
-        full = next(r for r, _c, _lv, t in out if t == 10)
+        full = next(r for r, _c, _lv, t in out if t == 20)
         a, mpu = ring_metrics(full)
         ys = [p[1] for p in full]
         self.assertAlmostEqual((max(ys) - min(ys)) * mpu, 15.0, delta=0.05, msg="15 m wide, centred on the way")
@@ -192,15 +204,15 @@ class DecksTest(unittest.TestCase):
         self.assertEqual(len(out), len(a_parts) + len(b_parts) + len(link_parts))
         self.assertEqual(tenths[:len(a_parts)], [t for *_x, t in a_parts])
         self.assertEqual(tenths[-len(link_parts):], [t for *_x, t in link_parts])
-        self.assertEqual(tenths[-1], 10, "the link reaches the deck at full height")
+        self.assertEqual(tenths[-1], 20, "the link reaches the deck at full height")
 
     def test_pillars(self):
         # The 300 m flyover of test_a_flyover: ramps over its first and last 60 m, full height between.
         start = (77.36, LAT0)
         posts = []
         out, counts = fd.decks([way(east(start, 300, 4), lanes="4", layer="1")], pillars=posts)
-        self.assertEqual(counts["pieces"], 13)
-        full = [(a, b) for a, b, t in fd.pieces(300.0, 0.0, 0.0) if t == 10]
+        self.assertEqual(counts["pieces"], 39)
+        full = [(a, b) for a, b, t in fd.pieces(300.0, 0.0, 0.0) if t == 20]
         spots = fd.pillar_spots(300.0, fd.pieces(300.0, 0.0, 0.0))
         self.assertEqual(counts["pillars"], len(spots))
         self.assertEqual(len(posts), len(spots))
@@ -229,8 +241,8 @@ class DecksTest(unittest.TestCase):
         # A 130 m bridge: ramps 60 m in from each end leave 10 m at full height, under 2 x 6 m clear.
         fd.decks([way(east((77.36, LAT0), 130, 2), layer="1")], pillars=posts)
         self.assertEqual(posts, [])
-        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 9)]), [], "no posts under a ramp")
-        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 10)]), [15.0, 45.0, 75.0])
+        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 19)]), [], "no posts under a ramp")
+        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, 20)]), [15.0, 45.0, 75.0])
 
     def test_point_at(self):
         line = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
@@ -349,9 +361,9 @@ class AddTest(TOB.ArchiveBase):
         p = subprocess.run([sys.executable, "-I", SCRIPT, "add", src, b, self.p("out.pmtiles")],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("1 raised road bridges as 13 deck pieces in 1 z14 tiles", p.stderr)
+        self.assertIn("1 raised road bridges as 39 deck pieces in 1 z14 tiles", p.stderr)
         p = subprocess.run([sys.executable, "-I", SCRIPT, "stats", b], capture_output=True, text=True, timeout=60)
-        self.assertEqual(json.loads(p.stdout)["pieces_by_class_level"], {"trunk/1": 13})
+        self.assertEqual(json.loads(p.stdout)["pieces_by_class_level"], {"trunk/1": 39})
         p = subprocess.run([sys.executable, "-I", SCRIPT, "version"], capture_output=True, text=True, timeout=60)
         self.assertEqual(p.stdout.strip(), str(fd.VERSION))
 

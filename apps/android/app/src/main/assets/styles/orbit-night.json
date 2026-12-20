@@ -6,11 +6,11 @@
  "light": {
   "anchor": "viewport",
   "color": "#ffffff",
-  "intensity": 0.4,
+  "intensity": 0.6,
   "position": [
-   1.15,
-   210,
-   40
+   1.2,
+   215,
+   36
   ]
  },
  "sources": {
@@ -1974,7 +1974,7 @@
    "minzoom": 14,
    "paint": {
     "fill-color": "#121826",
-    "fill-opacity": 0.5,
+    "fill-opacity": 0.68,
     "fill-antialias": true,
     "fill-translate": [
      "interpolate",
@@ -2062,8 +2062,8 @@
             "trunk",
             "primary"
            ],
-           9,
-           7
+           13,
+           10
           ],
           [
            "*",
@@ -2090,9 +2090,9 @@
             "get",
             "ramp"
            ],
-           10
+           20
           ],
-          10
+          20
          ]
         ]
        ],
@@ -2120,8 +2120,8 @@
            "trunk",
            "primary"
           ],
-          9,
-          7
+          13,
+          10
          ],
          [
           "*",
@@ -2148,9 +2148,9 @@
            "get",
            "ramp"
           ],
-          10
+          20
          ],
-         10
+         20
         ]
        ],
        2.5
@@ -2210,8 +2210,8 @@
           "trunk",
           "primary"
          ],
-         9,
-         7
+         13,
+         10
         ],
         [
          "*",
@@ -2238,9 +2238,9 @@
           "get",
           "ramp"
          ],
-         10
+         20
         ],
-        10
+        20
        ]
       ]
      ],
@@ -2260,8 +2260,8 @@
          "trunk",
          "primary"
         ],
-        9,
-        7
+        13,
+        10
        ],
        [
         "*",
@@ -2288,9 +2288,9 @@
          "get",
          "ramp"
         ],
-        10
+        20
        ],
-       10
+       20
       ]
      ]
     ],
@@ -2328,8 +2328,8 @@
             "trunk",
             "primary"
            ],
-           9,
-           7
+           13,
+           10
           ],
           [
            "*",
@@ -2356,9 +2356,9 @@
             "get",
             "ramp"
            ],
-           10
+           20
           ],
-          10
+          20
          ]
         ]
        ],
@@ -2386,8 +2386,8 @@
            "trunk",
            "primary"
           ],
-          9,
-          7
+          13,
+          10
          ],
          [
           "*",
@@ -2414,9 +2414,9 @@
            "get",
            "ramp"
           ],
-          10
+          20
          ],
-         10
+         20
         ]
        ],
        2.5
@@ -2526,7 +2526,7 @@
       0
      ]
     ],
-    "fill-extrusion-opacity": 0.82,
+    "fill-extrusion-opacity": 0.9,
     "fill-extrusion-vertical-gradient": true
    }
   },
@@ -5119,7 +5119,7 @@
    "deckMajor": "#66759b",
    "deckPillar": "#1b2232",
    "deckShadow": "#121826",
-   "deckShadowOpacity": 0.5,
+   "deckShadowOpacity": 0.68,
    "label": "#98a4ba",
    "labelStrong": "#d3dcec",
    "halo": "#0a0e17",

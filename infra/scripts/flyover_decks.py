@@ -35,7 +35,7 @@ Each deck gets
   * attributes `class` (the OpenMapTiles class: motorway, trunk, primary…),
     `level` (the layer, 1…MAX_LEVEL) and, near an end where the bridge comes
     down to the ground or to a lower bridge, `ramp`: the share of the full
-    height in tenths (1…9; absent for full height). The deck steps down to
+    height in twentieths (1…19; absent for full height). The deck steps down to
     its landing over RAMP_M metres in RAMP_STEP_M pieces, so it meets the
     road it leads to instead of ending in a wall. The style turns class,
     level and ramp into metres, so the heights can be tuned without a
@@ -86,8 +86,8 @@ st = ob.st
 LAYER = "flyover_deck"
 PILLAR_LAYER = "flyover_pillar"
 # Part of the map options (config.sh): raise it when a change here should rebuild the published maps.
-# 2: pillars (PILLAR_LAYER).
-VERSION = 2
+# 2: pillars (PILLAR_LAYER). 3: finer ramp pieces and twentieth-height quantization (smoother inclines).
+VERSION = 3
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -108,7 +108,7 @@ MIN_WIDTH_M, MAX_WIDTH_M = 3.0, 60.0
 MIN_LENGTH_M = 30.0
 SIMPLIFY_M = 0.75
 RAMP_M = 60.0
-RAMP_STEP_M = 10.0
+RAMP_STEP_M = 3.0
 # Pillars: under the full-height decks of bridges this long, a square post this wide this far apart,
 # none this close to the end of a deck piece (where a ramp or a landing begins).
 PILLAR_MIN_BRIDGE_M = 100.0
@@ -279,7 +279,7 @@ def ramp_at(d, length, start_from, end_from):
 
 
 def pieces(length, start_from, end_from):
-    """[(from, to, ramp in tenths 1…10)] along a deck: RAMP_STEP_M pieces where it comes down to a landing
+    """[(from, to, ramp in twentieths 1…20)] along a deck: RAMP_STEP_M pieces where it comes down to a landing
     lower than itself (within RAMP_M of that end), one piece elsewhere; neighbours of one value merged."""
     cuts = {0.0, length}
     steps = int(round(RAMP_M / RAMP_STEP_M))
@@ -296,11 +296,11 @@ def pieces(length, start_from, end_from):
     for a, b in zip(cuts, cuts[1:]):
         if b - a < 1e-6:
             continue
-        tenth = max(1, min(10, int(math.floor(10 * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
-        if out and out[-1][2] == tenth:
-            out[-1] = (out[-1][0], b, tenth)
+        twentieth = max(1, min(20, int(math.floor(20 * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
+        if out and out[-1][2] == twentieth:
+            out[-1] = (out[-1][0], b, twentieth)
         else:
-            out.append((a, b, tenth))
+            out.append((a, b, twentieth))
     return out
 
 
@@ -348,14 +348,14 @@ def point_at(line, cum, d):
 
 
 def pillar_spots(length, parts):
-    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp tenths)], where a pillar
+    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp twentieths)], where a pillar
     stands: every PILLAR_SPACING_M from half a spacing in, on full-height parts only, at least PILLAR_END_M
     from a part's ends."""
     out = []
     d = PILLAR_SPACING_M / 2
     while d < length:
-        for a, b, tenth in parts:
-            if tenth == 10 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
+        for a, b, twentieth in parts:
+            if twentieth == 20 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
                 out.append(d)
                 break
         d += PILLAR_SPACING_M
@@ -373,7 +373,7 @@ def pillar_ring(x, y, direction, half):
 
 def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
     """The deck pieces of the bridge ways [(tags, [(lon, lat)…])]: [(ring in world units (floats, closed),
-    class, level, ramp tenths)], and counts {"ways", "short", "pieces"}. With a list for pillars, the pillars
+    class, level, ramp twentieths)], and counts {"ways", "short", "pieces"}. With a list for pillars, the pillars
     under them are appended to it as (ring, class, level) and counted as "pillars"."""
     cand = []
     for tags, pts in ways:
@@ -435,13 +435,13 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
         left = [(x + nx * hw, y + ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         right = [(x - nx * hw, y - ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         cls = CLASSES[tags["highway"]]
-        for k, (_a, _b, tenth) in enumerate(parts):
+        for k, (_a, _b, twentieth) in enumerate(parts):
             i0, i1 = at[k], at[k + 1]
             if i1 <= i0:
                 continue
             ring = left[i0:i1 + 1] + right[i0:i1 + 1][::-1]
             ring.append(ring[0])
-            out.append((ring, cls, level, tenth))
+            out.append((ring, cls, level, twentieth))
             counts["pieces"] += 1
         if pillars is not None and metres[root(i)] >= PILLAR_MIN_BRIDGE_M:
             dcum = cumulative(dense)
@@ -458,7 +458,7 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
 def bucket(deck_list, z=ob.MAX_ZOOM):
     """{(x, y): {(class, level, ramp): [polygons in tile coordinates]}} of the tiles the decks reach."""
     tiles = {}
-    for ring, cls, level, tenth in deck_list:
+    for ring, cls, level, twentieth in deck_list:
         iring = [(int(round(x)), int(round(y))) for x, y in ring]
         xs = [p[0] for p in iring]
         ys = [p[1] for p in iring]
@@ -468,7 +468,7 @@ def bucket(deck_list, z=ob.MAX_ZOOM):
                     continue
                 polys = ob.tile_polygons([[iring[:-1]]], tx * ob.EXTENT, ty * ob.EXTENT)
                 if polys:
-                    tiles.setdefault((tx, ty), {}).setdefault((cls, level, tenth), []).extend(polys)
+                    tiles.setdefault((tx, ty), {}).setdefault((cls, level, twentieth), []).extend(polys)
     return tiles
 
 
@@ -482,9 +482,9 @@ def _value(v):
     return bytes(out)
 
 
-def layer_bytes(groups, name=LAYER):
+def layer_bytes(groups, name=LAYER, full=20):
     """The flyover_deck layer (or another of that name) of one tile: a MultiPolygon feature per (class, level,
-    ramp)."""
+    ramp). Full-height pieces (ramp == full) get no ramp attribute, so the style reads full height for them."""
     keys, vals, val_ix = [], [], {}
 
     def tag(k, v):
@@ -500,11 +500,11 @@ def layer_bytes(groups, name=LAYER):
     st.put_varint(out, 15 << 3)
     st.put_varint(out, 2)
     st.put_bytes(out, 1, name.encode())
-    for (cls, level, tenth) in sorted(groups):
-        polys = sorted(groups[(cls, level, tenth)], key=lambda p: (p[0][0][1] // 256, p[0][0][0]))
+    for (cls, level, twentieth) in sorted(groups):
+        polys = sorted(groups[(cls, level, twentieth)], key=lambda p: (p[0][0][1] // 256, p[0][0][0]))
         tags = tag("class", cls) + tag("level", level)
-        if tenth < 10:
-            tags += tag("ramp", tenth)
+        if twentieth < full:
+            tags += tag("ramp", twentieth)
         f = bytearray()
         t = bytearray()
         for x in tags:
@@ -554,7 +554,7 @@ def add(src, bridges, dst, min_length=MIN_LENGTH_M, level=9, log=print):
     pillar_list = []
     deck_list, counts = decks(ways, min_length, pillars=pillar_list)
     tiles = bucket(deck_list, z)
-    posts = bucket([(ring, cls, lv, 10) for ring, cls, lv in pillar_list], z)
+    posts = bucket([(ring, cls, lv, 20) for ring, cls, lv in pillar_list], z)
     replaced = {}
     with open(src, "rb") as fin:
         for (x, y) in sorted(set(tiles) | set(posts)):

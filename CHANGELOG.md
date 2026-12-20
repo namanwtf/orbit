@@ -7,6 +7,10 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- 3D map: stronger lighting and more solid buildings give the map real depth — buildings now look sculpted, with lit and shaded sides, instead of flat.
+- Raised flyovers now float higher above the road below, and their on- and off-ramps climb as a smooth incline instead of a staircase of blocks. (Rebuild a downloaded region to pick up the smoother ramps.)
+
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

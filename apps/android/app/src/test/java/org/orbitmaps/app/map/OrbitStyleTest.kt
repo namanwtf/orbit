@@ -90,8 +90,8 @@ class OrbitStyleTest {
             assertTrue(height, height.contains(Buildings.HEIGHT))
             assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("[\"get\",\"render_min_height\"]"))
             assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
-            // A little see-through: soft massing, the streets behind show faintly.
-            assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.7..0.85)
+            // Nearly solid: solid massing, the streets behind show only faintly.
+            assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.7..0.9)
             // Coloured by height: low blocks a shade darker, tall ones lighter, the theme's colour between.
             val colour = paint.getJSONArray("fill-extrusion-color")
             assertEquals("[\"interpolate\",[\"linear\"],${Buildings.HEIGHT},4", colour.toString().substringBefore(",\"#"))
