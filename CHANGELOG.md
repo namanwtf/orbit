@@ -7,9 +7,6 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- 3D map: buildings now rise to varied heights even where their exact height isn't mapped, estimated from the building's type and footprint, so streets of low houses and tall blocks look different instead of one flat level.
-
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
@@ -17,8 +14,11 @@ Dates are UTC.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
 
+## 1.1.72 — 2026-12-20
+
 ### Changed
 - Drive: when you look around a tilted map while driving, your car now stands up as a real 3D vehicle instead of a flat drawing, and lies flat again when you turn the map so it would face sideways or toward you.
+- 3D map: buildings now rise to varied heights even where their exact height isn't mapped, estimated from the building's type and footprint, so streets of low houses and tall blocks look different instead of one flat level. (Rebuild a downloaded region to pick up the new heights.)
 
 ## 1.1.71 — 2026-12-19
 
