@@ -11,6 +11,7 @@ Dates are UTC.
 - 3D map: buildings now rise to varied heights even where their exact height isn't mapped, estimated from the building's type and footprint, so streets of low houses and tall blocks look different instead of one flat level.
 
 ### In progress
+- Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.

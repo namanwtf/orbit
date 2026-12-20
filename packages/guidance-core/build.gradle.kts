@@ -1,37 +1,53 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
 plugins {
-    kotlin("jvm") version "2.4.21"
-    `java-library`
+    kotlin("multiplatform") version "2.4.21"
 }
 
 group = "org.orbitmaps"
 version = "0.1.0"
 
-// Plain JVM library with no dependencies beyond the Kotlin stdlib, so the
-// Android app can pull it in with includeBuild("../../packages/guidance-core").
-// Bytecode targets Java 17, which every supported Android toolchain accepts.
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
-
+// Kotlin Multiplatform library: one copy of the turn-guidance logic (phrasing,
+// lanes, signs, speed, junction schematics) shared by the Android app (the JVM
+// target, pulled in with includeBuild("../../packages/guidance-core")) and the
+// iOS app (an XCFramework built from the iOS targets). commonMain has no JVM or
+// platform dependency beyond the Kotlin stdlib, so it compiles for every target.
 kotlin {
+    explicitApi()
+
+    jvm {
+        // Target Java 17 bytecode on whatever JDK (>= 17) runs the build, like the
+        // Android app module — no toolchain pin, so no separate JDK download.
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+
+    val xcframeworkName = "GuidanceCore"
+    val xcf = XCFramework(xcframeworkName)
+    listOf(iosArm64(), iosSimulatorArm64(), iosX64()).forEach { target ->
+        target.binaries.framework {
+            baseName = xcframeworkName
+            isStatic = true
+            xcf.add(this)
+        }
+    }
+
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
         allWarningsAsErrors.set(true)
     }
-    explicitApi()
+
+    sourceSets {
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
 }
 
-dependencies {
-    testImplementation(kotlin("test"))
-}
-
-tasks.test {
-    useJUnitPlatform()
-    // -PschematicOut=/some/dir writes the junction schematics built by the
-    // tests as SVG files there, for eyeballing them in a browser.
+// The JVM unit tests (incl. the junction-schematic SVG dump). -PschematicOut=/dir
+// writes the schematics built by the tests as SVG files there, for eyeballing.
+tasks.named<Test>("jvmTest") {
     val out = providers.gradleProperty("schematicOut")
     if (out.isPresent) {
         systemProperty("orbit.guidance.schematicOut", out.get())
