@@ -177,6 +177,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val units by vm.units.collectAsStateWithLifecycle()
     val saver by vm.batterySaver.collectAsStateWithLifecycle()
     val buildings3d by vm.buildings3d.collectAsStateWithLifecycle()
+    // The raised 3D car, off in battery saver (map/Car3d): the follow-point sprite and the free-look car.
+    val car3d by vm.car3dEffective.collectAsStateWithLifecycle()
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -289,7 +291,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // A rough position (the network's, a weak fix) is drawn with its accuracy circle (map/MapPuck.ring).
             browseAccuracyM = loc?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
             // Looking around while driving keeps a car (not the blue arrow) at the shown position.
-            car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
+            car = MapPuck.wantsCar(car3d, if (drive.active) Puck.CAR else nav.mode.puck),
             freeDriveActive = drive.active,
             freeDrivePosition = drive.shown?.position,
             freeDriveHeading = drive.puckHeading,
@@ -515,7 +517,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             val f = networkFocus ?: return@LaunchedEffect
             if (!nav.active && !drive.active) c?.flyTo(f.at, f.zoom, ReduceMotion.cameraMs(600, still))
         }
-        LaunchedEffect(c, location, positionStale, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
+        LaunchedEffect(c, location, positionStale, nav.active, following, followSettled.value, nav.arrived, nav.hud, car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
@@ -572,7 +574,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
             }
         }
-        LaunchedEffect(c, nav.hud, following, nav.active) {
+        LaunchedEffect(c, nav.hud, following, nav.active, saver) {
             if (c == null || !nav.active || !following) {
                 // Panned, overview or no trip: the next follow moves the camera back, held or not.
                 followCamera.reset()
@@ -614,7 +616,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Heading-up by default; north-up while the compass toggle holds it there (the puck still
             // points along the course, since targetBearing stays the course and the car rotates by the
             // difference to the camera). Same eased follow move either way — the follow keeps running.
-            val pose = if (northUp) move.pose.copy(bearing = 0.0) else move.pose
+            // Battery saver drops the drive camera to 2D (no tilt): a flatter frustum draws fewer
+            // tiles towards the horizon (nav/CameraModel.flat); the glide eases the tilt down/up.
+            val flat = CameraModel.flat(move.pose, saver)
+            val pose = if (northUp) flat.copy(bearing = 0.0) else flat
             // Frame by frame along the route between fixes (nav/FollowGlide); with animations off, one move per fix.
             if (still) c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
             else glide.onFix(route, hud, pose, move.puckBearing, nav.speed, nav.fixIntervalMs, northUp, nav.mode)
@@ -809,7 +814,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {
                         // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
-                        val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
+                        val drewSprite = car3d && nav.mode.puck == Puck.CAR &&
                             CarSprite(carRotation, camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) }, alpha, said)
                         if (!drewSprite) {
                             CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha, said)
@@ -892,7 +897,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm = vm,
                 map = c,
                 units = units,
-                car3d = settings.car3d,
+                car3d = car3d,
+                saver = saver,
                 following = following,
                 onFollowing = { following = it },
                 cameraBearing = camBearing,
