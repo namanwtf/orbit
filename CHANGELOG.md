@@ -7,18 +7,20 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- 3D map: stronger lighting and more solid buildings give the map real depth — buildings now look sculpted, with lit and shaded sides, instead of flat.
-- Raised flyovers now float higher above the road below, and their on- and off-ramps climb as a smooth incline instead of a staircase of blocks. (Rebuild a downloaded region to pick up the smoother ramps.)
-- Raised flyovers now read as one continuous raised road across joins and short gaps, instead of a section breaking off in mid-air before an interchange. (Rebuild a downloaded region to pick up the change.)
-- The driving car now stays a 3D vehicle from every angle as you rotate the map.
-
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+
+## 1.1.73 — 2026-12-20
+
+### Changed
+- 3D map: stronger lighting and more solid buildings give the map real depth — buildings now look sculpted, with lit and shaded sides, instead of flat.
+- Raised flyovers now float higher above the road below, and their on- and off-ramps climb as a smooth incline instead of a staircase of blocks. (Rebuild a downloaded region to pick up the smoother ramps.)
+- Raised flyovers now read as one continuous raised road across joins and short gaps, instead of a section breaking off in mid-air before an interchange. (Rebuild a downloaded region to pick up the change.)
+- The driving car now stays a 3D vehicle from every angle as you rotate the map.
 
 ## 1.1.72 — 2026-12-20
 
