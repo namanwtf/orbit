@@ -1393,10 +1393,11 @@ class MapController(
         internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?, carLook: CarPuckLook? = null): String {
             val marker = puck?.let {
                 val chase = it.car && carLook?.chase == true
+                val carSprite = if (chase) carLook?.sprite?.let { s -> OrbitStyle.carSpriteImage(s) } else null
                 pointFeature(
                     it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null,
                     estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM,
-                    carChase = chase, carSprite = if (chase) OrbitStyle.carSpriteImage(carLook!!.sprite!!) else null,
+                    carChase = chase, carSprite = carSprite,
                 )
             }
             val boxes = LabelKeepOut.features(keepOut)

@@ -17,7 +17,11 @@
  *     pp ∈ {25,30,…,60} × relative yaw yyy ∈ {0,15,…,345}. yaw is the car's
  *     heading relative to the map camera; the frame whose baked facing matches
  *     is drawn as an upright screen billboard, so the car reads as a real
- *     vehicle at every map rotation with no 3D work on the phone.
+ *     vehicle at every map rotation with no 3D work on the phone. The grid's 192
+ *     frames are palette-quantized (≤256 colours, indexed PNG) so the whole set
+ *     stays about 1 MB — the smooth-gradient truecolour PNGs would otherwise add
+ *     ~3 MB and push the debug APK over its size budget. The rear-3/4 set is
+ *     left truecolour (byte-identical), so the follow car stays crisp.
  *
  * Needs the apps/web dependencies (Vite bundles car3d.ts for the browser) and
  * Playwright with Chromium (resolved from apps/web, NODE_PATH or the global
@@ -30,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import UPNG from 'upng-js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(here, '..');
@@ -97,9 +102,16 @@ try {
   await page.setContent('<!doctype html><html><body></body></html>');
   await page.addScriptTag({ content: code });
   mkdirSync(outDir, { recursive: true });
-  const render = async (name, pitch, yaw) => {
+  const render = async (name, pitch, yaw, quantize = false) => {
     const dataUrl = await page.evaluate(([p, y]) => window.renderCar(p, y), [pitch, yaw]);
-    const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    let png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    if (quantize) {
+      // Palette-quantize the chase grid to an indexed PNG (≤256 colours). The car is a few flat
+      // tones plus smooth paint/glass gradients, so at the puck's on-screen size this is visually
+      // identical to the truecolour frame but about a third of the bytes (keeps the APK in budget).
+      const src = UPNG.decode(png);
+      png = Buffer.from(UPNG.encode(UPNG.toRGBA8(src), src.width, src.height, 256));
+    }
     if (png.length > MAX_BYTES) throw new Error(`${name} is ${png.length} B (> ${MAX_BYTES})`);
     writeFileSync(join(outDir, name), png);
     return png.length;
@@ -117,7 +129,7 @@ try {
   let gridMax = 0;
   for (const pitch of CHASE_PITCHES) {
     for (const yaw of YAWS) {
-      const bytes = await render(`car-p${pad(pitch, 2)}-y${pad(yaw, 3)}.png`, pitch, yaw);
+      const bytes = await render(`car-p${pad(pitch, 2)}-y${pad(yaw, 3)}.png`, pitch, yaw, true);
       gridBytes += bytes;
       gridMax = Math.max(gridMax, bytes);
     }
