@@ -226,7 +226,7 @@ object RouteRibbon {
     }
 
     /** A deck's ramp steps are this long (infra/scripts/flyover_decks.py RAMP_STEP_M). */
-    const val RAMP_STEP_M = 10.0
+    const val RAMP_STEP_M = 3.0
 
     // ---- Geometry ----------------------------------------------------------------------------
 

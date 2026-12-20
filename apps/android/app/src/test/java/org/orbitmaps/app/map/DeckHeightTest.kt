@@ -51,17 +51,17 @@ class DeckHeightTest {
 
     @Test
     fun topsByClassLevelAndRamp() {
-        // An elevated road (motorway, trunk, primary): about three storeys; lesser roads a little lower.
-        assertEquals(9.0, DeckHeight.topM("trunk", 1), 1e-9)
-        assertEquals(9.0, DeckHeight.topM("primary", 1), 1e-9)
-        assertEquals(7.0, DeckHeight.topM("secondary", 1), 1e-9)
-        assertEquals(7.0, DeckHeight.topM(null, 1), 1e-9)
-        // Each level above the first one is 5.5 m higher: Barapullah (trunk, level 2) stands 14.5 m.
-        assertEquals(14.5, DeckHeight.topM("trunk", 2), 1e-9)
-        assertEquals(9.0, DeckHeight.topM("trunk", 0), 1e-9)
-        // A ramp's share in tenths.
-        assertEquals(4.5, DeckHeight.topM("motorway", 1, 5), 1e-9)
-        assertEquals(0.9, DeckHeight.topM("motorway", 1, 1), 1e-9)
+        // An elevated road (motorway, trunk, primary): about four storeys; lesser roads a little lower.
+        assertEquals(13.0, DeckHeight.topM("trunk", 1), 1e-9)
+        assertEquals(13.0, DeckHeight.topM("primary", 1), 1e-9)
+        assertEquals(10.0, DeckHeight.topM("secondary", 1), 1e-9)
+        assertEquals(10.0, DeckHeight.topM(null, 1), 1e-9)
+        // Each level above the first one is 5.5 m higher: Barapullah (trunk, level 2) stands 18.5 m.
+        assertEquals(18.5, DeckHeight.topM("trunk", 2), 1e-9)
+        assertEquals(13.0, DeckHeight.topM("trunk", 0), 1e-9)
+        // A ramp's share in twentieths.
+        assertEquals(13.0 * 5 / 20, DeckHeight.topM("motorway", 1, 5), 1e-9)
+        assertEquals(13.0 / 20, DeckHeight.topM("motorway", 1, 1), 1e-9)
     }
 
     @Test

@@ -180,10 +180,10 @@ describe('map style', () => {
       expect(ids.indexOf(BUILDING_3D_LAYER)).toBeLessThan(ids.indexOf(FIRST_LABEL_LAYER));
       const paint = b3d.paint as Record<string, unknown>;
       expect(paint['fill-extrusion-vertical-gradient']).toBe(true);
-      // A little see-through: soft massing, the streets behind show faintly.
+      // Nearly solid: solid massing, the streets behind show only faintly.
       expect(paint['fill-extrusion-opacity']).toBe(BUILDING_3D_OPACITY);
       expect(BUILDING_3D_OPACITY).toBeGreaterThanOrEqual(0.6);
-      expect(BUILDING_3D_OPACITY).toBeLessThanOrEqual(0.85);
+      expect(BUILDING_3D_OPACITY).toBeLessThanOrEqual(0.9);
       // Heights rise from flat at zoom 15 to render_height at 16 (a low 4 m block where a source has
       // none or OpenMapTiles' 5 m default: no block of unknown height stands as a tall cube).
       const height = createExpression(paint['fill-extrusion-height'], 'height');
@@ -314,11 +314,11 @@ describe('map style', () => {
       if (height.result !== 'success' || base.result !== 'success' || color.result !== 'success') {
         throw new Error('bad deck expression');
       }
-      // A level-1 elevated road (motorway, trunk, primary): its top about three storeys up (9 m) on a
-      // 2.5 m slab at true scale (zoom 17); lesser roads' decks at 7 m.
+      // A level-1 elevated road (motorway, trunk, primary): its top well up (13 m) on a
+      // 2.5 m slab at true scale (zoom 17); lesser roads' decks at 10 m.
       const one = poly({ class: 'trunk', level: 1 });
-      expect(DECK_TOP_HIGH_M).toBe(9);
-      expect(DECK_TOP_LOW_M).toBe(7);
+      expect(DECK_TOP_HIGH_M).toBe(13);
+      expect(DECK_TOP_LOW_M).toBe(10);
       expect(DECK_THICKNESS_M).toBe(2.5);
       expect(height.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M);
       expect(base.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M - DECK_THICKNESS_M);
@@ -330,15 +330,15 @@ describe('map style', () => {
       expect(base.value.evaluate({ zoom: 14 }, one)).toBe(0);
       expect(height.value.evaluate({ zoom: 15 }, one)).toBeCloseTo(1.5 * DECK_TOP_HIGH_M);
       expect(height.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(1.25 * DECK_TOP_HIGH_M);
-      // Stacked decks: each OSM layer above the first 5.5 m higher (Delhi's Barapullah, trunk level 2: 14.5 m).
+      // Stacked decks: each OSM layer above the first 5.5 m higher (Delhi's Barapullah, trunk level 2: 18.5 m).
       const two = poly({ class: 'trunk', level: 2 });
       expect(height.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL);
       expect(base.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL - DECK_THICKNESS_M);
-      // Ramps step down to the landing, never below the ground.
+      // Ramps step down to the landing in twentieths of the full height, never below the ground.
       const low = poly({ class: 'trunk', level: 1, ramp: 1 });
-      expect(height.value.evaluate({ zoom: 17 }, low)).toBeCloseTo(DECK_TOP_HIGH_M / 10);
+      expect(height.value.evaluate({ zoom: 17 }, low)).toBeCloseTo(DECK_TOP_HIGH_M / 20);
       expect(base.value.evaluate({ zoom: 17 }, low)).toBe(0);
-      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'trunk', level: 2, ramp: 5 }))).toBeCloseTo((DECK_TOP_HIGH_M + DECK_M_PER_LEVEL) / 2);
+      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'trunk', level: 2, ramp: 10 }))).toBeCloseTo((DECK_TOP_HIGH_M + DECK_M_PER_LEVEL) / 2);
       // By class, never the bridge casing's colour (its sides would melt into the bridge lines): lighter
       // than the ground by night, darker by day; the sides shaded.
       const P = PALETTES[theme];

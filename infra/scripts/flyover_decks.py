@@ -35,7 +35,7 @@ Each deck gets
   * attributes `class` (the OpenMapTiles class: motorway, trunk, primary…),
     `level` (the layer, 1…MAX_LEVEL) and, near an end where the bridge comes
     down to the ground or to a lower bridge, `ramp`: the share of the full
-    height in tenths (1…9; absent for full height). The deck steps down to
+    height in twentieths (1…19; absent for full height). The deck steps down to
     its landing over RAMP_M metres in RAMP_STEP_M pieces, so it meets the
     road it leads to instead of ending in a wall. The style turns class,
     level and ramp into metres, so the heights can be tuned without a
@@ -86,8 +86,9 @@ st = ob.st
 LAYER = "flyover_deck"
 PILLAR_LAYER = "flyover_pillar"
 # Part of the map options (config.sh): raise it when a change here should rebuild the published maps.
-# 2: pillars (PILLAR_LAYER).
-VERSION = 2
+# 2: pillars (PILLAR_LAYER). 3: finer ramp pieces and twentieth-height quantization (smoother inclines).
+# 4: endpoint snapping + gap bridging (multi-part flyovers read as one continuous raised road).
+VERSION = 4
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -108,7 +109,14 @@ MIN_WIDTH_M, MAX_WIDTH_M = 3.0, 60.0
 MIN_LENGTH_M = 30.0
 SIMPLIFY_M = 0.75
 RAMP_M = 60.0
-RAMP_STEP_M = 10.0
+RAMP_STEP_M = 3.0
+# Join bridge ways that should be one raised road but were digitised apart. Ends within SNAP_M share a
+# node (for connectivity and landing). Across a longer gap, two free, collinear ends of one class and
+# level are bridged by a synthesised full-height deck, up to GAP_MAX_M long and within GAP_STRAIGHT_DEG
+# of a straight continuation (stricter than needed, to avoid bridging a non-elevated road).
+SNAP_M = 2.0
+GAP_MAX_M = 40.0
+GAP_STRAIGHT_DEG = 30.0
 # Pillars: under the full-height decks of bridges this long, a square post this wide this far apart,
 # none this close to the end of a deck piece (where a ramp or a landing begins).
 PILLAR_MIN_BRIDGE_M = 100.0
@@ -279,7 +287,7 @@ def ramp_at(d, length, start_from, end_from):
 
 
 def pieces(length, start_from, end_from):
-    """[(from, to, ramp in tenths 1…10)] along a deck: RAMP_STEP_M pieces where it comes down to a landing
+    """[(from, to, ramp in twentieths 1…20)] along a deck: RAMP_STEP_M pieces where it comes down to a landing
     lower than itself (within RAMP_M of that end), one piece elsewhere; neighbours of one value merged."""
     cuts = {0.0, length}
     steps = int(round(RAMP_M / RAMP_STEP_M))
@@ -296,11 +304,11 @@ def pieces(length, start_from, end_from):
     for a, b in zip(cuts, cuts[1:]):
         if b - a < 1e-6:
             continue
-        tenth = max(1, min(10, int(math.floor(10 * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
-        if out and out[-1][2] == tenth:
-            out[-1] = (out[-1][0], b, tenth)
+        twentieth = max(1, min(20, int(math.floor(20 * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
+        if out and out[-1][2] == twentieth:
+            out[-1] = (out[-1][0], b, twentieth)
         else:
-            out.append((a, b, tenth))
+            out.append((a, b, twentieth))
     return out
 
 
@@ -348,14 +356,14 @@ def point_at(line, cum, d):
 
 
 def pillar_spots(length, parts):
-    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp tenths)], where a pillar
+    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp twentieths)], where a pillar
     stands: every PILLAR_SPACING_M from half a spacing in, on full-height parts only, at least PILLAR_END_M
     from a part's ends."""
     out = []
     d = PILLAR_SPACING_M / 2
     while d < length:
-        for a, b, tenth in parts:
-            if tenth == 10 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
+        for a, b, twentieth in parts:
+            if twentieth == 20 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
                 out.append(d)
                 break
         d += PILLAR_SPACING_M
@@ -371,16 +379,75 @@ def pillar_ring(x, y, direction, half):
     return corners + [corners[0]]
 
 
+def _unit(p, q):
+    """Unit vector from q to p (the outward direction at an end p whose last interior neighbour is q)."""
+    dx, dy = p[0] - q[0], p[1] - q[1]
+    ll = math.hypot(dx, dy) or 1.0
+    return (dx / ll, dy / ll)
+
+
+def _straight_ring(pa, pb, half):
+    """A closed rectangular deck ring of half-width half (world units) from pa to pb; same winding as decks()."""
+    (ax, ay), (bx, by) = pa, pb
+    dx, dy = bx - ax, by - ay
+    ll = math.hypot(dx, dy) or 1.0
+    nx, ny = dy / ll, -dx / ll
+    left = [(ax + nx * half, ay + ny * half), (bx + nx * half, by + ny * half)]
+    right = [(ax - nx * half, ay - ny * half), (bx - nx * half, by - ny * half)]
+    ring = left + right[::-1]
+    ring.append(ring[0])
+    return ring
+
+
+def _clusters(points, mpus, snap_m):
+    """Cluster ids for (x, y) world-unit points: two share an id when within snap_m metres (mpus[i] is metres
+    per world unit at point i). A spatial grid keeps it near-linear. Exact-coincident points always cluster, so
+    exact node sharing stays a subset of this snapping."""
+    n = len(points)
+    parent = list(range(n))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    if n == 0:
+        return []
+    cell = snap_m / min(mpus)  # world units: at least the snap distance everywhere, so the grid misses no pair
+    grid = {}
+    for i, (x, y) in enumerate(points):
+        grid.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(i)
+    for i, (x, y) in enumerate(points):
+        cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        for gx in (cx - 1, cx, cx + 1):
+            for gy in (cy - 1, cy, cy + 1):
+                for j in grid.get((gx, gy), ()):
+                    if j <= i:
+                        continue
+                    dist = math.hypot(x - points[j][0], y - points[j][1])
+                    if dist * (mpus[i] + mpus[j]) / 2 <= snap_m:
+                        ri, rj = root(i), root(j)
+                        if ri != rj:
+                            parent[rj] = ri
+    return [root(i) for i in range(n)]
+
+
 def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
     """The deck pieces of the bridge ways [(tags, [(lon, lat)…])]: [(ring in world units (floats, closed),
-    class, level, ramp tenths)], and counts {"ways", "short", "pieces"}. With a list for pillars, the pillars
-    under them are appended to it as (ring, class, level) and counted as "pillars"."""
+    class, level, ramp twentieths)], and counts {"ways", "short", "pieces"}. With a list for pillars, the pillars
+    under them are appended to it as (ring, class, level) and counted as "pillars".
+
+    Bridge ways join into one raised road when they share a node (exact, ~1 cm) or their ends nearly touch
+    (within SNAP_M): a way's end then lands on the highest other deck reaching that end, so a multi-part flyover
+    holds its height across the joins instead of each part ramping down into a false gap. Across a longer gap
+    (up to GAP_MAX_M) between two free, collinear ends of the same class and level, a short full-height deck is
+    synthesised, so the road reads continuous there too."""
     cand = []
     for tags, pts in ways:
         level = deck_level(tags)
         if level is not None:
             cand.append((tags, pts, level))
-    # Bridges: the ways that share a node. A way's end lands on the highest other deck through that node.
     parent = list(range(len(cand)))
 
     def root(i):
@@ -389,45 +456,134 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
             i = parent[i]
         return i
 
+    def union(a, b):
+        ra, rb = root(a), root(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    # Shared nodes (exact): a way can T-join another along its span, not only end to end.
     by_node = {}
     for i, (_tags, pts, _level) in enumerate(cand):
         for lon, lat in pts:
             by_node.setdefault(node_key(lon, lat), []).append(i)
     for idx in by_node.values():
         for j in idx[1:]:
-            a, b = root(idx[0]), root(j)
-            if a != b:
-                parent[b] = a
-    proj, metres = [], {}
+            union(idx[0], j)
+    # Project each way once; keep its length and its two ends (for endpoint snapping).
+    proj, lengths, ends, ep_owner, ep_mpu = [], [], [], [], []
     for i, (_tags, pts, _level) in enumerate(cand):
-        w = [project(lon, lat) for lon, lat in pts]
-        w = dedupe(w)
-        mpu = metres_per_unit(w[0][1])
+        w = dedupe([project(lon, lat) for lon, lat in pts])
+        mpu = metres_per_unit(w[0][1]) if w else 1.0
         proj.append((w, mpu))
-        length = cumulative(w)[-1] * mpu if len(w) >= 2 else 0.0
-        metres[root(i)] = metres.get(root(i), 0.0) + length
+        lengths.append(cumulative(w)[-1] * mpu if len(w) >= 2 else 0.0)
+        if len(w) >= 2:
+            ends += [w[0], w[-1]]
+            ep_owner += [(i, 0), (i, 1)]
+            ep_mpu += [mpu, mpu]
+    # Endpoint snapping: ends within SNAP_M share a cluster; ways whose ends cluster become one bridge.
+    cl = _clusters(ends, ep_mpu, SNAP_M)
+    members, ep_cluster = {}, {}
+    for k, (i, which) in enumerate(ep_owner):
+        ep_cluster[(i, which)] = cl[k]
+        members.setdefault(cl[k], []).append(i)
+    for ms in members.values():
+        for j in ms[1:]:
+            union(ms[0], j)
+    # A way is a deck when its bridge (its connected component) reaches min_length.
+    comp = {}
+    for i in range(len(cand)):
+        comp[root(i)] = comp.get(root(i), 0.0) + lengths[i]
+    deck = [len(proj[i][0]) >= 2 and comp[root(i)] >= min_length for i in range(len(cand))]
+
+    def landing(i, which, lon, lat):
+        """A deck way's end: max(other decks' level at that end)/level, or 0 (a free end that ramps to ground).
+        "At that end" is any way sharing the exact node, or whose own end is in the same snap cluster."""
+        level = cand[i][2]
+        others = [cand[j][2] for j in by_node.get(node_key(lon, lat), ()) if j != i]
+        others += [cand[j][2] for j in members.get(ep_cluster.get((i, which)), ()) if j != i]
+        return min(1.0, max(others) / level) if others else 0.0
+
+    start_from, end_from = {}, {}
+    for i, (_tags, pts, _level) in enumerate(cand):
+        if deck[i]:
+            start_from[i] = landing(i, 0, *pts[0])
+            end_from[i] = landing(i, 1, *pts[-1])
+    # Conservative gap bridge: join two free, collinear ends (same class and level) across a short untagged
+    # connector with a synthesised full-height deck, so neither end ramps down into the gap. Strict on purpose:
+    # a wrongly-added deck over a non-elevated road is worse than a small remaining gap.
+    free = []
+    for i in range(len(cand)):
+        if not deck[i]:
+            continue
+        w, _mpu = proj[i]
+        if start_from[i] == 0.0:
+            free.append((i, 0, w[0], _unit(w[0], w[1]), _mpu))
+        if end_from[i] == 0.0:
+            free.append((i, 1, w[-1], _unit(w[-1], w[-2]), _mpu))
+    connectors = []
+    if free:
+        cos_lim = math.cos(math.radians(GAP_STRAIGHT_DEG))
+        cell = GAP_MAX_M / min(f[4] for f in free)
+        grid = {}
+        for fi, (_i, _wh, p, _od, _m) in enumerate(free):
+            grid.setdefault((int(math.floor(p[0] / cell)), int(math.floor(p[1] / cell))), []).append(fi)
+        used = [False] * len(free)
+        for fa in range(len(free)):
+            if used[fa]:
+                continue
+            ia, wha, pa, oda, mpua = free[fa]
+            clsa, lva = CLASSES[cand[ia][0]["highway"]], cand[ia][2]
+            best, best_m = None, None
+            cx, cy = int(math.floor(pa[0] / cell)), int(math.floor(pa[1] / cell))
+            for gx in (cx - 1, cx, cx + 1):
+                for gy in (cy - 1, cy, cy + 1):
+                    for fb in grid.get((gx, gy), ()):
+                        if fb == fa or used[fb]:
+                            continue
+                        ib, _whb, pb, odb, _m = free[fb]
+                        if ib == ia or cand[ib][2] != lva or CLASSES[cand[ib][0]["highway"]] != clsa:
+                            continue
+                        dist = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+                        gap_m = dist * mpua
+                        if gap_m <= 1e-9 or gap_m > GAP_MAX_M:
+                            continue
+                        conn = ((pb[0] - pa[0]) / dist, (pb[1] - pa[1]) / dist)
+                        # both ends must continue roughly straight across the gap (not a side road, and not a
+                        # parallel carriageway offset sideways)
+                        if oda[0] * conn[0] + oda[1] * conn[1] < cos_lim:
+                            continue
+                        if odb[0] * conn[0] + odb[1] * conn[1] > -cos_lim:
+                            continue
+                        if best_m is None or gap_m < best_m:
+                            best, best_m = fb, gap_m
+            if best is not None:
+                used[fa] = used[best] = True
+                ib, whb, pb, _odb, _m = free[best]
+                (start_from if wha == 0 else end_from)[ia] = 1.0
+                (start_from if whb == 0 else end_from)[ib] = 1.0
+                union(ia, ib)
+                half = min(width_m(cand[ia][0]), width_m(cand[ib][0])) / 2 / mpua
+                connectors.append((_straight_ring(pa, pb, half), clsa, lva))
     out = []
     counts = {"ways": 0, "short": 0, "pieces": 0}
     if pillars is not None:
         counts["pillars"] = 0
+    comp = {}
+    for i in range(len(cand)):
+        comp[root(i)] = comp.get(root(i), 0.0) + lengths[i]
     for i, (tags, pts, level) in enumerate(cand):
         w, mpu = proj[i]
         if len(w) < 2:
             continue
-        if metres[root(i)] < min_length:
+        if not deck[i]:
             counts["short"] += 1
             continue
         counts["ways"] += 1
-
-        def landing(lon, lat):
-            others = [cand[j][2] for j in by_node.get(node_key(lon, lat), ()) if j != i]
-            return min(1.0, max(others) / level) if others else 0.0
-        start_from, end_from = landing(*pts[0]), landing(*pts[-1])
         line = dedupe(simplify(w, SIMPLIFY_M / mpu))
         if len(line) < 2:
             continue
         length = cumulative(line)[-1] * mpu
-        parts = pieces(length, start_from, end_from)
+        parts = pieces(length, start_from[i], end_from[i])
         cuts = [a / mpu for a, _b, _t in parts] + [parts[-1][1] / mpu]
         dense, _cum, at = with_cuts(line, cuts)
         norm = offsets(dense) if len(dense) >= 2 else []
@@ -435,20 +591,23 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
         left = [(x + nx * hw, y + ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         right = [(x - nx * hw, y - ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         cls = CLASSES[tags["highway"]]
-        for k, (_a, _b, tenth) in enumerate(parts):
+        for k, (_a, _b, twentieth) in enumerate(parts):
             i0, i1 = at[k], at[k + 1]
             if i1 <= i0:
                 continue
             ring = left[i0:i1 + 1] + right[i0:i1 + 1][::-1]
             ring.append(ring[0])
-            out.append((ring, cls, level, tenth))
+            out.append((ring, cls, level, twentieth))
             counts["pieces"] += 1
-        if pillars is not None and metres[root(i)] >= PILLAR_MIN_BRIDGE_M:
+        if pillars is not None and comp[root(i)] >= PILLAR_MIN_BRIDGE_M:
             dcum = cumulative(dense)
             for d in pillar_spots(length, parts):
                 x, y, direction = point_at(dense, dcum, d / mpu)
                 pillars.append((pillar_ring(x, y, direction, PILLAR_M / 2 / mpu), cls, level))
                 counts["pillars"] += 1
+    for ring, cls, level in connectors:
+        out.append((ring, cls, level, 20))  # a synthesised gap bridge is full height (no ramp)
+        counts["pieces"] += 1
     return out, counts
 
 
@@ -458,7 +617,7 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
 def bucket(deck_list, z=ob.MAX_ZOOM):
     """{(x, y): {(class, level, ramp): [polygons in tile coordinates]}} of the tiles the decks reach."""
     tiles = {}
-    for ring, cls, level, tenth in deck_list:
+    for ring, cls, level, twentieth in deck_list:
         iring = [(int(round(x)), int(round(y))) for x, y in ring]
         xs = [p[0] for p in iring]
         ys = [p[1] for p in iring]
@@ -468,7 +627,7 @@ def bucket(deck_list, z=ob.MAX_ZOOM):
                     continue
                 polys = ob.tile_polygons([[iring[:-1]]], tx * ob.EXTENT, ty * ob.EXTENT)
                 if polys:
-                    tiles.setdefault((tx, ty), {}).setdefault((cls, level, tenth), []).extend(polys)
+                    tiles.setdefault((tx, ty), {}).setdefault((cls, level, twentieth), []).extend(polys)
     return tiles
 
 
@@ -482,9 +641,9 @@ def _value(v):
     return bytes(out)
 
 
-def layer_bytes(groups, name=LAYER):
+def layer_bytes(groups, name=LAYER, full=20):
     """The flyover_deck layer (or another of that name) of one tile: a MultiPolygon feature per (class, level,
-    ramp)."""
+    ramp). Full-height pieces (ramp == full) get no ramp attribute, so the style reads full height for them."""
     keys, vals, val_ix = [], [], {}
 
     def tag(k, v):
@@ -500,11 +659,11 @@ def layer_bytes(groups, name=LAYER):
     st.put_varint(out, 15 << 3)
     st.put_varint(out, 2)
     st.put_bytes(out, 1, name.encode())
-    for (cls, level, tenth) in sorted(groups):
-        polys = sorted(groups[(cls, level, tenth)], key=lambda p: (p[0][0][1] // 256, p[0][0][0]))
+    for (cls, level, twentieth) in sorted(groups):
+        polys = sorted(groups[(cls, level, twentieth)], key=lambda p: (p[0][0][1] // 256, p[0][0][0]))
         tags = tag("class", cls) + tag("level", level)
-        if tenth < 10:
-            tags += tag("ramp", tenth)
+        if twentieth < full:
+            tags += tag("ramp", twentieth)
         f = bytearray()
         t = bytearray()
         for x in tags:
@@ -554,7 +713,7 @@ def add(src, bridges, dst, min_length=MIN_LENGTH_M, level=9, log=print):
     pillar_list = []
     deck_list, counts = decks(ways, min_length, pillars=pillar_list)
     tiles = bucket(deck_list, z)
-    posts = bucket([(ring, cls, lv, 10) for ring, cls, lv in pillar_list], z)
+    posts = bucket([(ring, cls, lv, 20) for ring, cls, lv in pillar_list], z)
     replaced = {}
     with open(src, "rb") as fin:
         for (x, y) in sorted(set(tiles) | set(posts)):

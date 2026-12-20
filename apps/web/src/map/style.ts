@@ -106,7 +106,7 @@ const NIGHT = {
    * so a panel over it reads as well as over the ground.
    */
   deckShadow: '#121826',
-  deckShadowOpacity: 0.5,
+  deckShadowOpacity: 0.68,
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -154,7 +154,7 @@ const DAY: Palette = {
   deckPillar: '#d4cfc3',
   /** By day a soft grey band, no darker than the water (a panel over it reads as well). */
   deckShadow: '#c8cdd6',
-  deckShadowOpacity: 0.6,
+  deckShadowOpacity: 0.75,
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',
@@ -274,8 +274,8 @@ export const BUILDING_3D_LAYER = 'building-3d';
  * than the pale ground, and at night that a roof stands off its walls.
  */
 export const LIGHTS: Record<ThemeId, LightSpecification> = {
-  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.32, position: [1.15, 210, 40] },
-  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.4, position: [1.15, 210, 40] },
+  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.6, position: [1.2, 215, 36] },
+  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.6, position: [1.2, 215, 36] },
 };
 
 /**
@@ -299,8 +299,8 @@ const BUILDING_HEIGHT: ExpressionSpecification = [
   ['coalesce', ['get', 'render_height'], BUILDING_DEFAULT_HEIGHT],
 ];
 
-/** The 3D buildings' opacity: a little see-through, so blocks read as soft massing and the streets behind show faintly. */
-export const BUILDING_3D_OPACITY = 0.82;
+/** The 3D buildings' opacity: nearly solid, so blocks read as solid massing rather than glassy, and the streets behind show only faintly. */
+export const BUILDING_3D_OPACITY = 0.9;
 
 /**
  * The 3D buildings: OpenMapTiles' render_height and render_min_height (a
@@ -543,13 +543,13 @@ export const FLYOVER_PILLAR_SOURCE_LAYER = 'flyover_pillar';
  * Elevated urban roads stand about 8-15 m up, but OpenStreetMap tags most of them layer=1 (the
  * deck's `level`), and 5.5 m a level drew a three-storey flyover as a kerb. So a deck's top is
  * DECK_TOP_M for its class (a motorway, trunk or primary road on a bridge is an elevated road:
- * about three storeys; other classes lower), DECK_M_PER_LEVEL more per level above the first
- * (a flyover over a flyover), times the ramp share near a landing (`ramp` tenths).
+ * about four storeys; other classes lower), DECK_M_PER_LEVEL more per level above the first
+ * (a flyover over a flyover), times the ramp share near a landing (`ramp` twentieths).
  */
 /** A level-1 deck's top, in metres: motorway, trunk and primary... */
-export const DECK_TOP_HIGH_M = 9;
+export const DECK_TOP_HIGH_M = 13;
 /** ...and the other classes (secondary, tertiary). */
-export const DECK_TOP_LOW_M = 7;
+export const DECK_TOP_LOW_M = 10;
 /** The road classes whose decks stand DECK_TOP_HIGH_M up. */
 export const DECK_HIGH_CLASSES: readonly string[] = ['motorway', 'trunk', 'primary'];
 /** Height of each level above the first, in metres (a flyover over a road clears about 5 m). */
@@ -581,7 +581,7 @@ export const DECK_TOP: ExpressionSpecification = [
     ['match', ['get', 'class'], [...DECK_HIGH_CLASSES], DECK_TOP_HIGH_M, DECK_TOP_LOW_M],
     ['*', DECK_M_PER_LEVEL, ['-', ['coalesce', ['get', 'level'], 1], 1]],
   ],
-  ['/', ['coalesce', ['get', 'ramp'], 10], 10],
+  ['/', ['coalesce', ['get', 'ramp'], 20], 20],
 ];
 
 /** [metres] (an expression in metres at true scale) by zoom: DECK_ZOOM_SCALE's factor times it, minus [less] metres, never below 0. */
@@ -603,7 +603,7 @@ const deckColor = (palette: Palette): ExpressionSpecification =>
  * itself cannot be lifted; a fill-extrusion can. The pack pipeline writes
  * each raised road bridge's carriageway as a polygon (layer flyover_deck:
  * `class`, `level` = its OSM layer, and near a landing `ramp`, the share of
- * the full height in tenths, so a deck steps down to the road it meets
+ * the full height in twentieths, so a deck steps down to the road it meets
  * instead of ending in a wall). This layer extrudes it as a DECK_THICKNESS_M
  * slab under DECK_TOP, from zoom 14 (deckByZoom), lighter than the ground
  * at night and darker by day so its edge reads; the style's light and the

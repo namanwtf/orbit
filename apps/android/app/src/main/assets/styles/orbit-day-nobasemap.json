@@ -55,7 +55,7 @@
    "deckMajor": "#cdb36a",
    "deckPillar": "#d4cfc3",
    "deckShadow": "#c8cdd6",
-   "deckShadowOpacity": 0.6,
+   "deckShadowOpacity": 0.75,
    "label": "#4b5563",
    "labelStrong": "#111827",
    "halo": "#ffffff",
