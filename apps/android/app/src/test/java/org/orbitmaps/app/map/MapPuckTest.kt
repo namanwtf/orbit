@@ -322,40 +322,40 @@ class MapPuckTest {
     }
 
     @Test
-    fun theOnMapCarStandsUpAsAThreeDChaseSpriteWhenItPointsAwayOnATiltedMap() {
+    fun theOnMapCarStandsUpAsAThreeDChaseSpriteBilledUprightOnATiltedMap() {
         val candidates = listOf(File("src/main/assets/styles/orbit-night.json"), File("app/src/main/assets/styles/orbit-night.json"))
         val style = JSONObject(OrbitStyle.build(JSONObject(candidates.first { it.isFile }.readText()), MapTheme.NIGHT, null, OrbitStyle.BUNDLED_GLYPHS))
         val layers = (0 until style.getJSONArray("layers").length()).map { style.getJSONArray("layers").getJSONObject(it) }
         val chase = layers.first { it.getString("id") == OrbitStyle.PUCK_CAR_CHASE_LAYER }
         val layout = chase.getJSONObject("layout")
-        // The pre-pitched sprite stands up to the screen (billboard) but turns with the map, like the
-        // arrow, so it reads as a real vehicle instead of a flat drawing on a slope.
+        // The facing is baked into the chosen frame, so the sprite is an upright screen billboard drawn
+        // unrotated: pitch and rotation alignment both viewport, icon-rotate a constant 0.
         assertEquals("viewport", layout.getString("icon-pitch-alignment"))
-        assertEquals("map", layout.getString("icon-rotation-alignment"))
-        // Its image is the sprite the feature names (picked from the camera pitch, nav/CarPuckLook).
+        assertEquals("viewport", layout.getString("icon-rotation-alignment"))
+        assertEquals(0, layout.getInt("icon-rotate"))
+        // Its image is the sprite the feature names (the pitch×relative-yaw grid frame, nav/CarPuckLook).
         assertEquals("""["get","${OrbitStyle.PUCK_CAR_SPRITE}"]""", layout.getJSONArray("icon-image").toString())
         assertEquals(OrbitStyle.CHASE_CAR_FILTER.replace(" ", ""), chase.getJSONArray("filter").toString())
-        // The chase feature carries the look flag and the sprite id for its pitch bucket; the flat one neither.
-        val chaseLook = org.orbitmaps.app.nav.CarPuckLook(chase = true, spritePitch = 30)
+        // The chase feature carries the look flag and the sprite id for its pitch×yaw frame; the flat one neither.
+        val chaseLook = org.orbitmaps.app.nav.CarPuckLook(chase = true, sprite = org.orbitmaps.app.nav.CarSprite.chaseSprite(30, 90))
         val props = JSONObject(
             MapController.puckGeoJson(MapPuck(LngLat(4.9, 52.0), 90.0, dimmed = false, car = true), null, chaseLook),
         ).getJSONObject("properties")
         assertEquals(OrbitStyle.PUCK_CAR_LOOK_CHASE, props.getString(OrbitStyle.PUCK_CAR_LOOK))
-        assertEquals(OrbitStyle.carSpriteImage(30), props.getString(OrbitStyle.PUCK_CAR_SPRITE))
-        assertEquals("orbit-puck-car-p30", props.getString(OrbitStyle.PUCK_CAR_SPRITE))
+        assertEquals(OrbitStyle.carSpriteImage(org.orbitmaps.app.nav.CarSprite.chaseSprite(30, 90)), props.getString(OrbitStyle.PUCK_CAR_SPRITE))
+        assertEquals("orbit-puck-car-p30-y090", props.getString(OrbitStyle.PUCK_CAR_SPRITE))
         // Flat (no chase look): neither property, so the flat layer draws it and the chase layer does not.
         val flat = JSONObject(
             MapController.puckGeoJson(
                 MapPuck(LngLat(4.9, 52.0), 90.0, dimmed = false, car = true), null,
-                org.orbitmaps.app.nav.CarPuckLook(chase = false, spritePitch = 0),
+                org.orbitmaps.app.nav.CarPuckLook(chase = false, sprite = null),
             ),
         ).getJSONObject("properties")
         assertFalse(flat.has(OrbitStyle.PUCK_CAR_LOOK))
         assertFalse(flat.has(OrbitStyle.PUCK_CAR_SPRITE))
-        // The sprite ids are the car-pXX assets the app bundles, zero-padded to two digits.
-        assertEquals("orbit-puck-car-p00", OrbitStyle.carSpriteImage(0))
-        assertEquals("orbit-puck-car-p05", OrbitStyle.carSpriteImage(5))
-        assertEquals("orbit-puck-car-p60", OrbitStyle.carSpriteImage(60))
+        // The style image id of a chase grid frame: "orbit-puck-" + the bundled car-pXX-yYYY asset name.
+        assertEquals("orbit-puck-car-p25-y000", OrbitStyle.carSpriteImage(org.orbitmaps.app.nav.CarSprite.chaseSprite(25, 0)))
+        assertEquals("orbit-puck-car-p60-y345", OrbitStyle.carSpriteImage(org.orbitmaps.app.nav.CarSprite.chaseSprite(60, 345)))
     }
 
     @Test

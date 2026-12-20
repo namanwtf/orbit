@@ -6,9 +6,18 @@
  *
  *   npm ci && node scripts/export-car-sprites.mjs [outDir]
  *
- * Default outDir: ../android/app/src/main/assets/car. Writes car-p00.png …
- * car-p60.png (pitch 0°–60°, step 5°), each 128×128 px (64 dp at 2×), and
- * fails if one is larger than 40 KB.
+ * Default outDir: ../android/app/src/main/assets/car. Writes two sets, each
+ * 128×128 px (64 dp at 2×) and failing if one is larger than 40 KB:
+ *
+ *   - car-p00.png … car-p60.png — the rear-3/4 car at every map pitch
+ *     (0°–60°, step 5°), used by the follow-nav focal car (ui/NavHud) and the
+ *     flat top-down map puck (map/OrbitStyle PUCK_CAR).
+ *   - car-p{pp}-y{yyy}.png — the 2.5D multi-angle grid for the map-puck chase
+ *     car (map/OrbitStyle PUCK_CAR_CHASE_LAYER, nav/CarPuckLook): pitch
+ *     pp ∈ {25,30,…,60} × relative yaw yyy ∈ {0,15,…,345}. yaw is the car's
+ *     heading relative to the map camera; the frame whose baked facing matches
+ *     is drawn as an upright screen billboard, so the car reads as a real
+ *     vehicle at every map rotation with no 3D work on the phone.
  *
  * Needs the apps/web dependencies (Vite bundles car3d.ts for the browser) and
  * Playwright with Chromium (resolved from apps/web, NODE_PATH or the global
@@ -27,6 +36,11 @@ const webRoot = resolve(here, '..');
 const outDir = resolve(process.argv[2] ?? resolve(webRoot, '../android/app/src/main/assets/car'));
 const MAX_BYTES = 40 * 1024;
 const PITCHES = Array.from({ length: 13 }, (_, i) => i * 5);
+// The chase grid: camera pitch 25°–60° (below 25° the flat car is used,
+// nav/CarPuckLook) × relative yaw every 15°. Must match nav/CarSprite.
+const CHASE_PITCHES = Array.from({ length: 8 }, (_, i) => 25 + i * 5);
+const YAWS = Array.from({ length: 24 }, (_, i) => i * 15);
+const pad = (v, n) => String(v).padStart(n, '0');
 
 function loadPlaywright() {
   const require = createRequire(import.meta.url);
@@ -53,7 +67,7 @@ writeFileSync(
   entryFile,
   `import { CarSprite } from ${JSON.stringify(join(webRoot, 'src/map/car3d.ts'))};
 const car = new CarSprite();
-(window as unknown as { renderCar: (p: number) => string }).renderCar = (pitch) => car.render(pitch);
+(window as unknown as { renderCar: (p: number, y: number) => string }).renderCar = (pitch, yaw) => car.render(pitch, yaw);
 `,
 );
 let result;
@@ -83,16 +97,38 @@ try {
   await page.setContent('<!doctype html><html><body></body></html>');
   await page.addScriptTag({ content: code });
   mkdirSync(outDir, { recursive: true });
-  const sizes = [];
-  for (const pitch of PITCHES) {
-    const dataUrl = await page.evaluate((p) => window.renderCar(p), pitch);
+  const render = async (name, pitch, yaw) => {
+    const dataUrl = await page.evaluate(([p, y]) => window.renderCar(p, y), [pitch, yaw]);
     const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
-    if (png.length > MAX_BYTES) throw new Error(`car at ${pitch}° is ${png.length} B (> ${MAX_BYTES})`);
-    const name = `car-p${String(pitch).padStart(2, '0')}.png`;
+    if (png.length > MAX_BYTES) throw new Error(`${name} is ${png.length} B (> ${MAX_BYTES})`);
     writeFileSync(join(outDir, name), png);
-    sizes.push(`${name} ${(png.length / 1024).toFixed(1)} KB`);
+    return png.length;
+  };
+
+  // The rear-3/4 car at every pitch (follow-nav focal car and flat top-down puck).
+  const pitchSizes = [];
+  for (const pitch of PITCHES) {
+    const name = `car-p${pad(pitch, 2)}.png`;
+    pitchSizes.push(`${name} ${((await render(name, pitch, 0)) / 1024).toFixed(1)} KB`);
   }
-  console.log(`export-car-sprites: ${PITCHES.length} sprites in ${outDir}\n  ${sizes.join('\n  ')}`);
+
+  // The chase grid (pitch × relative yaw) for the map-puck chase car.
+  let gridBytes = 0;
+  let gridMax = 0;
+  for (const pitch of CHASE_PITCHES) {
+    for (const yaw of YAWS) {
+      const bytes = await render(`car-p${pad(pitch, 2)}-y${pad(yaw, 3)}.png`, pitch, yaw);
+      gridBytes += bytes;
+      gridMax = Math.max(gridMax, bytes);
+    }
+  }
+  const gridCount = CHASE_PITCHES.length * YAWS.length;
+
+  console.log(
+    `export-car-sprites: ${PITCHES.length} pitch sprites + ${gridCount} chase-grid sprites in ${outDir}\n  ` +
+      `${pitchSizes.join('\n  ')}\n  chase grid: ${gridCount} files, ` +
+      `${(gridBytes / 1024).toFixed(1)} KB total, largest ${(gridMax / 1024).toFixed(1)} KB`,
+  );
 } finally {
   await browser.close();
 }
