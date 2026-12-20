@@ -305,6 +305,7 @@ private fun buildGroups(
             bordersSettingsEntry(),
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
                 Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
+                if (s.car3d && saverEffective) Hint("Flat now: battery saver is on.")
             },
             SettingsEntry(listOf("3D map", "2D", "tilt", "perspective", "buildings", "flat")) {
                 Toggle("3D map", s.map3d) { v -> vm.updateSettings { it.copy(map3d = v) } }
@@ -317,11 +318,11 @@ private fun buildGroups(
                     more = "Blocks rise along the way while navigating or driving.",
                 )
             },
-            SettingsEntry(listOf("Battery saver", "power", "frame rate", "fps", "performance", "gps", "economy")) {
+            SettingsEntry(listOf("Battery saver", "power", "power saving", "frame rate", "fps", "performance", "gps", "economy", "2D", "flat", "tilt", "car")) {
                 Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
                 Hint(
-                    if (saverEffective && !s.batterySaver) "On now: the phone is in power-save mode." else "Lower frame rate, flat buildings, gentler GPS.",
-                    more = "Caps the frame rate, flattens buildings and eases GPS while browsing.",
+                    if (saverEffective && !s.batterySaver) "On now: the phone is in power-save mode." else "Lower frame rate, flat 2D map and car, gentler GPS.",
+                    more = "Caps the frame rate, lays the map flat with flat buildings and a flat car, and eases GPS while browsing. Navigation stays fully guided.",
                 )
             },
         ),

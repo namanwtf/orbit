@@ -51,6 +51,7 @@ import org.orbitmaps.app.location.toFix
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.BasemapChoice
 import org.orbitmaps.app.map.Buildings
+import org.orbitmaps.app.map.Car3d
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.NavigationEngine
@@ -584,6 +585,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 3D buildings on the map: the setting, off while battery saver is on (map/Buildings). */
     val buildings3d: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Buildings.shown(s.buildings3d, saver) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Buildings.shown(store.value.buildings3d, store.value.batterySaver))
+
+    /** The raised 3D car: the "3D car" setting, off while battery saver is on (map/Car3d). */
+    val car3dEffective: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Car3d.shown(s.car3d, saver) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Car3d.shown(store.value.car3d, store.value.batterySaver))
 
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 

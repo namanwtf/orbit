@@ -82,6 +82,8 @@ fun FreeDriveHost(
     map: MapController?,
     units: Units,
     car3d: Boolean,
+    /** Battery saver on (Orbit's switch or the system's): the free-drive camera lies flat (2D, no tilt). */
+    saver: Boolean = false,
     following: Boolean,
     onFollowing: (Boolean) -> Unit,
     cameraBearing: State<Float>,
@@ -131,7 +133,7 @@ fun FreeDriveHost(
 
     // The follow camera: one eased move per fix, none while the car is held still.
     val bearingEased = remember { doubleArrayOf(Double.NaN) }
-    LaunchedEffect(map, drive.shown, following, northUp) {
+    LaunchedEffect(map, drive.shown, following, northUp, saver) {
         val m = map ?: return@LaunchedEffect
         val shown = drive.shown ?: return@LaunchedEffect
         if (!following) {
@@ -149,7 +151,8 @@ fun FreeDriveHost(
         val base = CameraModel.zoomFor(drive.speedMps)
         val zoom = CameraModel.applyZoomBias(base, zoomBias[0])
         zoomBias[1] = zoom
-        val pose = CameraPose(shown.position, if (northUp) 0.0 else b, zoom, DRIVE_PITCH)
+        // Battery saver lays the camera flat (2D, no tilt): fewer tiles towards the horizon.
+        val pose = CameraPose(shown.position, if (northUp) 0.0 else b, zoom, if (saver) 0.0 else DRIVE_PITCH)
         m.follow(pose, ReduceMotion.cameraMs(drive.fixIntervalMs + 50, still), focalY.floatValue)
     }
 
