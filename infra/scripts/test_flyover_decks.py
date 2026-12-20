@@ -58,6 +58,18 @@ def east(start, metres, n=2):
     return [(lon + metres * i / (n - 1) / m_lon, lat) for i in range(n)]
 
 
+def shift_east(p, metres):
+    """(lon, lat) metres east of p."""
+    lon, lat = p
+    return (lon + metres / (111320.0 * math.cos(math.radians(lat))), lat)
+
+
+def north(start, metres, n=2):
+    """A line going north from start (lon, lat), n points over metres."""
+    lon, lat = start
+    return [(lon, lat + metres * i / (n - 1) / M_LAT) for i in range(n)]
+
+
 def way(pts, **tags):
     tags.setdefault("highway", "trunk")
     tags.setdefault("bridge", "yes")
@@ -268,6 +280,65 @@ class DecksTest(unittest.TestCase):
         ways = fd.read_ways((text + "\x1e" + point + "\n\n" + multi + "\n").splitlines())
         self.assertEqual(len(ways), 3, "the line and the two parts of the multi-line with two points or more")
         self.assertEqual(ways[0][0]["layer"], "1")
+
+    def test_snap_near_touching_ways_into_one_deck(self):
+        # Two collinear bridge ways whose ends are ~1.5 m apart (separate digitisation) snap into one continuous
+        # raised road: both hold full height across the join instead of each ramping down into a mid-air cliff.
+        start = (77.36, LAT0)
+        a = east(start, 100)
+        b = east(shift_east(a[-1], 1.5), 100)
+        out, counts = fd.decks([way(a, layer="1"), way(b, layer="1")])
+        self.assertEqual((counts["ways"], counts["short"]), (2, 0))
+        tenths = [t for *_x, t in out]
+        # a: free start, lands full on b at the join; b: lands full on a at the join, free end.
+        self.assertEqual(tenths, [t for *_x, t in fd.pieces(100.0, 0.0, 1.0)]
+                         + [t for *_x, t in fd.pieces(100.0, 1.0, 0.0)])
+        self.assertEqual(max(tenths), 20, "the join is held at full height")
+        # Further apart than SNAP_M they stay two free components and each ramps down, never reaching full height.
+        far = east(shift_east(a[-1], 50), 100)
+        far_out, _ = fd.decks([way(a, layer="1"), way(far, layer="1")])
+        self.assertLess(max(t for *_x, t in far_out), 20)
+
+    def test_gap_bridge_only_when_collinear_and_near(self):
+        start = (77.36, LAT0)
+        a = east(start, 100)
+        n_a = len(fd.pieces(100.0, 0.0, 1.0))
+        n_b = len(fd.pieces(100.0, 1.0, 0.0))
+        n_ff = len(fd.pieces(100.0, 0.0, 0.0))
+        # Two free collinear ends ~20 m apart (a short untagged connector), same class and level: a full-height
+        # connecting deck is synthesised and neither end ramps into the gap.
+        b = east(shift_east(a[-1], 20), 100)
+        out, counts = fd.decks([way(a, layer="1"), way(b, layer="1")])
+        self.assertEqual(counts["ways"], 2)
+        self.assertEqual(len(out), n_a + n_b + 1, "exactly one synthesised connector piece")
+        self.assertEqual([t for *_x, t in out[:n_a]], [t for *_x, t in fd.pieces(100.0, 0.0, 1.0)])
+        self.assertEqual([t for *_x, t in out[n_a:n_a + n_b]], [t for *_x, t in fd.pieces(100.0, 1.0, 0.0)])
+        self.assertEqual(out[-1][1:], ("trunk", 1, 20), "the connector is a full-height trunk deck")
+        # Too far apart (> GAP_MAX_M): not bridged, each end ramps down.
+        far = east(shift_east(a[-1], 50), 100)
+        far_out, _ = fd.decks([way(a, layer="1"), way(far, layer="1")])
+        self.assertEqual(len(far_out), 2 * n_ff)
+        self.assertLess(max(t for *_x, t in far_out), 20)
+        # A side road leaving near the same point but not a straight continuation (a T): not bridged.
+        tee = north((a[-1][0], a[-1][1] + 20 / M_LAT), 100)
+        tee_out, _ = fd.decks([way(a, layer="1"), way(tee, layer="1")])
+        self.assertEqual(len(tee_out), 2 * n_ff)
+        self.assertLess(max(t for *_x, t in tee_out), 20)
+
+    def test_perpendicular_crossing_is_not_merged_or_bridged(self):
+        # Two bridges crossing at a shared mid-span node, running across each other: a real junction, not a gap.
+        # Neither snapping (mid-span, not an end) nor gap-bridging adds a connector or alters their ramps.
+        start = (77.36, LAT0)
+        a = east(start, 200, 3)
+        mid = a[1]
+        b = [(mid[0], mid[1] - 100 / M_LAT), mid, (mid[0], mid[1] + 100 / M_LAT)]
+        out, counts = fd.decks([way(a, layer="1"), way(b, highway="primary", layer="1")])
+        self.assertEqual(counts["ways"], 2)
+        free_free = [t for *_x, t in fd.pieces(200.0, 0.0, 0.0)]
+        n = len(free_free)
+        self.assertEqual(len(out), 2 * n, "no synthesised connector across the crossing")
+        self.assertEqual([t for *_x, t in out[:n]], free_free)
+        self.assertEqual([t for *_x, t in out[n:]], free_free)
 
 
 class AddTest(TOB.ArchiveBase):
