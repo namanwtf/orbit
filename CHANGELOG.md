@@ -7,19 +7,20 @@ Dates are UTC.
 
 ## Unreleased
 
-### Changed
-- Elevated flyovers look smoother and lighter — raised roads rather than heavy blocks: the decks sit a little lower, their sides are softly shaded instead of hard walls, and the supports beneath read as slim posts. (2026-12-21)
-- The driving car now sits on the road with a soft shadow, and stays a clear 3D car instead of a flat cutout when you look around — after tapping the compass or turning the map so the car faces across or toward you. (2026-12-21)
-- Rebuilt region packs now include a small map-update file, so a future app version can refresh a downloaded map by fetching only what changed instead of the whole map again. (2026-12-21)
-- Battery saver now also lays the map flat in 2D and uses a flat car while navigating and free-driving, on top of the lower frame rate and flat buildings it already applied, so the phone does less work. Turn-by-turn guidance stays fully functional. (2026-12-20)
-- Updating a downloaded region now fetches only the parts of the map that changed when it was rebuilt, so a routine refresh is much smaller; the full map is still downloaded whenever that is not possible.
-
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+
+## 1.1.74 — 2026-12-21
+
+### Changed
+- Elevated flyovers look smoother and lighter — raised roads rather than heavy blocks: the decks sit a little lower, their sides are softly shaded instead of hard walls, and the supports beneath read as slim posts.
+- The driving car now sits on the road with a soft shadow, and stays a clear 3D car instead of a flat cutout when you look around — after tapping the compass or turning the map so the car faces across or toward you.
+- Battery saver now also lays the map flat in 2D and uses a flat car while navigating and free-driving, on top of the lower frame rate and flat buildings it already applied, so the phone does less work. Turn-by-turn guidance stays fully functional.
+- Updating a downloaded region now fetches only the parts of the map that changed when it was rebuilt, so a routine refresh is much smaller; the full map is still downloaded whenever that is not possible. Rebuilt region packs now include the small map-update file this uses.
 
 ## 1.1.73 — 2026-12-20
 
