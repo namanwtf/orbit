@@ -942,7 +942,7 @@ class MapController(
         for (f in source.querySourceFeatures(arrayOf(layer.sourceLayer), null)) {
             val cls = if (f.hasProperty("class")) runCatching { f.getStringProperty("class") }.getOrNull() else null
             val level = if (f.hasProperty("level")) runCatching { f.getNumberProperty("level").toInt() }.getOrDefault(1) else 1
-            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(20) else 20
+            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(DeckHeight.RAMP_UNITS) else DeckHeight.RAMP_UNITS
             val top = DeckHeight.topM(cls, level, ramp)
             val key = "$cls/$level"
             val polygons = when (val g = f.geometry()) {

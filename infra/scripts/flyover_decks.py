@@ -35,11 +35,11 @@ Each deck gets
   * attributes `class` (the OpenMapTiles class: motorway, trunk, primary…),
     `level` (the layer, 1…MAX_LEVEL) and, near an end where the bridge comes
     down to the ground or to a lower bridge, `ramp`: the share of the full
-    height in twentieths (1…19; absent for full height). The deck steps down to
-    its landing over RAMP_M metres in RAMP_STEP_M pieces, so it meets the
-    road it leads to instead of ending in a wall. The style turns class,
-    level and ramp into metres, so the heights can be tuned without a
-    rebuild.
+    height in RAMP_UNITS (hundredths; 1…99, absent for full height). The deck
+    steps down to its landing over RAMP_M metres in short RAMP_STEP_M pieces,
+    so it meets the road it leads to with a smooth incline instead of ending
+    in a wall or a coarse staircase. The style turns class, level and ramp
+    into metres, so the heights can be tuned without a rebuild.
 
 Under the decks of a bridge at least PILLAR_MIN_BRIDGE_M long, pillars: a
 PILLAR_M square post every PILLAR_SPACING_M along each way, where its deck
@@ -88,7 +88,9 @@ PILLAR_LAYER = "flyover_pillar"
 # Part of the map options (config.sh): raise it when a change here should rebuild the published maps.
 # 2: pillars (PILLAR_LAYER). 3: finer ramp pieces and twentieth-height quantization (smoother inclines).
 # 4: endpoint snapping + gap bridging (multi-part flyovers read as one continuous raised road).
-VERSION = 4
+# 5: much finer ramp stepping (RAMP_STEP_M 1 m) and percent-height quantization (RAMP_UNITS 100), so an
+#    incline reads as a smooth slope at drive zoom instead of a coarse staircase of blocks.
+VERSION = 5
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -109,7 +111,15 @@ MIN_WIDTH_M, MAX_WIDTH_M = 3.0, 60.0
 MIN_LENGTH_M = 30.0
 SIMPLIFY_M = 0.75
 RAMP_M = 60.0
-RAMP_STEP_M = 3.0
+# A ramp comes down to its landing in RAMP_STEP_M pieces, each a flat-topped slab at a quantized
+# share of the full height in RAMP_UNITS (hundredths; 1…RAMP_UNITS-1 near a landing, absent for full
+# height). Short pieces and a fine height unit make the steps small (a ~1 m tread, a ~0.1–0.2 m riser),
+# so the incline reads as a smooth slope at drive zoom rather than a coarse staircase. The style turns
+# class, level and ramp into metres (DECK_TOP: × ramp / RAMP_UNITS), so the heights tune without a rebuild.
+# RAMP_UNITS is mirrored in the style (apps/web/src/map/style.ts DECK_RAMP_UNITS) and the app
+# (DeckHeight.RAMP_UNITS); change the three together.
+RAMP_STEP_M = 1.0
+RAMP_UNITS = 100
 # Join bridge ways that should be one raised road but were digitised apart. Ends within SNAP_M share a
 # node (for connectivity and landing). Across a longer gap, two free, collinear ends of one class and
 # level are bridged by a synthesised full-height deck, up to GAP_MAX_M long and within GAP_STRAIGHT_DEG
@@ -287,28 +297,32 @@ def ramp_at(d, length, start_from, end_from):
 
 
 def pieces(length, start_from, end_from):
-    """[(from, to, ramp in twentieths 1…20)] along a deck: RAMP_STEP_M pieces where it comes down to a landing
-    lower than itself (within RAMP_M of that end), one piece elsewhere; neighbours of one value merged."""
+    """[(from, to, ramp in RAMP_UNITS 1…RAMP_UNITS)] along a deck: RAMP_STEP_M pieces where it comes down to a
+    landing lower than itself (within RAMP_M of that end), one piece elsewhere; neighbours of one value merged.
+    The short pieces and fine height unit make the incline a smooth slope, not a coarse staircase."""
     cuts = {0.0, length}
-    steps = int(round(RAMP_M / RAMP_STEP_M))
-    for k in range(1, steps + 1):
-        d = k * RAMP_STEP_M
-        if d >= length:
-            break
-        if start_from < 1:
-            cuts.add(d)
-        if end_from < 1:
-            cuts.add(length - d)
+    # Both ramps' cuts fall on one shared k·RAMP_STEP_M grid from 0, so where the two ramps overlap on a
+    # short bridge they do not interleave into sub-metre slivers (which bloat the tiles and show as jagged
+    # edges); a cut is kept only within RAMP_M of a ramping end, so the full-height middle stays one piece.
+    if start_from < 1 or end_from < 1:
+        k = 1
+        while True:
+            d = k * RAMP_STEP_M
+            if d >= length:
+                break
+            if (start_from < 1 and d <= RAMP_M) or (end_from < 1 and d >= length - RAMP_M):
+                cuts.add(d)
+            k += 1
     cuts = sorted(c for c in cuts if 0 <= c <= length)
     out = []
     for a, b in zip(cuts, cuts[1:]):
         if b - a < 1e-6:
             continue
-        twentieth = max(1, min(20, int(math.floor(20 * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
-        if out and out[-1][2] == twentieth:
-            out[-1] = (out[-1][0], b, twentieth)
+        units = max(1, min(RAMP_UNITS, int(math.floor(RAMP_UNITS * ramp_at((a + b) / 2, length, start_from, end_from) + 0.5))))
+        if out and out[-1][2] == units:
+            out[-1] = (out[-1][0], b, units)
         else:
-            out.append((a, b, twentieth))
+            out.append((a, b, units))
     return out
 
 
@@ -356,14 +370,14 @@ def point_at(line, cum, d):
 
 
 def pillar_spots(length, parts):
-    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp twentieths)], where a pillar
+    """Distances (m) along a deck of length metres, cut into parts [(from, to, ramp units)], where a pillar
     stands: every PILLAR_SPACING_M from half a spacing in, on full-height parts only, at least PILLAR_END_M
     from a part's ends."""
     out = []
     d = PILLAR_SPACING_M / 2
     while d < length:
-        for a, b, twentieth in parts:
-            if twentieth == 20 and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
+        for a, b, units in parts:
+            if units == RAMP_UNITS and a + PILLAR_END_M <= d <= b - PILLAR_END_M:
                 out.append(d)
                 break
         d += PILLAR_SPACING_M
@@ -591,13 +605,13 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
         left = [(x + nx * hw, y + ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         right = [(x - nx * hw, y - ny * hw) for (x, y), (nx, ny) in zip(dense, norm)]
         cls = CLASSES[tags["highway"]]
-        for k, (_a, _b, twentieth) in enumerate(parts):
+        for k, (_a, _b, units) in enumerate(parts):
             i0, i1 = at[k], at[k + 1]
             if i1 <= i0:
                 continue
             ring = left[i0:i1 + 1] + right[i0:i1 + 1][::-1]
             ring.append(ring[0])
-            out.append((ring, cls, level, twentieth))
+            out.append((ring, cls, level, units))
             counts["pieces"] += 1
         if pillars is not None and comp[root(i)] >= PILLAR_MIN_BRIDGE_M:
             dcum = cumulative(dense)
@@ -606,7 +620,7 @@ def decks(ways, min_length=MIN_LENGTH_M, pillars=None):
                 pillars.append((pillar_ring(x, y, direction, PILLAR_M / 2 / mpu), cls, level))
                 counts["pillars"] += 1
     for ring, cls, level in connectors:
-        out.append((ring, cls, level, 20))  # a synthesised gap bridge is full height (no ramp)
+        out.append((ring, cls, level, RAMP_UNITS))  # a synthesised gap bridge is full height (no ramp)
         counts["pieces"] += 1
     return out, counts
 
@@ -641,7 +655,7 @@ def _value(v):
     return bytes(out)
 
 
-def layer_bytes(groups, name=LAYER, full=20):
+def layer_bytes(groups, name=LAYER, full=RAMP_UNITS):
     """The flyover_deck layer (or another of that name) of one tile: a MultiPolygon feature per (class, level,
     ramp). Full-height pieces (ramp == full) get no ramp attribute, so the style reads full height for them."""
     keys, vals, val_ix = [], [], {}
@@ -713,7 +727,7 @@ def add(src, bridges, dst, min_length=MIN_LENGTH_M, level=9, log=print):
     pillar_list = []
     deck_list, counts = decks(ways, min_length, pillars=pillar_list)
     tiles = bucket(deck_list, z)
-    posts = bucket([(ring, cls, lv, 20) for ring, cls, lv in pillar_list], z)
+    posts = bucket([(ring, cls, lv, RAMP_UNITS) for ring, cls, lv in pillar_list], z)
     replaced = {}
     with open(src, "rb") as fin:
         for (x, y) in sorted(set(tiles) | set(posts)):
