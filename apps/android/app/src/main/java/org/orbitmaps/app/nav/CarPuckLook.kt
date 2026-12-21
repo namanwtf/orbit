@@ -47,6 +47,20 @@ object CarSprite {
         return ((n / YAW_STEP).roundToInt() * YAW_STEP) % 360
     }
 
+    /**
+     * How far either side of straight-behind (relative yaw 0, the rear 3/4) the upright chase
+     * billboard still reads as a real 3D vehicle. Past it the baked frame is a side (~90°/270°) or
+     * front (~180°) elevation that, stood up to the screen, looks like a flat cutout riding "on a
+     * wall" (owner device feedback), so there the flat top-down car — which lies on the road and
+     * foreshortens with it — is used instead ([CarPuckLook]). Chosen by inspecting the rendered
+     * frames: out to 60° the rear corner and tail-lights still give the car depth; by 75° it is
+     * side-on and flat.
+     */
+    const val CHASE_YAW_BAND = 60
+
+    /** Does the relative-yaw [bucket] fall in the rear band ([CHASE_YAW_BAND]), where the chase billboard reads as a 3D car? */
+    fun readsAsChase(yawBucket: Int): Boolean = yawBucket <= CHASE_YAW_BAND || yawBucket >= 360 - CHASE_YAW_BAND
+
     /** The asset/base name of the chase sprite for a (pitch, yaw) bucket: car-p{pp}-y{yyy}, e.g. car-p45-y090. */
     fun chaseSprite(pitchBucket: Int, yawBucket: Int): String =
         String.format(java.util.Locale.ROOT, "car-p%02d-y%03d", pitchBucket, yawBucket)
@@ -60,11 +74,16 @@ object CarSprite {
  * 3D vehicle at any tilt. So on near-flat ground (below [MIN_CHASE_PITCH_DEG])
  * the flat top-down car is kept, where it still reads right from above.
  *
- * Once the map is tilted, the car is a real 3D vehicle at every rotation: the
- * chase sprite is the frame of the pitch×relative-yaw grid whose baked-in
- * facing matches the car's heading relative to the map camera ([CarSprite]),
- * drawn as an upright screen billboard. No per-frame 3D work on the phone
- * (docs/battery.md). Pure, so the choice is unit-tested ([CarPuckLookTest]).
+ * Once the map is tilted, the car is drawn as a real 3D vehicle while it points
+ * roughly away from the camera (the rear band, [CarSprite.CHASE_YAW_BAND]): the
+ * chase sprite is the frame of the pitch×relative-yaw grid whose baked-in facing
+ * matches the car's heading relative to the map camera ([CarSprite]), drawn as an
+ * upright screen billboard. When the car instead faces across or toward the viewer
+ * (after a compass tap to north-up, or a hand-rotation of the map), that upright
+ * billboard would be a flat side/front cutout standing up "on a wall", so the flat
+ * top-down car is kept there too — it lies on the road and foreshortens with it.
+ * No per-frame 3D work on the phone (docs/battery.md). Pure, so the choice is
+ * unit-tested ([CarPuckLookTest]).
  *
  * [sprite] is the chosen chase frame's base name, or null when flat.
  */
@@ -74,14 +93,16 @@ data class CarPuckLook(val chase: Boolean, val sprite: String?) {
         const val MIN_CHASE_PITCH_DEG = 25.0
 
         /**
-         * The look for the live camera and the car's heading. On a near-flat map the flat top-down car
-         * ([chase] false, no [sprite]); on a tilted map the chase sprite for the camera pitch and the
-         * car's relative bearing ([CarSprite.chaseSprite]), so the car is a 3D vehicle at every rotation.
+         * The look for the live camera and the car's heading. The flat top-down car ([chase] false, no
+         * [sprite]) on a near-flat map, or when the car points too far off straight-behind for the upright
+         * chase billboard to read as a 3D vehicle ([CarSprite.readsAsChase]); otherwise the chase sprite
+         * for the camera pitch and the car's relative bearing ([CarSprite.chaseSprite]).
          */
         fun of(cameraPitchDeg: Double, cameraBearingDeg: Double, carBearingDeg: Double): CarPuckLook {
             if (cameraPitchDeg < MIN_CHASE_PITCH_DEG) return CarPuckLook(false, null)
-            val pitch = CarSprite.chasePitch(cameraPitchDeg)
             val yaw = CarSprite.yawBucket(carBearingDeg - cameraBearingDeg)
+            if (!CarSprite.readsAsChase(yaw)) return CarPuckLook(false, null)
+            val pitch = CarSprite.chasePitch(cameraPitchDeg)
             return CarPuckLook(true, CarSprite.chaseSprite(pitch, yaw))
         }
     }
