@@ -398,9 +398,9 @@ layer `flyover_deck` at z14; infra/README.md, "Flyover decks"): width from
 `width`, else `lanes` × 3.5 m + 1 m, else a class default; `level` from OSM
 `layer`; the deck steps down over its last 60 m where it lands; since
 version 2 also pillar footprints under bridges of 100 m or more
-(`flyover_pillar`). The style extrudes them (`flyover-deck`: top 9 m on a
-motorway, trunk or primary road, 7 m on a smaller one, 5.5 m more per level,
-a 2.5 m slab, from zoom 14 and one and a half times as tall at 15, 0.85
+(`flyover_pillar`). The style extrudes them (`flyover-deck`: top 11 m on a
+motorway, trunk or primary road, 8.5 m on a smaller one, 5 m more per level,
+a 2.5 m slab, from zoom 14 and a little taller at 15, 0.85
 opaque) after the bridges' lines and before the buildings, with a ground
 shadow fill and the pillars, switched with the 3D buildings. About +1 % of a
 city's map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB; pillars +0.1 MB and

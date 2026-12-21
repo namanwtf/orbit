@@ -144,7 +144,7 @@ class OrbitStyleTest {
             assertEquals("visible", visibility(d))
             val paint = d.getJSONObject("paint")
             // Its heights are DeckHeight's (DeckHeightTest checks the very expressions); a 2.5 m slab.
-            assertTrue(paint.getJSONArray("fill-extrusion-height").toString().contains("[\"*\",5.5,[\"-\",[\"coalesce\",[\"get\",\"level\"],1],1]]"))
+            assertTrue(paint.getJSONArray("fill-extrusion-height").toString().contains("[\"*\",5,[\"-\",[\"coalesce\",[\"get\",\"level\"],1],1]]"))
             assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("2.5]]"))
             assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
             // Its sides stand out from the bridge lines: never the bridge casing's colour.

@@ -167,7 +167,7 @@ object MapLooks {
         wood = 0x102A1E, sand = 0x1A1D22, waterLine = 0x16364F, buildingOutline = 0x243247, building3d = 0x1B2333,
         path = 0x2B3547, rail = 0x2A3346, boundary = 0x3A4560, country = 0x5A6684, waterLabel = 0x5A8CB2, poi = 0x98A4BA,
         shadow = 0x000000, building3dLow = 0x171E2C, building3dTall = 0x2E3A52,
-        deckHighway = 0x7686B0, deckMajor = 0x66759B, deckPillar = 0x1B2232, deckShadow = 0x121826,
+        deckHighway = 0x7686B0, deckMajor = 0x66759B, deckPillar = 0x2A3450, deckShadow = 0x121826,
     )
 
     val AUTO = MapLook(
