@@ -51,6 +51,10 @@
 # Needs gh and curl (GH_TOKEN with contents: write and actions: read;
 # GH_REPO=owner/repo), jq, python3. PUBLISH_ATTEMPTS (default 3) and
 # PUBLISH_BACKOFF_SECONDS (default 30) set the retries of downloads and uploads.
+# PACK_DELTAS (default off): when set, a region already in the published
+# packs.json also gets a small map delta (its current published map is
+# downloaded and diffed against this build's map); on any problem the full map
+# is published as today. No prior map is downloaded when PACK_DELTAS is unset.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -251,6 +255,107 @@ upload_asset() {
   done
 }
 
+# maybe_add_delta ENTRY FILES_DIR — when PACK_DELTAS is set and this region is
+# already in the published packs.json, download that region's CURRENT published
+# map and rebuild ENTRY (same files in FILES_DIR) with packs_manifest.py
+# "entry --delta-base", so its map gains a small ".pmd" delta. Best-effort and
+# CI-only: any failure (no published map, download or diff fails, not
+# worthwhile) leaves ENTRY as it was and the full map is published as today.
+# Called in a tested context (|| true), so set -e does not abort on a failure.
+maybe_add_delta() {
+  local entry="$1" dir="$2" rid pub="$tmp/published/packs.json" tmpd url tag asset
+  local -a args
+  [[ -n "${PACK_DELTAS:-}" && -s "$pub" ]] || return 0
+  rid="$(basename "$entry" .region.json)"
+  # The previous published map's download URL, if this region is published with one.
+  url="$(python3 -I - "$pub" "$rid" <<'PY' || true
+import json, sys
+try:
+    regions = json.load(open(sys.argv[1], encoding="utf-8"))["regions"]
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(0)
+r = next((x for x in regions if isinstance(x, dict) and x.get("id") == sys.argv[2]), None)
+m = (r or {}).get("files", {}).get("map") if isinstance(r, dict) else None
+if isinstance(m, dict) and isinstance(m.get("url"), str):
+    print(m["url"])
+PY
+)"
+  [[ -n "$url" && "$url" =~ /releases/download/([^/]+)/([^/]+)$ ]] || return 0
+  tag="${BASH_REMATCH[1]}"
+  asset="${BASH_REMATCH[2]}"
+  tmpd="$(mktemp -d)"
+  if ! retry gh release download "$tag" --pattern "$asset" --dir "$tmpd" --clobber; then
+    echo "::notice title=$rid::no map delta: could not download the published map $tag/$asset"
+    rm -rf "$tmpd"
+    return 0
+  fi
+  # Rebuild the flags from the built entry so version, built_at and urls are
+  # preserved exactly; the entry's own files in FILES_DIR are read again.
+  args=()
+  mapfile -d '' -t args < <(python3 -I - "$entry" "$pub" <<'PY'
+import json, sys
+try:
+    e = json.load(open(sys.argv[1], encoding="utf-8"))
+    files = e["files"]
+    url = files["map"]["url"]           # the base-url to re-apply (plain names, as the build wrote)
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(0)
+if not isinstance(url, str) or "/" not in url:
+    sys.exit(0)
+out = ["--id", e["id"], "--name", e["name"], "--bbox", ",".join(str(x) for x in e["bbox"]),
+       "--version", e["version"], "--base-url", url.rsplit("/", 1)[0] + "/"]
+for key, flag in (("country", "--country"), ("built_at", "--built-at"), ("continent", "--continent"),
+                  ("parent", "--parent")):
+    if e.get(key):
+        out += [flag, e[key]]
+if e.get("path"):
+    out += ["--path", "|".join(e["path"])]
+if e.get("countries"):
+    out += ["--countries", " ".join(e["countries"])]
+src = e.get("source")
+if isinstance(src, dict):
+    for u in src.get("urls", []):
+        out += ["--source-url", u]
+    if src.get("clip"):
+        out += ["--source-clip", src["clip"]]
+    if src.get("fallback"):
+        out += ["--source-fallback"]
+for kind, f in files.items():
+    if isinstance(f, dict) and "gzip" in f:
+        out += ["--gzip", kind]
+for kind, f in files.items():
+    if isinstance(f, dict) and "xz" in f:
+        out += ["--xz", kind]
+carried = set(e.get("carried_over") or ())
+if "transit" in files and "transit" not in carried:
+    out += ["--transit"]
+if "search-index-v2" in files:
+    out += ["--search-index"]
+if "terrain" in files:
+    out += ["--terrain"]
+if "transit" in carried:
+    out += ["--keep-published", "transit", "--published", sys.argv[2]]
+sys.stdout.write("\0".join(out))
+PY
+)
+  if [[ ${#args[@]} -eq 0 ]]; then
+    echo "::notice title=$rid::no map delta: could not read the built entry to rebuild it"
+    rm -rf "$tmpd"
+    return 0
+  fi
+  cp "$entry" "$tmpd/entry.bak"
+  if python3 -I "$here/packs_manifest.py" entry "${args[@]}" --delta-base "$tmpd/$asset" \
+      --packs-dir "$dir" --out "$entry" >&2 &&
+     python3 -I -c 'import json,sys; sys.exit(0 if "delta" in json.load(open(sys.argv[1]))["files"]["map"] else 1)' \
+      "$entry"; then
+    echo "$rid: a map delta against $tag/$asset was added to the entry"
+  else
+    cp "$tmpd/entry.bak" "$entry"
+  fi
+  rm -rf "$tmpd"
+  return 0
+}
+
 # publish_region ENTRY FILES_DIR — check, upload. 0 when the region is
 # published, 1 when it failed, 2 when the deadline came first, 4 when the
 # published manifest has a newer build of it.
@@ -259,6 +364,8 @@ publish_region() {
   local -a tags rows published_args=()
   rid="$(basename "$entry" .region.json)"
   if [[ -s "$tmp/published/packs.json" ]]; then published_args=(--published "$tmp/published/packs.json"); fi
+  # Add a small map delta against the published map when PACK_DELTAS is set (best-effort, CI-only).
+  maybe_add_delta "$entry" "$dir" || true
   rm -rf "$tmp/entries"
   if ! python3 -I "$here/packs_manifest.py" assets --verify --files-dir "$dir" --default-release "$release" \
     --content-names --download-base "$download_base" --entries-out-dir "$tmp/entries" "${published_args[@]}" \
