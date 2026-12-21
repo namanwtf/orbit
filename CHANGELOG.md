@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- The driving car now sits on the road with a soft shadow, and stays a clear 3D car instead of a flat cutout when you look around — after tapping the compass or turning the map so the car faces across or toward you. (2026-12-21)
 - Rebuilt region packs now include a small map-update file, so a future app version can refresh a downloaded map by fetching only what changed instead of the whole map again. (2026-12-21)
 - Battery saver now also lays the map flat in 2D and uses a flat car while navigating and free-driving, on top of the lower frame rate and flat buildings it already applied, so the phone does less work. Turn-by-turn guidance stays fully functional. (2026-12-20)
 - Updating a downloaded region now fetches only the parts of the map that changed when it was rebuilt, so a routine refresh is much smaller; the full map is still downloaded whenever that is not possible.

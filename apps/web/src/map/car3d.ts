@@ -463,7 +463,13 @@ function glowTexture(w: number, h: number, rx: number, ry: number): CanvasTextur
   return t;
 }
 
-/** Contact shadow: a soft dark rounded slab under the body, darker under the wheels. */
+/**
+ * Contact shadow: a soft elliptical pool under the body, darker under the
+ * wheels. A radial gradient scaled to an ellipse gives a smoothly feathered
+ * edge with no hard rim, so — baked into the sprite and lying on the road
+ * point — the car reads as sitting on the ground at every map rotation and
+ * tilt, not floating or standing on a wall (owner device feedback).
+ */
 function shadowTexture(): CanvasTexture {
   const w = 128;
   const h = 256;
@@ -472,17 +478,21 @@ function shadowTexture(): CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
-  const draw = (blur: number, alpha: number, inset: number) => {
-    ctx.save();
-    ctx.filter = `blur(${blur}px)`;
-    ctx.fillStyle = `rgba(0,0,0,${alpha})`;
-    ctx.beginPath();
-    ctx.roundRect(27 + inset, 36 + inset, w - 54 - inset * 2, h - 72 - inset * 2, 26);
-    ctx.fill();
-    ctx.restore();
-  };
-  draw(14, 0.45, 0);
-  draw(5, 0.45, 6);
+  // A soft pool a little wider and longer than the car's footprint: a radial
+  // gradient (opaque core → transparent) scaled into an ellipse along the car.
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(50, 100);
+  const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  pool.addColorStop(0, 'rgba(0,0,0,0.52)');
+  pool.addColorStop(0.45, 'rgba(0,0,0,0.42)');
+  pool.addColorStop(0.72, 'rgba(0,0,0,0.2)');
+  pool.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = pool;
+  ctx.beginPath();
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
   // Thin, dark contact patches under the four tyres.
   ctx.save();
   ctx.filter = 'blur(3px)';
