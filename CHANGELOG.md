@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Elevated flyover ramps now climb as smooth inclines in the map data itself, not just the styling: the on- and off-ramps are built from fine one-metre steps at a hundred height levels, so a raised road rises and falls gently into the ground instead of looking like a stack of chunky blocks. The map data is rebuilt to take advantage of this. (2026-12-21)
+
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)

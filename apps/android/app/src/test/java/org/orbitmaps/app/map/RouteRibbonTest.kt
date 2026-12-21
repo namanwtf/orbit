@@ -50,13 +50,14 @@ class RouteRibbonTest {
             deck(690.0, 700.0, DeckHeight.topM("trunk", 2, 2)),
         )
         val pieces = RouteRibbon.match(line, cum, 300.0, 700.0, decks)
-        assertEquals(listOf(1.6, 16.0, 1.6), pieces.map { it.topM })
+        val low = DeckHeight.topM("trunk", 2, 2)
+        assertEquals(listOf(low, 16.0, low), pieces.map { it.topM })
         assertEquals(300.0, pieces.first().start, 1e-6)
         assertEquals(700.0, pieces.last().end, 1e-6)
         // They abut end to end.
         for ((a, b) in pieces.zipWithNext()) assertEquals(a.end, b.start, 1e-6)
         assertEquals(16.0, RouteRibbon.heightAt(pieces, 500.0), 1e-9)
-        assertEquals(1.6, RouteRibbon.heightAt(pieces, 305.0), 1e-9)
+        assertEquals(low, RouteRibbon.heightAt(pieces, 305.0), 1e-9)
         assertEquals(0.0, RouteRibbon.heightAt(pieces, 299.0), 1e-9)
         assertEquals(0.0, RouteRibbon.heightAt(pieces, 700.0), 1e-9)
         assertEquals(0.0, RouteRibbon.heightAt(pieces, Double.NaN), 1e-9)

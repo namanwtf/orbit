@@ -59,9 +59,9 @@ class DeckHeightTest {
         // Each level above the first one is 5 m higher: Barapullah (trunk, level 2) stands 16 m.
         assertEquals(16.0, DeckHeight.topM("trunk", 2), 1e-9)
         assertEquals(11.0, DeckHeight.topM("trunk", 0), 1e-9)
-        // A ramp's share in twentieths.
-        assertEquals(11.0 * 5 / 20, DeckHeight.topM("motorway", 1, 5), 1e-9)
-        assertEquals(11.0 / 20, DeckHeight.topM("motorway", 1, 1), 1e-9)
+        // A ramp's share in hundredths of the full height (finely stepped, so no coarse staircase).
+        assertEquals(11.0 * 5 / DeckHeight.RAMP_UNITS, DeckHeight.topM("motorway", 1, 5), 1e-9)
+        assertEquals(11.0 / DeckHeight.RAMP_UNITS, DeckHeight.topM("motorway", 1, 1), 1e-9)
     }
 
     @Test

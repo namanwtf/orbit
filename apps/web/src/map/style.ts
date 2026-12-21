@@ -547,7 +547,7 @@ export const FLYOVER_PILLAR_SOURCE_LAYER = 'flyover_pillar';
  * deck's `level`), and 5.5 m a level drew a three-storey flyover as a kerb. So a deck's top is
  * DECK_TOP_M for its class (a motorway, trunk or primary road on a bridge is an elevated road:
  * about four storeys; other classes lower), DECK_M_PER_LEVEL more per level above the first
- * (a flyover over a flyover), times the ramp share near a landing (`ramp` twentieths).
+ * (a flyover over a flyover), times the ramp share near a landing (`ramp` in DECK_RAMP_UNITS).
  */
 /** A level-1 deck's top, in metres: motorway, trunk and primary... */
 export const DECK_TOP_HIGH_M = 11;
@@ -559,6 +559,13 @@ export const DECK_HIGH_CLASSES: readonly string[] = ['motorway', 'trunk', 'prima
 export const DECK_M_PER_LEVEL = 5;
 /** A deck's thickness, in metres: the slab under the road. */
 export const DECK_THICKNESS_M = 2.5;
+/**
+ * A ramp's `ramp` tile attribute is the share of the full height in these units (hundredths): a fine
+ * unit so the short ramp pieces step up by small amounts and the incline reads as a smooth slope, not a
+ * coarse staircase. Mirrored in the pack builder (infra/scripts/flyover_decks.py RAMP_UNITS) and the
+ * Android app (map/DeckHeight RAMP_UNITS); change the three together, and it forces a map rebuild.
+ */
+export const DECK_RAMP_UNITS = 100;
 /**
  * The decks' opacity: nearly solid, so a route passing under one still shows through it, dimmed
  * (with the deck's shadow on it), as passing beneath.
@@ -585,7 +592,7 @@ export const DECK_TOP: ExpressionSpecification = [
     ['match', ['get', 'class'], [...DECK_HIGH_CLASSES], DECK_TOP_HIGH_M, DECK_TOP_LOW_M],
     ['*', DECK_M_PER_LEVEL, ['-', ['coalesce', ['get', 'level'], 1], 1]],
   ],
-  ['/', ['coalesce', ['get', 'ramp'], 20], 20],
+  ['/', ['coalesce', ['get', 'ramp'], DECK_RAMP_UNITS], DECK_RAMP_UNITS],
 ];
 
 /** [metres] (an expression in metres at true scale) by zoom: DECK_ZOOM_SCALE's factor times it, minus [less] metres, never below 0. */

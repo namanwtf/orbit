@@ -29,6 +29,14 @@ object DeckHeight {
     const val M_PER_LEVEL = 5.0
     const val THICKNESS_M = 2.5
 
+    /**
+     * A ramp's `ramp` tile attribute is the share of the full height in these units (hundredths): a fine
+     * unit so the short ramp pieces climb by small amounts and the incline reads as a smooth slope, not a
+     * coarse staircase. Mirrored in the pack builder (infra/scripts/flyover_decks.py RAMP_UNITS) and the
+     * exported style (apps/web/src/map/style.ts DECK_RAMP_UNITS); change the three together.
+     */
+    const val RAMP_UNITS = 100
+
     /** The decks' height factor by zoom: (zoom, factor), linear between, held past the ends. */
     val ZOOM_SCALE: List<Pair<Double, Double>> = listOf(14.0 to 0.0, 15.0 to 1.2, 17.0 to 1.0)
 
@@ -39,10 +47,10 @@ object DeckHeight {
     const val RIBBON_BASE_M = 0.15
     const val RIBBON_TOP_M = 0.6
 
-    /** A deck's top in metres at true scale: its [roadClass] (OpenMapTiles' class), OSM [level] (1 and up) and ramp share in twentieths. */
-    fun topM(roadClass: String?, level: Int, rampTwentieths: Int = 20): Double {
+    /** A deck's top in metres at true scale: its [roadClass] (OpenMapTiles' class), OSM [level] (1 and up) and ramp share in [RAMP_UNITS]. */
+    fun topM(roadClass: String?, level: Int, rampUnits: Int = RAMP_UNITS): Double {
         val base = if (roadClass in HIGH_CLASSES) TOP_HIGH_M else TOP_LOW_M
-        return (base + M_PER_LEVEL * (level.coerceAtLeast(1) - 1)) * rampTwentieths.coerceIn(0, 20) / 20.0
+        return (base + M_PER_LEVEL * (level.coerceAtLeast(1) - 1)) * rampUnits.coerceIn(0, RAMP_UNITS) / RAMP_UNITS.toDouble()
     }
 
     /** The decks' height factor at [zoom] ([ZOOM_SCALE]). */
@@ -87,7 +95,7 @@ object DeckHeight {
     fun topExpression(): String {
         val classes = HIGH_CLASSES.joinToString(",") { "\"$it\"" }
         return """["*",["+",["match",["get","class"],[$classes],${num(TOP_HIGH_M)},${num(TOP_LOW_M)}],""" +
-            """["*",${num(M_PER_LEVEL)},["-",["coalesce",["get","level"],1],1]]],["/",["coalesce",["get","ramp"],20],20]]"""
+            """["*",${num(M_PER_LEVEL)},["-",["coalesce",["get","level"],1],1]]],["/",["coalesce",["get","ramp"],$RAMP_UNITS],$RAMP_UNITS]]"""
     }
 
     /** The style's deckByZoom([metres], [less]): [ZOOM_SCALE]'s factor times [metres] (an expression), minus [less], never below 0. */

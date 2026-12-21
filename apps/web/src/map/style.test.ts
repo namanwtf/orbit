@@ -16,6 +16,7 @@ import {
   BUILDING_DEFAULT_HEIGHT,
   DECK_M_PER_LEVEL,
   DECK_OPACITY,
+  DECK_RAMP_UNITS,
   DECK_THICKNESS_M,
   DECK_TOP_HIGH_M,
   DECK_TOP_LOW_M,
@@ -334,11 +335,12 @@ describe('map style', () => {
       const two = poly({ class: 'trunk', level: 2 });
       expect(height.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL);
       expect(base.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL - DECK_THICKNESS_M);
-      // Ramps step down to the landing in twentieths of the full height, never below the ground.
+      // Ramps step down to the landing in hundredths of the full height (fine enough to read as a smooth
+      // incline, not a coarse staircase), never below the ground.
       const low = poly({ class: 'trunk', level: 1, ramp: 1 });
-      expect(height.value.evaluate({ zoom: 17 }, low)).toBeCloseTo(DECK_TOP_HIGH_M / 20);
+      expect(height.value.evaluate({ zoom: 17 }, low)).toBeCloseTo(DECK_TOP_HIGH_M / DECK_RAMP_UNITS);
       expect(base.value.evaluate({ zoom: 17 }, low)).toBe(0);
-      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'trunk', level: 2, ramp: 10 }))).toBeCloseTo((DECK_TOP_HIGH_M + DECK_M_PER_LEVEL) / 2);
+      expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'trunk', level: 2, ramp: DECK_RAMP_UNITS / 2 }))).toBeCloseTo((DECK_TOP_HIGH_M + DECK_M_PER_LEVEL) / 2);
       // By class, never the bridge casing's colour (its sides would melt into the bridge lines): lighter
       // than the ground by night, darker by day; the sides shaded.
       const P = PALETTES[theme];

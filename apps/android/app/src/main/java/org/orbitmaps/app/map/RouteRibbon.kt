@@ -51,8 +51,9 @@ object RouteRibbon {
     /** Half the ribbon's width (metres): a lane and a half, inside any deck it lies on. */
     const val HALF_WIDTH_M = 3.25
 
-    /** The bridge is matched to the decks in cells this long. */
-    const val STEP_M = 5.0
+    /** The bridge is matched to the decks in cells this long: short, so the ribbon hugs a deck's finely
+     *  stepped ramp instead of a coarse slab floating over it. */
+    const val STEP_M = 2.0
 
     /** A gap this long or shorter between two deck cells (the joint of two deck ways) is bridged. */
     const val GAP_M = 15.0
@@ -226,7 +227,7 @@ object RouteRibbon {
     }
 
     /** A deck's ramp steps are this long (infra/scripts/flyover_decks.py RAMP_STEP_M). */
-    const val RAMP_STEP_M = 3.0
+    const val RAMP_STEP_M = 1.0
 
     // ---- Geometry ----------------------------------------------------------------------------
 
