@@ -9,6 +9,7 @@ Dates are UTC.
 
 ### Changed
 - Battery saver now also lays the map flat in 2D and uses a flat car while navigating and free-driving, on top of the lower frame rate and flat buildings it already applied, so the phone does less work. Turn-by-turn guidance stays fully functional. (2026-12-20)
+- Updating a downloaded region now fetches only the parts of the map that changed when it was rebuilt, so a routine refresh is much smaller; the full map is still downloaded whenever that is not possible.
 
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)

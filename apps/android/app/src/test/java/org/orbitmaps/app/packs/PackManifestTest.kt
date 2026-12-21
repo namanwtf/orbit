@@ -138,6 +138,69 @@ class PackManifestTest {
         }
     }
 
+    private val baseSha = "c".repeat(64)
+    private val deltaSha = "d".repeat(64)
+
+    private fun withDelta(delta: String) = manifest().replace(
+        "\"map\":{\"name\":\"delhi-ncr.pmtiles\",\"bytes\":28281483,\"sha256\":\"$sha\"}",
+        "\"map\":{\"name\":\"delhi-ncr.pmtiles\",\"bytes\":28281483,\"sha256\":\"$sha\",\"delta\":$delta}",
+    ).also { require(it != manifest()) }
+
+    @Test
+    fun readsAndRoundTripsTheMapDelta() {
+        // Manifests without a delta: the map carries none and nothing extra is written.
+        val plain = PackManifest.parse(manifest()).regions.single()
+        assertNull(plain.files.getValue(PackKind.MAP).delta)
+        assertFalse(plain.toJson().getJSONObject("files").getJSONObject("map").has("delta"))
+
+        val r = PackManifest.parse(
+            withDelta("""{"name":"delhi-ncr.pmtiles.pmd","bytes":1080000,"sha256":"$deltaSha","base":"$baseSha"}"""),
+        ).regions.single()
+        val map = r.files.getValue(PackKind.MAP)
+        // The map itself is still described in full (its own bytes/sha are what the rebuilt file must match).
+        assertEquals(28281483L, map.bytes)
+        assertEquals(PackDelta("delhi-ncr.pmtiles.pmd", 1080000, deltaSha, baseSha), map.delta)
+        assertEquals(baseSha, map.delta!!.base)
+        // Round-trips through region.json byte for byte.
+        assertEquals(r, RegionPack.fromJson(r.toJson()))
+        assertEquals(map.delta, PackFile.fromJson(map.toJson(), PackKind.MAP).delta)
+        // Downloaded like any copy: from the manifest base + name, unless it carries its own absolute url.
+        assertEquals("https://h/x/delhi-ncr.pmtiles.pmd", map.delta!!.downloadUrl("https://h/x/"))
+        val withUrl = PackManifest.parse(
+            withDelta("""{"name":"d.pmd","bytes":1,"sha256":"$deltaSha","base":"$baseSha","url":"https://cdn.example/d.pmd"}"""),
+        ).regions.single().files.getValue(PackKind.MAP)
+        assertEquals("https://cdn.example/d.pmd", withUrl.delta!!.downloadUrl("https://h/x/"))
+    }
+
+    @Test
+    fun aMalformedMapDeltaIsIgnoredNotFatal() {
+        // Every broken delta object is dropped; the map still downloads full (delta == null), never throws.
+        for (bad in listOf(
+            """{"name":"../evil.pmd","bytes":1,"sha256":"$deltaSha","base":"$baseSha"}""", // path traversal
+            """{"name":"d.pmd","bytes":0,"sha256":"$deltaSha","base":"$baseSha"}""", // zero bytes
+            """{"name":"d.pmd","bytes":1,"sha256":"nope","base":"$baseSha"}""", // bad sha
+            """{"name":"d.pmd","bytes":1,"sha256":"$deltaSha","base":"short"}""", // bad base
+            """{"name":"delhi-ncr.pmtiles","bytes":1,"sha256":"$deltaSha","base":"$baseSha"}""", // same name as the map
+            """{"bytes":1,"sha256":"$deltaSha","base":"$baseSha"}""", // no name
+            """{"name":"d.pmd","bytes":1,"sha256":"$deltaSha"}""", // no base
+            "\"d.pmd\"", // not an object
+        )) {
+            val map = PackManifest.parse(withDelta(bad)).regions.single().files.getValue(PackKind.MAP)
+            assertNull(bad, map.delta)
+        }
+    }
+
+    @Test
+    fun aDeltaIsReadOnlyOnTheMap() {
+        // The same "delta" object on the search file is ignored entirely (gated like "xz").
+        val onSearch = manifest().replace(
+            "\"search\":{\"name\":\"delhi-ncr-search.json\",\"bytes\":1500100,\"sha256\":\"$sha\"}",
+            "\"search\":{\"name\":\"delhi-ncr-search.json\",\"bytes\":1500100,\"sha256\":\"$sha\"," +
+                "\"delta\":{\"name\":\"delhi-ncr-search.json.pmd\",\"bytes\":1,\"sha256\":\"$deltaSha\",\"base\":\"$baseSha\"}}",
+        )
+        assertNull(PackManifest.parse(onSearch).regions.single().files.getValue(PackKind.SEARCH).delta)
+    }
+
     @Test
     fun boxContainsItsEdges() {
         val r = PackManifest.parse(manifest()).regions.single()

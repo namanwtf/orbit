@@ -240,12 +240,25 @@ class PackStore(
             for ((kind, file) in wanted) {
                 currentCoroutineContext().ensureActive()
                 if (kind in verified) continue
-                val got = try {
-                    fetch(baseUrl, kind, file, dir) { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
-                } catch (e: PackHttpException) {
-                    // Which file is gone, so the download can look it up in the region list again.
-                    if (e !is PackFileGoneException && MovedFile.isGone(e.code)) throw PackFileGoneException(kind, e.code, e.message.orEmpty())
-                    throw e
+                val perFile = Progress { d, _ -> progress?.onProgress(minOf(done + d, total), total) }
+                // Map-update fast path: when this is an update whose map already on the phone is exactly the
+                // delta's base, fetch the small delta and rebuild locally; ANY problem falls through to the
+                // full download below. Only ever for the map, never a first download.
+                val delta = file.delta
+                val oldMap = if (kind == PackKind.MAP) installedBefore?.file(PackKind.MAP) else null
+                val oldMapSha = if (kind == PackKind.MAP) installedBefore?.pack?.files?.get(PackKind.MAP)?.sha256 else null
+                var got: PackFile? = null
+                if (delta != null && oldMap != null && oldMapSha != null && oldMapSha.equals(delta.base, ignoreCase = true)) {
+                    got = fetchMapViaDelta(baseUrl, file, delta, oldMap, dir, perFile)
+                }
+                if (got == null) {
+                    got = try {
+                        fetch(baseUrl, kind, file, dir, perFile)
+                    } catch (e: PackHttpException) {
+                        // Which file is gone, so the download can look it up in the region list again.
+                        if (e !is PackFileGoneException && MovedFile.isGone(e.code)) throw PackFileGoneException(kind, e.code, e.message.orEmpty())
+                        throw e
+                    }
                 }
                 done += file.downloadBytes
                 progress?.onProgress(done, total)
@@ -263,7 +276,7 @@ class PackStore(
             // never the ones region.json now lists. Half-downloaded files stay for a resume while a file
             // of this version could continue from them.
             val keep = present.values.map { it.name }.toSet() + REGION_JSON + (if (routing != null) setOf(ValhallaConfigWriter.FILE_NAME) else emptySet())
-            val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }, f.xz?.let { it.name + PART }) }.toSet()
+            val resumable = region.files.flatMap { (k, f) -> listOfNotNull(storedName(k, f) + PART, f.gzip?.let { it.name + PART }, f.xz?.let { it.name + PART }, f.delta?.let { it.name + PART }) }.toSet()
             dir.listFiles()?.filter { it.name !in keep && (!it.name.endsWith(PART) || it.name !in resumable || it.isDirectory) }?.forEach { PackFiles.remove(it) }
             InstalledRegion(region.copy(files = present), dir, unreadableIndex = unreadable)
         }
@@ -371,7 +384,7 @@ class PackStore(
         var freed = 0L
         for ((kind, file) in files) {
             val tiles = CompactStorage.storedName(kind, file, PackStorage.TILES) + PART
-            for (name in listOfNotNull(storedName(kind, file) + PART, file.gzip?.let { it.name + PART }, file.xz?.let { it.name + PART }, tiles.takeIf { kind == PackKind.ROUTING })) {
+            for (name in listOfNotNull(storedName(kind, file) + PART, file.gzip?.let { it.name + PART }, file.xz?.let { it.name + PART }, file.delta?.let { it.name + PART }, tiles.takeIf { kind == PackKind.ROUTING })) {
                 val f = File(dir, name)
                 val n = PackFiles.sizeOf(f)
                 if (f.exists() && PackFiles.remove(f)) freed += n
@@ -392,6 +405,42 @@ class PackStore(
 
     /** The folder region packs are stored in (for the free-space check). */
     val directory: File get() = root
+
+    /**
+     * Rebuild the map [file] from the delta [delta] and the old map [oldMap] already on the phone, and
+     * return it as stored (the versioned [storedName], [PackStorage.PLAIN]), or null to fall back to the
+     * full download. The delta blob is downloaded like any other verified file (resume/[DownloadCap]/size
+     * +SHA-256 via [download]) into "<delta name>.part", then applied; the rebuilt map's SHA-256 is checked
+     * against the manifest's (defense in depth — [PmTilesDelta.apply] already checks its own recorded one).
+     *
+     * On ANY failure (delta not on the server, base mismatch found late, a bad delta, an apply/verify
+     * failure) nothing of a wrong map is kept and null is returned, so the caller downloads the full map.
+     * A half-downloaded delta is left as its ".part" for a later resume; the old map is never touched
+     * (the new map lands at a name of its own, and the old version is swept later by [sweepStale]).
+     */
+    private suspend fun fetchMapViaDelta(baseUrl: String, file: PackFile, delta: PackDelta, oldMap: File, dir: File, progress: Progress): PackFile? {
+        val deltaBlob = PackFile(delta.name, delta.bytes, delta.sha256, url = delta.url)
+        val deltaFile = File(dir, delta.name)
+        val newMap = File(dir, storedName(PackKind.MAP, file))
+        val planned = file.downloadBytes
+        // The delta is far smaller than the full map the progress total budgets for: scale it to that budget.
+        val scaled = if (delta.bytes <= 0 || delta.bytes == planned) progress else Progress { d, _ -> progress.onProgress(d * planned / delta.bytes, planned) }
+        try {
+            download(delta.downloadUrl(baseUrl), deltaBlob, deltaFile, scaled)
+            val sha = PmTilesDelta.apply(oldMap, deltaFile, newMap, file.bytes)
+            if (!sha.equals(file.sha256, ignoreCase = true)) {
+                newMap.delete()
+                throw PackIntegrityException("${file.name}: delta rebuilt $sha, expected ${file.sha256}")
+            }
+            deltaFile.delete()
+            return file.copy(name = newMap.name, stored = PackStorage.PLAIN)
+        } catch (_: IOException) {
+            // A verified-but-unusable delta and any rebuilt map go; a half download stays as ".part" to resume.
+            deltaFile.delete()
+            newMap.delete()
+            return null
+        }
+    }
 
     /**
      * Download [file] of [kind] into the region folder [dir]: through its xz copy when the manifest has
