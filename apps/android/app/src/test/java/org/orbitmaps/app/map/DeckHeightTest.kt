@@ -45,36 +45,36 @@ class DeckHeightTest {
         val deck = JSONArray(DeckHeight.byZoom("""["get","t"]"""))
         assertEquals(deck.length(), h.length())
         for (i in 3 until h.length() step 2) assertEquals(deck.get(i).toString(), h.get(i).toString())
-        same("""["interpolate",["linear"],["zoom"],14,0.6,15,["+",["*",1.5,["get","h"]],0.6],17,["+",["get","h"],0.6]]""", h)
-        same("""["interpolate",["linear"],["zoom"],14,0.15,15,["+",["*",1.5,["get","h"]],0.15],17,["+",["get","h"],0.15]]""", RouteRibbon.baseExpression())
+        same("""["interpolate",["linear"],["zoom"],14,0.6,15,["+",["*",1.2,["get","h"]],0.6],17,["+",["get","h"],0.6]]""", h)
+        same("""["interpolate",["linear"],["zoom"],14,0.15,15,["+",["*",1.2,["get","h"]],0.15],17,["+",["get","h"],0.15]]""", RouteRibbon.baseExpression())
     }
 
     @Test
     fun topsByClassLevelAndRamp() {
-        // An elevated road (motorway, trunk, primary): about four storeys; lesser roads a little lower.
-        assertEquals(13.0, DeckHeight.topM("trunk", 1), 1e-9)
-        assertEquals(13.0, DeckHeight.topM("primary", 1), 1e-9)
-        assertEquals(10.0, DeckHeight.topM("secondary", 1), 1e-9)
-        assertEquals(10.0, DeckHeight.topM(null, 1), 1e-9)
-        // Each level above the first one is 5.5 m higher: Barapullah (trunk, level 2) stands 18.5 m.
-        assertEquals(18.5, DeckHeight.topM("trunk", 2), 1e-9)
-        assertEquals(13.0, DeckHeight.topM("trunk", 0), 1e-9)
+        // An elevated road (motorway, trunk, primary): about three storeys; lesser roads a little lower.
+        assertEquals(11.0, DeckHeight.topM("trunk", 1), 1e-9)
+        assertEquals(11.0, DeckHeight.topM("primary", 1), 1e-9)
+        assertEquals(8.5, DeckHeight.topM("secondary", 1), 1e-9)
+        assertEquals(8.5, DeckHeight.topM(null, 1), 1e-9)
+        // Each level above the first one is 5 m higher: Barapullah (trunk, level 2) stands 16 m.
+        assertEquals(16.0, DeckHeight.topM("trunk", 2), 1e-9)
+        assertEquals(11.0, DeckHeight.topM("trunk", 0), 1e-9)
         // A ramp's share in twentieths.
-        assertEquals(13.0 * 5 / 20, DeckHeight.topM("motorway", 1, 5), 1e-9)
-        assertEquals(13.0 / 20, DeckHeight.topM("motorway", 1, 1), 1e-9)
+        assertEquals(11.0 * 5 / 20, DeckHeight.topM("motorway", 1, 5), 1e-9)
+        assertEquals(11.0 / 20, DeckHeight.topM("motorway", 1, 1), 1e-9)
     }
 
     @Test
     fun scaleByZoom() {
         assertEquals(0.0, DeckHeight.scale(13.0), 1e-9)
         assertEquals(0.0, DeckHeight.scale(14.0), 1e-9)
-        assertEquals(0.75, DeckHeight.scale(14.5), 1e-9)
-        assertEquals(1.5, DeckHeight.scale(15.0), 1e-9)
-        assertEquals(1.25, DeckHeight.scale(16.0), 1e-9)
+        assertEquals(0.6, DeckHeight.scale(14.5), 1e-9)
+        assertEquals(1.2, DeckHeight.scale(15.0), 1e-9)
+        assertEquals(1.1, DeckHeight.scale(16.0), 1e-9)
         assertEquals(1.0, DeckHeight.scale(17.0), 1e-9)
         assertEquals(1.0, DeckHeight.scale(19.0), 1e-9)
         assertEquals(0.6, DeckHeight.ribbonTopAt(9.0, 14.0), 1e-9)
-        assertEquals(9.0 * 1.25 + 0.6, DeckHeight.ribbonTopAt(9.0, 16.0), 1e-9)
+        assertEquals(9.0 * 1.1 + 0.6, DeckHeight.ribbonTopAt(9.0, 16.0), 1e-9)
         assertEquals(0.0, DeckHeight.ribbonTopAt(0.0, 16.0), 1e-9)
     }
 

@@ -314,23 +314,23 @@ describe('map style', () => {
       if (height.result !== 'success' || base.result !== 'success' || color.result !== 'success') {
         throw new Error('bad deck expression');
       }
-      // A level-1 elevated road (motorway, trunk, primary): its top well up (13 m) on a
-      // 2.5 m slab at true scale (zoom 17); lesser roads' decks at 10 m.
+      // A level-1 elevated road (motorway, trunk, primary): its top well up (11 m) on a
+      // 2.5 m slab at true scale (zoom 17); lesser roads' decks at 8.5 m.
       const one = poly({ class: 'trunk', level: 1 });
-      expect(DECK_TOP_HIGH_M).toBe(13);
-      expect(DECK_TOP_LOW_M).toBe(10);
+      expect(DECK_TOP_HIGH_M).toBe(11);
+      expect(DECK_TOP_LOW_M).toBe(8.5);
       expect(DECK_THICKNESS_M).toBe(2.5);
       expect(height.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M);
       expect(base.value.evaluate({ zoom: 17 }, one)).toBeCloseTo(DECK_TOP_HIGH_M - DECK_THICKNESS_M);
       expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'secondary', level: 1 }))).toBeCloseTo(DECK_TOP_LOW_M);
       expect(height.value.evaluate({ zoom: 17 }, poly({ class: 'primary' }))).toBeCloseTo(DECK_TOP_HIGH_M);
-      // Flat at zoom 14, half as tall again at 15 (where a highway is followed, a true 9 m is a few
+      // Flat at zoom 14, a touch taller at 15 (where a highway is followed, a true 9 m is a few
       // pixels), its true height from 17 on.
       expect(height.value.evaluate({ zoom: 14 }, one)).toBe(0);
       expect(base.value.evaluate({ zoom: 14 }, one)).toBe(0);
-      expect(height.value.evaluate({ zoom: 15 }, one)).toBeCloseTo(1.5 * DECK_TOP_HIGH_M);
-      expect(height.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(1.25 * DECK_TOP_HIGH_M);
-      // Stacked decks: each OSM layer above the first 5.5 m higher (Delhi's Barapullah, trunk level 2: 18.5 m).
+      expect(height.value.evaluate({ zoom: 15 }, one)).toBeCloseTo(1.2 * DECK_TOP_HIGH_M);
+      expect(height.value.evaluate({ zoom: 16 }, one)).toBeCloseTo(1.1 * DECK_TOP_HIGH_M);
+      // Stacked decks: each OSM layer above the first 5 m higher (Delhi's Barapullah, trunk level 2: 16 m).
       const two = poly({ class: 'trunk', level: 2 });
       expect(height.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL);
       expect(base.value.evaluate({ zoom: 17 }, two)).toBeCloseTo(DECK_TOP_HIGH_M + DECK_M_PER_LEVEL - DECK_THICKNESS_M);

@@ -96,10 +96,11 @@ const NIGHT = {
   deckHighway: '#7686b0',
   deckMajor: '#66759b',
   /**
-   * The pillars under long decks (flyoverPillarLayer): dark posts under the lit deck, no lighter
-   * than the darkest ground (the light shades their sides), so a panel over them reads as well.
+   * The pillars under long decks (flyoverPillarLayer): slim posts under the lit deck in a muted
+   * grey-blue, close enough to the ground that the understructure reads as light supports rather
+   * than a solid wall, the light shading their sides, so a panel over them still reads.
    */
-  deckPillar: '#1b2232',
+  deckPillar: '#2a3450',
   /**
    * The ground under a deck (flyoverDeckShadowLayer), at deckShadowOpacity: the ground's own
    * colour by night, dimming the roads and lines under the deck; never darker than the ground,
@@ -270,12 +271,14 @@ export const BUILDING_3D_LAYER = 'building-3d';
  * darker; MapLibre shades a face between 1 - intensity and 1 of its colour,
  * and the vertical gradient darkens each wall towards its foot, so a block
  * reads as soft massing (dark at the base, light at the roof) rather than
- * a flat-coloured box. Strong enough by day that a deck's sides read darker
- * than the pale ground, and at night that a roof stands off its walls.
+ * a flat-coloured box. Kept gentle (a lower intensity lifts the darkest
+ * faces) so a deck's sides read as softly shaded flanks of a raised road,
+ * not hard near-black walls, while still showing a deck's edge by day and a
+ * roof off its walls at night.
  */
 export const LIGHTS: Record<ThemeId, LightSpecification> = {
-  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.6, position: [1.2, 215, 36] },
-  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.6, position: [1.2, 215, 36] },
+  day: { anchor: 'viewport', color: '#ffffff', intensity: 0.5, position: [1.2, 215, 36] },
+  night: { anchor: 'viewport', color: '#ffffff', intensity: 0.5, position: [1.2, 215, 36] },
 };
 
 /**
@@ -547,13 +550,13 @@ export const FLYOVER_PILLAR_SOURCE_LAYER = 'flyover_pillar';
  * (a flyover over a flyover), times the ramp share near a landing (`ramp` twentieths).
  */
 /** A level-1 deck's top, in metres: motorway, trunk and primary... */
-export const DECK_TOP_HIGH_M = 13;
+export const DECK_TOP_HIGH_M = 11;
 /** ...and the other classes (secondary, tertiary). */
-export const DECK_TOP_LOW_M = 10;
+export const DECK_TOP_LOW_M = 8.5;
 /** The road classes whose decks stand DECK_TOP_HIGH_M up. */
 export const DECK_HIGH_CLASSES: readonly string[] = ['motorway', 'trunk', 'primary'];
 /** Height of each level above the first, in metres (a flyover over a road clears about 5 m). */
-export const DECK_M_PER_LEVEL = 5.5;
+export const DECK_M_PER_LEVEL = 5;
 /** A deck's thickness, in metres: the slab under the road. */
 export const DECK_THICKNESS_M = 2.5;
 /**
@@ -563,13 +566,14 @@ export const DECK_THICKNESS_M = 2.5;
 export const DECK_OPACITY = 0.85;
 /**
  * The decks' height by zoom, as [zoom, factor] stops (linear between them): flat at 14 (where the
- * tiles' decks start), then raised by half again at 15 and back to true height at 17. At the
- * follow camera's highway zoom (15) a true 9 m is a few pixels; drawn taller there it still reads
- * as a road up in the air, and close in it is its own height.
+ * tiles' decks start), then raised a little at 15 and back to true height at 17. At the follow
+ * camera's highway zoom (15) a true 9 m is a few pixels; drawn a touch taller there it still reads
+ * as a road up in the air without the thick stepped look a bigger lift gives at drive zoom, and
+ * close in it is its own height.
  */
 export const DECK_ZOOM_SCALE: readonly (readonly [number, number])[] = [
   [14, 0],
-  [15, 1.5],
+  [15, 1.2],
   [17, 1],
 ];
 

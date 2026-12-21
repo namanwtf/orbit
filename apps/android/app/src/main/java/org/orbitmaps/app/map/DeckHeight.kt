@@ -14,23 +14,23 @@ import kotlin.math.sin
  * route and the car can never drift off the deck's top.
  *
  * A deck's top is [TOP_HIGH_M] for a motorway, trunk or primary road
- * ([HIGH_CLASSES]: an elevated road, about four storeys), [TOP_LOW_M] for
+ * ([HIGH_CLASSES]: an elevated road, about three storeys), [TOP_LOW_M] for
  * the other classes, [M_PER_LEVEL] more for each OSM level above the first,
  * times the ramp share near a landing (twentieths). By zoom ([ZOOM_SCALE]) it is
- * flat at 14, half as tall again at 15 and its true height from 17: at the
- * highway follow zoom a true 13 m is only a few pixels.
+ * flat at 14, a touch taller at 15 and its true height from 17: at the
+ * highway follow zoom a true 11 m is only a few pixels.
  *
  * Pure Kotlin, unit-tested.
  */
 object DeckHeight {
-    const val TOP_HIGH_M = 13.0
-    const val TOP_LOW_M = 10.0
+    const val TOP_HIGH_M = 11.0
+    const val TOP_LOW_M = 8.5
     val HIGH_CLASSES: List<String> = listOf("motorway", "trunk", "primary")
-    const val M_PER_LEVEL = 5.5
+    const val M_PER_LEVEL = 5.0
     const val THICKNESS_M = 2.5
 
     /** The decks' height factor by zoom: (zoom, factor), linear between, held past the ends. */
-    val ZOOM_SCALE: List<Pair<Double, Double>> = listOf(14.0 to 0.0, 15.0 to 1.5, 17.0 to 1.0)
+    val ZOOM_SCALE: List<Pair<Double, Double>> = listOf(14.0 to 0.0, 15.0 to 1.2, 17.0 to 1.0)
 
     /** The lowest zoom a deck (and the route's ribbon) is drawn at. */
     val MIN_ZOOM: Double get() = ZOOM_SCALE.first().first
