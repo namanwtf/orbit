@@ -130,6 +130,13 @@ data class PackFile(
      * The manifest's xz copy ("xz"). Downloaded before [gzip] when both are listed.
      */
     val xz: PackFile? = null,
+    /**
+     * The manifest's delta ("delta"), on the MAP file only: a small file that rebuilds THIS map (this
+     * entry's own [bytes]/[sha256]) from one specific previous published map ([PackDelta.base]). The store
+     * uses it only on an update where the map already on the phone has exactly that base SHA-256; any
+     * problem falls back to the full download. Null for every other file and for manifests without one.
+     */
+    val delta: PackDelta? = null,
 ) {
     init {
         // File names come from the network: never let one escape the region folder.
@@ -158,6 +165,7 @@ data class PackFile(
         .also { o -> if (url != null) o.put("url", url) }
         .also { o -> if (stored != PackStorage.PLAIN) o.put("stored", stored.key) }
         .also { o -> if (xz != null) o.put("xz", xz.toJson()) }
+        .also { o -> if (delta != null) o.put("delta", delta.toJson()) }
 
     companion object {
         private val URL = Regex("https?://[^/\\s?#]+(/\\S*)?", RegexOption.IGNORE_CASE)
@@ -182,8 +190,51 @@ data class PackFile(
             }
             val gzip = copy("gzip")?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
             val xz = if (kind != null) copy("xz")?.takeIf { it.name != name && it.bytes > 0 } else null
-            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz)
+            // A delta applies to the MAP only. A malformed one is ignored (the map still downloads full): never throw.
+            val delta = if (kind == PackKind.MAP) o.optJSONObject("delta")?.let { d ->
+                runCatching {
+                    PackDelta(d.getString("name"), d.getLong("bytes"), d.getString("sha256").lowercase(), d.getString("base").lowercase(), parseUrl(d.opt("url")))
+                }.getOrNull()?.takeIf { it.bytes > 0 && it.name != name }
+            } else null
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz, delta)
         }
+    }
+}
+
+/**
+ * The MAP file's delta ("delta" in packs.json): a small file that rebuilds the map entry's own
+ * [sha256]/[bytes] from the one previous published map whose full SHA-256 is [base]. [name], [bytes] and
+ * [sha256] describe the delta BLOB itself (verified on download, like a gzip/xz copy); [base] is the
+ * 64-hex SHA-256 of the OLD map it applies to. [name] follows the copy convention (map name + ".pmd").
+ * Only ever one delta, against the immediately-previous map; no chains ([PmTilesDelta]).
+ */
+data class PackDelta(
+    val name: String,
+    val bytes: Long,
+    val sha256: String,
+    /** The 64-hex SHA-256 of the OLD published map this delta rebuilds the new map from. */
+    val base: String,
+    /** Absolute http(s) URL to download the delta from; null: next to the manifest (see [downloadUrl]). */
+    val url: String? = null,
+) {
+    init {
+        require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') && name != "." && name != "..") {
+            "Invalid delta name: $name"
+        }
+        require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid delta sha256 for $name" }
+        require(base.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid delta base for $name" }
+        require(url == null || PackFile.parseUrl(url) == url) { "Invalid delta URL for $name" }
+    }
+
+    /** Where to download the delta from: its own [url] when the manifest gives one, else [baseUrl] + "/" + [name]. */
+    fun downloadUrl(baseUrl: String): String = url ?: PackStore.join(baseUrl, name)
+
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("bytes", bytes).put("sha256", sha256).put("base", base)
+        .also { o -> if (url != null) o.put("url", url) }
+
+    companion object {
+        /** The delta file name suffix: the map file name + this ("delhi-ncr.pmtiles.pmd"). */
+        const val PMD_SUFFIX = ".pmd"
     }
 }
 
