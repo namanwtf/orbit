@@ -313,7 +313,7 @@ export const BUILDING_3D_OPACITY = 0.9;
  * layer's geometry cost several times as much memory, so the app drops it in the flat/low-detail
  * map mode (map/MapWorldPaint), where buildings are not raised at all.
  */
-export const BUILDING_ROUND_M = 2.5;
+export const BUILDING_ROUND_M = 5;
 /** Corner rounding for the flat building footprints (`fill-rounded-corner-distance`, a 2D fill property): softens the plan view too. */
 export const BUILDING_FILL_ROUND_M = 1.5;
 

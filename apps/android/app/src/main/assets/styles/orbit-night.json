@@ -2449,7 +2449,7 @@
     true
    ],
    "layout": {
-    "fill-extrusion-rounded-corner-distance": 2.5
+    "fill-extrusion-rounded-corner-distance": 5
    },
    "paint": {
     "fill-extrusion-color": [
