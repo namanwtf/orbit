@@ -89,28 +89,60 @@ class CarPuckLookTest {
     }
 
     @Test
-    fun aTiltedMapGetsTheChaseSpriteForTheCarsRelativeBearingAtEveryRotation() {
+    fun theRearBandIsSixtyDegreesEitherSideOfStraightBehind() {
+        // The upright chase billboard reads as a 3D car only within 60° of the rear 3/4 (relative
+        // yaw 0); outside it the baked frame is a side/front elevation that stands up like a wall.
+        assertEquals(60, CarSprite.CHASE_YAW_BAND)
+        for (yaw in CarSprite.yaws()) {
+            assertEquals("yaw $yaw", yaw <= 60 || yaw >= 300, CarSprite.readsAsChase(yaw))
+        }
+        // The rear 3/4 and the three-quarter angles are chase; side-on (~90/270) and front (~180) are not.
+        assertTrue(CarSprite.readsAsChase(0))
+        assertTrue(CarSprite.readsAsChase(60))
+        assertTrue(CarSprite.readsAsChase(300))
+        assertFalse(CarSprite.readsAsChase(75))
+        assertFalse(CarSprite.readsAsChase(90))
+        assertFalse(CarSprite.readsAsChase(180))
+        assertFalse(CarSprite.readsAsChase(270))
+        assertFalse(CarSprite.readsAsChase(285))
+    }
+
+    @Test
+    fun aTiltedMapGetsTheChaseSpriteWhileTheCarPointsRoughlyAwayFromTheCamera() {
         // Car heading = camera heading: relative yaw 0, the rear 3/4, at the camera's pitch bucket.
         CarPuckLook.of(cameraPitchDeg = 50.0, cameraBearingDeg = 90.0, carBearingDeg = 90.0).let {
             assertTrue(it.chase)
             assertEquals(CarSprite.chaseSprite(50, 0), it.sprite)
             assertEquals("car-p50-y000", it.sprite)
         }
-        // Car 90° clockwise of the camera: it faces across the view — a real side-on frame, not flat.
-        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 90.0).let {
+        // Within the rear band either side of straight-behind the frame still reads as a 3D car.
+        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 45.0).let {
             assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 90), it.sprite)
+            assertEquals(CarSprite.chaseSprite(45, 45), it.sprite)
         }
-        // Car facing toward the viewer (180° off): the front 3/4 frame, no longer a flat fallback.
-        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 180.0).let {
+        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 60.0).let {
             assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 180), it.sprite)
+            assertEquals(CarSprite.chaseSprite(45, 60), it.sprite)
         }
-        // Car 90° the other way (270° off).
-        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 270.0).let {
+        // And on the other side of straight-behind (wrapping past north).
+        CarPuckLook.of(45.0, cameraBearingDeg = 60.0, carBearingDeg = 0.0).let {
             assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 270), it.sprite)
+            assertEquals(CarSprite.chaseSprite(45, 300), it.sprite)
         }
+    }
+
+    @Test
+    fun aCarFacingAcrossOrTowardTheViewerFallsBackToTheFlatTopDownCar() {
+        // Past the rear band the upright billboard would be a flat side/front cutout "on a wall", so the
+        // flat top-down car (OrbitStyle PUCK_CAR, which lies on the road) is used instead — no chase sprite.
+        for (rel in listOf(75.0, 90.0, 135.0, 180.0, 225.0, 270.0, 285.0)) {
+            val look = CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = rel)
+            assertFalse("rel $rel should fall back to flat", look.chase)
+            assertNull(look.sprite)
+        }
+        // The band edge: 60° off is still chase, but a bucket past it (75°) is flat.
+        assertTrue(CarPuckLook.of(45.0, 0.0, 60.0).chase)
+        assertFalse(CarPuckLook.of(45.0, 0.0, 75.0).chase)
     }
 
     @Test
