@@ -302,7 +302,8 @@
      0.6,
      16,
      1
-    ]
+    ],
+    "fill-rounded-corner-distance": 1.5
    }
   },
   {
@@ -2026,6 +2027,9 @@
    "source": "omt",
    "source-layer": "flyover_pillar",
    "minzoom": 15,
+   "layout": {
+    "fill-extrusion-rounded-corner-distance": 1
+   },
    "paint": {
     "fill-extrusion-color": "#d4cfc3",
     "fill-extrusion-height": [
@@ -2167,6 +2171,9 @@
    "source": "omt",
    "source-layer": "flyover_deck",
    "minzoom": 14,
+   "layout": {
+    "fill-extrusion-rounded-corner-distance": 1.5
+   },
    "paint": {
     "fill-extrusion-color": [
      "match",
@@ -2441,6 +2448,9 @@
     ],
     true
    ],
+   "layout": {
+    "fill-extrusion-rounded-corner-distance": 5
+   },
    "paint": {
     "fill-extrusion-color": [
      "interpolate",

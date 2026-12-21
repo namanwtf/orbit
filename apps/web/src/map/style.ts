@@ -306,6 +306,18 @@ const BUILDING_HEIGHT: ExpressionSpecification = [
 export const BUILDING_3D_OPACITY = 0.9;
 
 /**
+ * How far, in metres, a 3D building's corners are cut off and replaced by a curve
+ * (`fill-extrusion-rounded-corner-distance`): the single biggest step away from the hard "stack of
+ * cubes" look toward a soft, modern city. It self-caps at a fifth of the shorter edge, so a small
+ * footprint keeps its shape instead of turning into a blob. Kept modest. This rounding makes the
+ * layer's geometry cost several times as much memory, so the app drops it in the flat/low-detail
+ * map mode (map/MapWorldPaint), where buildings are not raised at all.
+ */
+export const BUILDING_ROUND_M = 5;
+/** Corner rounding for the flat building footprints (`fill-rounded-corner-distance`, a 2D fill property): softens the plan view too. */
+export const BUILDING_FILL_ROUND_M = 1.5;
+
+/**
  * The 3D buildings: OpenMapTiles' render_height and render_min_height (a
  * storey where a source has none), easing in from flat at zoom 15 so they
  * rise instead of popping up. The colour eases with the height, from a
@@ -323,6 +335,7 @@ function building3dLayer(palette: Palette): LayerSpecification {
     'source-layer': 'building',
     minzoom: 15,
     filter: ['!=', ['get', 'hide_3d'], true],
+    layout: { 'fill-extrusion-rounded-corner-distance': BUILDING_ROUND_M },
     paint: {
       'fill-extrusion-color': [
         'interpolate',
@@ -572,6 +585,17 @@ export const DECK_RAMP_UNITS = 100;
  */
 export const DECK_OPACITY = 0.85;
 /**
+ * How far, in metres, the corners of the raised flyover decks are cut off and replaced by a curve
+ * (`fill-extrusion-rounded-corner-distance`, a MapLibre Native layout property from 13.4.0, also in
+ * the style spec and maplibre-gl-js): a deck's carriageway reads as a smooth kerb rather than a slab
+ * with hard square ends. It self-caps at a fifth of the shorter edge, so a narrow deck stays in
+ * proportion. Small, because a carriageway is only ~15 m wide. The property makes a layer's geometry
+ * cost several times as much memory, so it is kept to the few deck/pillar features, not every road.
+ */
+export const DECK_ROUND_M = 1.5;
+/** Corner rounding for the slim pillars under a deck: enough to read as round columns, not square posts. */
+export const PILLAR_ROUND_M = 1;
+/**
  * The decks' height by zoom, as [zoom, factor] stops (linear between them): flat at 14 (where the
  * tiles' decks start), then raised a little at 15 and back to true height at 17. At the follow
  * camera's highway zoom (15) a true 9 m is a few pixels; drawn a touch taller there it still reads
@@ -631,6 +655,7 @@ function flyoverDeckLayer(palette: Palette): LayerSpecification {
     source: 'omt',
     'source-layer': FLYOVER_DECK_SOURCE_LAYER,
     minzoom: DECK_ZOOM_SCALE[0]![0],
+    layout: { 'fill-extrusion-rounded-corner-distance': DECK_ROUND_M },
     paint: {
       'fill-extrusion-color': deckColor(palette),
       'fill-extrusion-height': deckByZoom(DECK_TOP),
@@ -690,6 +715,7 @@ function flyoverPillarLayer(palette: Palette): LayerSpecification {
     source: 'omt',
     'source-layer': FLYOVER_PILLAR_SOURCE_LAYER,
     minzoom: 15,
+    layout: { 'fill-extrusion-rounded-corner-distance': PILLAR_ROUND_M },
     paint: {
       'fill-extrusion-color': palette.deckPillar,
       'fill-extrusion-height': deckByZoom(DECK_TOP, DECK_THICKNESS_M),
@@ -956,6 +982,7 @@ export function navStyle(
           'fill-color': palette.building,
           'fill-outline-color': palette.buildingOutline,
           'fill-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.6, 16, 1],
+          'fill-rounded-corner-distance': BUILDING_FILL_ROUND_M,
         },
       },
       {

@@ -147,6 +147,9 @@ object MapWorldPaint {
                 paint.put("fill-extrusion-height", 0)
                 paint.put("fill-extrusion-base", 0)
                 paint.put("fill-extrusion-vertical-gradient", false)
+                // Flat blocks are not raised, so drop the corner rounding: it would only pay its several-times
+                // geometry-memory cost for no visible gain in the battery-saving/2D look.
+                layout().remove("fill-extrusion-rounded-corner-distance")
             } else if (b.heightScale != 1.0) {
                 for (p in listOf("fill-extrusion-height", "fill-extrusion-base")) if (paint.has(p)) paint.put(p, scaled(paint.get(p), b.heightScale))
             }
