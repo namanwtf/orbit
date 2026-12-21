@@ -19,10 +19,74 @@ import tempfile
 import unittest
 import zlib
 
-SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packs_manifest.py")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "packs_manifest.py")
 _spec = importlib.util.spec_from_file_location("packs_manifest", SCRIPT)
 pm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pm)
+
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import slim_tiles as st  # noqa: E402 — for the synthetic PMTiles maps the delta tests diff
+
+
+def tile_id(z, x, y):
+    """A PMTiles tile id on the Hilbert curve (mirrors test_pmtiles_delta.py)."""
+    acc = sum(1 << (2 * i) for i in range(z))
+    n = 1 << z
+    d = 0
+    s = n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = s - 1 - x, s - 1 - y
+            x, y = y, x
+        s //= 2
+    return acc + d
+
+
+def body(seed, n=400):
+    """Deterministic, compressible pseudo-bytes (mirrors test_pmtiles_delta.py): distinct seeds give
+    distinct tile bodies, so a shared id -> identical gzip body that the delta copies from OLD."""
+    import random
+    r = random.Random(seed)
+    return bytes(r.randrange(8) for _ in range(n))
+
+
+def write_pmtiles(path, tiles, level=6):
+    """A synthetic PMTiles v3 archive whose tile bodies are stored exactly as the pipeline stores
+    them (gzip level, mtime 0, deduped by content), so pmtiles_delta can diff two of them. Mirrors
+    test_pmtiles_delta.py's writer; kept local because that module imports pytest (not in all CI)."""
+    data = bytearray()
+    entries = []
+    by_body = {}
+    for tid in sorted(tiles):
+        comp = gzip.compress(tiles[tid], level, mtime=0)
+        if comp in by_body:
+            off = by_body[comp]
+        else:
+            off = len(data)
+            by_body[comp] = off
+            data += comp
+        entries.append((tid, 1, len(comp), off))
+    merged = []
+    for e in entries:
+        if merged and merged[-1][3] == e[3] and merged[-1][0] + merged[-1][1] == e[0]:
+            last = merged[-1]
+            merged[-1] = (last[0], last[1] + e[1], last[2], last[3])
+        else:
+            merged.append(e)
+    dpath = path + ".data"
+    with open(dpath, "wb") as f:
+        f.write(data)
+    h = {"tile_type": 1, "min_zoom": 0, "max_zoom": 14,
+         "bounds": (48000000, 521000000, 51000000, 524000000), "center_zoom": 10,
+         "center": (49000000, 523000000)}
+    st.write_archive(path, h, {"name": "t", "vector_layers": []}, merged, dpath, len(data), len(by_body))
+    os.unlink(dpath)
 
 
 def run(*args):
@@ -1491,6 +1555,165 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = run(*args, "--published", self.p("now.json"), out)
         self.assertEqual(rc, 1, err)
         self.assertIn("could not be read to check it", err)
+
+    # --- map delta kept smaller re-downloads (entry --delta-base, "delta") -----------
+
+    def delta_build(self, rid, old_tiles, new_tiles, *extra, version="20261211"):
+        """This build's pack files with a REAL new map (new_tiles) as <rid>.pmtiles and the PREVIOUS
+        published map (old_tiles) at its own path, run through entry --delta-base against it. Returns
+        (rc, err, entry path, previous-map path)."""
+        write_pack(self.d, rid)                               # search/features/routing + a placeholder map
+        write_pmtiles(self.p(f"{rid}.pmtiles"), new_tiles)    # the real new map the entry describes
+        base = self.p(f"{rid}-prev.pmtiles")
+        write_pmtiles(base, old_tiles)
+        out = self.p(f"{rid}.region.json")
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), "--bbox=76.8,28.3,77.6,28.9",
+                      "--version", version, "--delta-base", base, *extra,
+                      "--packs-dir", self.d, "--out", out)
+        return rc, err, out, base
+
+    def test_entry_adds_a_map_delta_when_it_is_small(self):
+        # 28 of 30 tile bodies unchanged between the published map and this build: a tiny delta.
+        old = {tile_id(14, 100 + i, 200): body(i) for i in range(30)}
+        new = dict(old)
+        new[tile_id(14, 100, 200)] = body(9001)
+        new[tile_id(14, 101, 200)] = body(9002)
+        rc, err, out, base = self.delta_build("delhi-ncr", old, new)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("map delta", err)
+        e = read_json(out)
+        d = e["files"]["map"]["delta"]
+        self.assertEqual(d["name"], "delhi-ncr.pmtiles.pmd")
+        self.assertTrue(os.path.isfile(self.p(d["name"])))
+        self.assertEqual(d["bytes"], os.path.getsize(self.p(d["name"])))
+        self.assertEqual(d["sha256"], pm.sha256(self.p(d["name"])))
+        self.assertEqual(d["base"], pm.sha256(base))
+        self.assertLess(d["bytes"], 0.70 * e["files"]["map"]["bytes"])
+        # The map's own fields still describe the whole new map, and only the map carries a delta.
+        self.assertEqual(e["files"]["map"]["sha256"], pm.sha256(self.p("delhi-ncr.pmtiles")))
+        self.assertNotIn("delta", e["files"]["search"])
+        # The on-device path: applying the delta to the base rebuilds the new map byte for byte.
+        spec = importlib.util.spec_from_file_location("pmtiles_delta", os.path.join(HERE, "pmtiles_delta.py"))
+        pmd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pmd)
+        rebuilt = self.p("rebuilt.pmtiles")
+        with open(self.p(d["name"]), "rb") as f:
+            pmd.apply(base, f.read(), rebuilt)
+        self.assertEqual(open(rebuilt, "rb").read(), open(self.p("delhi-ncr.pmtiles"), "rb").read())
+        # It merges and validates with the files on disk.
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), out)[0], 0)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # validate --files-dir checks the .pmd's own size and sha256 (not a full apply).
+        with open(self.p(d["name"]), "ab") as f:
+            f.write(b"x")
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 1)
+        self.assertIn("delhi-ncr.pmtiles.pmd", err)
+
+    def test_entry_skips_the_delta_when_it_is_not_worthwhile_or_the_base_is_bad(self):
+        # Fully disjoint maps (a schema/style change): the delta would be ~= the whole map, so none.
+        old = {tile_id(14, 100 + i, 200): body(i) for i in range(20)}
+        new = {tile_id(14, 300 + i, 200): body(5000 + i) for i in range(20)}
+        rc, err, out, base = self.delta_build("delhi-ncr", old, new)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("not worthwhile", err)
+        self.assertNotIn("delta", read_json(out)["files"]["map"])
+        self.assertFalse(os.path.isfile(self.p("delhi-ncr.pmtiles.pmd")))
+        # A --delta-base that does not exist: a note, no delta, exit 0 (never fail the build).
+        write_pack(self.d, "nairobi")
+        write_pmtiles(self.p("nairobi.pmtiles"), old)
+        rc, err = run("entry", "--id", "nairobi", "--name", "Nairobi", "--bbox=36.66,-1.45,37.10,-1.16",
+                      "--version", "20261211", "--delta-base", self.p("missing.pmtiles"),
+                      "--packs-dir", self.d, "--out", self.p("nairobi.region.json"))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("does not exist", err)
+        self.assertNotIn("delta", read_json(self.p("nairobi.region.json"))["files"]["map"])
+        # A base that is not a readable PMTiles archive: diff fails, a note, no delta, exit 0.
+        with open(self.p("junk.pmtiles"), "wb") as f:
+            f.write(b"not a pmtiles archive")
+        write_pack(self.d, "goa")
+        write_pmtiles(self.p("goa.pmtiles"), old)
+        rc, err = run("entry", "--id", "goa", "--name", "Goa", "--bbox=73.6,14.9,74.3,15.8",
+                      "--version", "20261211", "--delta-base", self.p("junk.pmtiles"),
+                      "--packs-dir", self.d, "--out", self.p("goa.region.json"))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("failed", err)
+        self.assertNotIn("delta", read_json(self.p("goa.region.json"))["files"]["map"])
+
+    def test_validate_rejects_a_delta_on_a_non_map_kind_and_a_bad_base(self):
+        old = {tile_id(14, 100 + i, 200): body(i) for i in range(24)}
+        new = dict(old)
+        new[tile_id(14, 100, 200)] = body(9001)
+        rc, err, out, base = self.delta_build("delhi-ncr", old, new)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), out)[0], 0)
+        good = self.load()["regions"][0]
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)  # the well-formed delta is accepted
+        delta = good["files"]["map"]["delta"]
+        # A delta on any non-map kind is rejected.
+        r = json.loads(json.dumps(good))
+        r["files"]["search"]["delta"] = dict(delta, name="delhi-ncr-search.json.pmd")
+        self.assertIn("only the map may have a delta", self.errors_of(r))
+        # A malformed base is rejected.
+        for bad in ("ab", "z" * 64, "AB" * 32, 7, None):
+            with self.subTest(bad=bad):
+                r = json.loads(json.dumps(good))
+                r["files"]["map"]["delta"]["base"] = bad
+                self.assertIn("base must be 64 lowercase hex digits", self.errors_of(r))
+        # name, bytes and sha256 of the delta blob are checked like a transport copy.
+        for key, val, msg in (("name", "delhi-ncr.pmd", "files.map.delta.name must be"),
+                              ("bytes", 0, "files.map.delta.bytes"), ("sha256", "zz", "files.map.delta.sha256")):
+            with self.subTest(key=key):
+                r = json.loads(json.dumps(good))
+                r["files"]["map"]["delta"][key] = val
+                self.assertIn(msg, self.errors_of(r))
+
+    def test_assets_gives_the_delta_a_content_name_and_url(self):
+        old = {tile_id(14, 100 + i, 200): body(i) for i in range(24)}
+        new = dict(old)
+        new[tile_id(14, 100, 200)] = body(9001)
+        rc, err, out, base = self.delta_build("delhi-ncr", old, new)
+        self.assertEqual(rc, 0, err)
+        os.remove(base)  # the previous map is not part of this build's uploads
+        args = ["assets", "--files-dir", self.d, "--default-release", "packs-latest", "--verify",
+                "--content-names", "--download-base", self.BASE, "--entries-out-dir", self.p("out"),
+                "--out-tsv", self.p("assets.tsv"), "--out-entries", self.p("ok.txt")]
+        rc, err = run(*args, out)
+        self.assertEqual(rc, 0, err)
+        with open(self.p("assets.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f]
+        self.assertEqual(len(rows), 5)  # map, search, features, routing + the map's .pmd
+        written = read_json(self.p("out/delhi-ncr.region.json"))
+        dl = written["files"]["map"]["delta"]
+        asset = pm.content_name(dl["name"], dl["sha256"])
+        self.assertRegex(asset, r"^delhi-ncr-[0-9a-f]{12}\.pmtiles\.pmd$")
+        self.assertEqual(dl["url"], self.BASE + "packs-latest/" + asset)
+        self.assertIn(["packs-latest", self.p(dl["name"]), asset, dl["sha256"]], rows)
+        # "name" stays what the app stores; "base" (the previous map's sha) is untouched by the rename.
+        self.assertEqual(dl["name"], "delhi-ncr.pmtiles.pmd")
+        self.assertEqual(dl["base"], read_json(out)["files"]["map"]["delta"]["base"])
+        # The rewritten entry merges and validates.
+        self.assertEqual(run("merge", "--out", self.p("packs.json"), self.p("out/delhi-ncr.region.json"))[0], 0)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+
+    def test_merge_carries_a_map_delta_through_untouched(self):
+        old = {tile_id(14, 100 + i, 200): body(i) for i in range(24)}
+        new = dict(old)
+        new[tile_id(14, 100, 200)] = body(9001)
+        rc, err, out, base = self.delta_build("delhi-ncr", old, new)
+        self.assertEqual(rc, 0, err)
+        delta = read_json(out)["files"]["map"]["delta"]
+        self.assertEqual(run("merge", "--out", self.p("base.json"), out)[0], 0)
+        self.assertEqual(self.load("base.json")["regions"][0]["files"]["map"]["delta"], delta)
+        # A later run rebuilds only another region; the delhi-ncr delta is carried through untouched.
+        nbo = self.entry("nairobi", "36.66,-1.45,37.10,-1.16")
+        rc, err = run("merge", "--base", self.p("base.json"), "--out", self.p("packs.json"), nbo)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("dropping", err)
+        regions = {r["id"]: r for r in self.load()["regions"]}
+        self.assertEqual(regions["delhi-ncr"]["files"]["map"]["delta"], delta)
 
 
 if __name__ == "__main__":

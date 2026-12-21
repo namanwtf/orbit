@@ -163,29 +163,63 @@ touches every tile — that is the "full world re-roll" case and is a one-off.
 It is codec- and tile-type-blind: bodies are copied or carried as the opaque
 bytes the archive already holds, so the map and its rendering are unchanged.
 
-### Wiring it up (not done here; the risky, on-device half)
+### The publish side, shipped
 
-To turn the foundation into a real smaller re-download:
+The publish half is wired up (the store half — applying the delta on the phone —
+is a sibling change, below).
 
-1. **Publish side** (`publish-packs.sh` / `packs_manifest.py`): for a rebuilt
-   region whose previous published map is available and whose `orbit_slim.rules`
-   is unchanged, also publish `<id>-<newsha>.pmtiles.delta-<oldsha>` and add a
-   `"delta"` entry to the map's manifest file alongside `"gzip"`/`"xz"`, naming
-   the base version/SHA it applies to, its own size and SHA. When the rules
-   changed, publish no delta (it would be ~full). Old apps ignore an unknown
-   `"delta"` key, so this is forward-compatible.
-2. **Store side** (`PackStore` / `PackFile` / `CompactStorage.choose`): when an
-   update's map has a `"delta"` whose base SHA equals the map already on the
-   phone, download the delta instead of the whole map, apply it against the
-   stored file, and verify the result's SHA-256 against the manifest before
-   swapping it in (`storedName` already gives each version its own filename, so
-   the apply writes a new file and the old one is replaced atomically). Fall
-   back to the full map (or its `xz`/`gzip` copy) when the base does not match or
-   the delta fails.
+**Manifest schema.** When a rebuilt region is published and a previous published
+map exists, the map's manifest file may carry a `"delta"` object alongside its
+`"xz"`/`"gzip"` copies, *only* on the `map` kind:
 
-Both halves need device testing (the apply path runs on the phone) and so are
-left for a dedicated change; shipping a half-working delta path is worse than
-none. The pipeline foundation and its tests are the safe, verified part.
+    "map": {
+      "name": "delhi-ncr.pmtiles", "bytes": <new map bytes>, "sha256": "<new full sha256>",
+      "delta": {
+        "name": "delhi-ncr.pmtiles.pmd",
+        "bytes": <delta bytes>, "sha256": "<delta sha256>",
+        "base": "<old full sha256 — the map this delta rebuilds from>",
+        "url": "<absolute URL, added by the content-name upload step>"
+      }
+    }
+
+The delta's `name` is the map's name plus `.pmd` (`PMD_SUFFIX`), and `base` is
+the full SHA-256 of the one previous map it applies to (no chains). `name`,
+`bytes` and `sha256` describe the delta blob, which a phone verifies on
+download. The publish job uploads it as `<id>-<sha12>.pmtiles.pmd` and fills its
+`url`, exactly as for the `.gz`/`.xz` copies. Older apps ignore the unknown
+`"delta"` key and download the full map (always published) as today, so this is
+forward-compatible.
+
+**Worthwhileness gate.** A delta is published only when its size is below
+`DELTA_MAX_FRACTION` (0.70) of the new map. A schema/style change (the
+`orbit_slim.rules` hash) touches every tile, so its delta is ≈ the whole map and
+none is emitted — the full-world re-roll simply downloads the map as before.
+
+**How it is produced.** `packs_manifest.py entry --delta-base <previous map>`
+runs the byte-exact `pmtiles_delta.py diff` against the map built now and, when
+worthwhile, writes `<id>.pmtiles.pmd` and adds the `"delta"` entry. It never
+fails the build: a missing base, a diff error or a not-worthwhile delta logs a
+note and adds nothing. `packs_manifest.py validate` checks a `"delta"` only on
+`map` (name, bytes, SHA-256 and a 64-hex `base`) and, with `--files-dir`, the
+blob's size and SHA-256 (not a full apply — too heavy for CI).
+
+The publish workflow turns this on with `PACK_DELTAS` (the `deltas`
+`workflow_dispatch` input, default true). When set, `publish-packs.sh` fetches a
+rebuilt region's *current* published map and passes it as `--delta-base`; the
+download happens only for regions already in the published `packs.json`, and any
+failure falls back to publishing the full map. Unset, no previous map is fetched
+and no delta is published.
+
+**Store side (the sibling change).** When an update's map has a `"delta"` whose
+`base` equals the SHA-256 of the map already on the phone, the store downloads
+the small `.pmd` (resume/cap/verify like the other copies), applies it against
+the stored map to rebuild the new one, and verifies the result's SHA-256 against
+the manifest before swapping it in (`storedName` already gives each version its
+own filename, so the apply writes a new file and the old one is replaced
+atomically). Any failure — delta absent, base mismatch, apply or verify fails —
+falls back to the full fetch path (`xz` → `gzip` → plain map); a half-map is
+never kept. That apply path runs on the phone and so is verified by device
+testing in its own change.
 
 ## Summary
 
@@ -198,5 +232,7 @@ none. The pipeline foundation and its tests are the safe, verified part.
   **+36 %** storage, and needs on-device work/verification — designed above, not
   shipped.
 - **Content-addressed deltas** cut a routine re-download ~95 %; the lossless,
-  byte-exact foundation (`pmtiles_delta.py`) is in the tree and tested, with the
-  publish/store wiring designed above for a follow-up.
+  byte-exact foundation (`pmtiles_delta.py`) is in the tree and tested. The
+  publish side ships — a rebuilt region gets a `"delta"` map entry under a 0.70
+  worthwhileness gate, behind `PACK_DELTAS` — and the on-device apply is the
+  sibling store-side change.

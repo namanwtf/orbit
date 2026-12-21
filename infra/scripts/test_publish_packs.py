@@ -78,9 +78,15 @@ case "$1 $2" in
       if [[ "$f" == --clobber ]]; then echo "$3" >> "$STUB_DIR/clobbers"; else echo "$3: $(basename "$f")"; fi
     done >> "$STUB_DIR/uploads" ;;
   "release download")
-    # Only the published packs.json (publish-packs.sh reads it first).
-    [[ "$3" == packs-latest && "$5" == packs.json && -f "$STUB_DIR/published-packs.json" ]] || exit 1
-    cp "$STUB_DIR/published-packs.json" "$7/packs.json" ;;
+    # The published packs.json (read first), or a release asset from
+    # $STUB_DIR/release-assets/<tag>/<asset> (the published map, for PACK_DELTAS).
+    if [[ "$5" == packs.json ]]; then
+      [[ "$3" == packs-latest && -f "$STUB_DIR/published-packs.json" ]] || exit 1
+      cp "$STUB_DIR/published-packs.json" "$7/packs.json"
+    else
+      [[ -f "$STUB_DIR/release-assets/$3/$5" ]] || exit 1
+      cp "$STUB_DIR/release-assets/$3/$5" "$7/$5"
+    fi ;;
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 """
@@ -477,6 +483,68 @@ class PublishPacksTest(unittest.TestCase):
         self.assertEqual(rc, 0, log)
         self.assertNotIn("api repos/o/r/actions/runs/4242 ", self.read("calls") + " ")
         self.assertNotIn("/jobs", self.read("calls"))
+
+    def test_pack_deltas_publishes_a_map_delta_against_the_published_map(self):
+        """PACK_DELTAS set: a region already published whose new build shares most tiles also gets a
+        small ".pmd" map delta (its published map is downloaded and diffed); the full map still goes up."""
+        rid = "delhi-ncr"
+        old_tiles = {tpm.tile_id(14, 100 + i, 200): tpm.body(i) for i in range(30)}
+        new_tiles = dict(old_tiles)
+        new_tiles[tpm.tile_id(14, 100, 200)] = tpm.body(9001)  # one tile changed → a tiny delta
+        # The artifact's NEW map must be a real PMTiles archive (the delta tool diffs it).
+        dd = os.path.join(self.d, "artifacts", "pack-a")
+        os.makedirs(dd)
+        tpm.write_pack(dd, rid)
+        tpm.write_pmtiles(os.path.join(dd, f"{rid}.pmtiles"), new_tiles)
+        out = os.path.join(dd, f"{rid}.region.json")
+        p = subprocess.run([sys.executable, "-I", MANIFEST, "entry", "--id", rid, "--name", "Delhi",
+                            "--bbox=1,2,3,4", "--version", "20261210", "--built-at", "2026-12-10T00:00:00Z",
+                            "--base-url", BASE + "packs-latest/", "--packs-dir", dd, "--out", out],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        os.makedirs(os.path.join(self.d, "zips"), exist_ok=True)
+        with zipfile.ZipFile(os.path.join(self.d, "zips", "31.zip"), "w") as z:
+            for f in os.listdir(dd):
+                z.write(os.path.join(dd, f), f)
+        size = sum(os.path.getsize(os.path.join(dd, f)) for f in os.listdir(dd))
+        self.rows.append(f"31\tpack-a\tfalse\t{size}")
+        # The previous published map: a real PMTiles sharing most tiles, as its content-named asset.
+        prev = os.path.join(self.d, "prev.pmtiles")
+        tpm.write_pmtiles(prev, old_tiles)
+        prev_sha = sha(prev)
+        prev_asset = tpm.pm.content_name(f"{rid}.pmtiles", prev_sha)
+        os.makedirs(os.path.join(self.d, "release-assets", "packs-latest"))
+        shutil.copy(prev, os.path.join(self.d, "release-assets", "packs-latest", prev_asset))
+        # The live packs.json: delhi-ncr built earlier, its map at that published asset.
+        published = tpm.read_json(out)
+        published.update(built_at="2026-12-01T00:00:00Z", version="20261201")
+        published["files"]["map"].update(bytes=os.path.getsize(prev), sha256=prev_sha,
+                                         url=BASE + "packs-latest/" + prev_asset)
+        with open(os.path.join(self.d, "old.region.json"), "w", encoding="utf-8") as f:
+            json.dump(published, f)
+        self.published_manifest(os.path.join(self.d, "old.region.json"))
+        self.env["PACK_DELTAS"] = "1"
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        entry = tpm.read_json(os.path.join(self.cwd, "packs", f"{rid}.region.json"))
+        d = entry["files"]["map"]["delta"]
+        self.assertEqual(d["name"], f"{rid}.pmtiles.pmd")
+        self.assertEqual(d["base"], prev_sha)  # diffed against exactly the published map
+        self.assertLess(d["bytes"], entry["files"]["map"]["bytes"])
+        asset = tpm.pm.content_name(d["name"], d["sha256"])
+        self.assertEqual(d["url"], BASE + "packs-latest/" + asset)
+        # The .pmd and the full map both went up, each under its own content name.
+        self.assertIn(asset, self.uploaded().get("packs-latest", []))
+        self.assertIn(tpm.pm.content_name(f"{rid}.pmtiles", entry["files"]["map"]["sha256"]),
+                      self.uploaded().get("packs-latest", []))
+        # Off by default: without PACK_DELTAS the published map is never downloaded and no delta is added.
+        shutil.rmtree(os.path.join(self.cwd, "packs"), ignore_errors=True)
+        del self.env["PACK_DELTAS"]
+        open(os.path.join(self.d, "calls"), "w").close()  # the stub's call log is cumulative; start fresh
+        rc, log = self.publish()
+        self.assertEqual(rc, 0, log)
+        self.assertNotIn("delta", tpm.read_json(os.path.join(self.cwd, "packs", f"{rid}.region.json"))["files"]["map"])
+        self.assertNotIn(prev_asset, self.read("calls"))
 
     @unittest.skipIf(shutil.which("shellcheck") is None, "shellcheck is not installed")
     def test_shellcheck(self):

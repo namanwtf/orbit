@@ -56,6 +56,17 @@ on:
         type: string
         required: false
         default: ""
+      # Also publish a small map delta for a rebuilt region that is already in
+      # the published packs.json, so a phone that holds the old map downloads a
+      # tiny diff instead of the whole map again (PACK_DELTAS, publish-packs.sh).
+      # Default on: the 0.70 worthwhileness gate drops a schema-change delta on
+      # its own, and the previous map is downloaded only for already-published
+      # regions. Set to false to publish the full map only, as before.
+      deltas:
+        description: "Also publish a small map delta for rebuilt regions already published"
+        type: boolean
+        required: false
+        default: true
       # Publish an earlier run's packs without building them again: that run's
       # pack-* artifacts (kept for 3 days) and its catalog artifact go through
       # the publish job as if this run had built them. "Plan" and the builds
@@ -606,6 +617,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # Publish a small map delta for already-published regions that are rebuilt
+      # (publish-packs.sh). On unless a dispatch sets "deltas" to false; on for
+      # the daily rotation and other events. Empty means off.
+      PACK_DELTAS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.deltas) && '' || '1' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
