@@ -145,6 +145,31 @@ class FollowGlideTest {
     }
 
     @Test
+    fun theZoomEasesInAndOutInsteadOfSteppingToFullSpeed() {
+        // Start zoomed out (11), the fix asks for the follow zoom (17), the car standing: only the
+        // zoom (and pitch) glide. A first-order lag would jump to full speed on the first frame; the
+        // critically-damped spring eases in, builds up, and settles — without overshoot.
+        val g = FollowGlide()
+        g.onFix(on(0.0, 0.0), 0)
+        g.rebase(CameraPose(p(0.0, 0.0), 0.0, 11.0, 0.0), 0, keepZoom = false)
+        g.hold(0)
+        var t = 0L
+        val zooms = ArrayList<Double>()
+        repeat(200) {
+            g.frame(t)?.let { zooms += it.pose.zoom }
+            t += 33
+        }
+        for (k in 1 until zooms.size) assertTrue("monotone up: ${zooms[k - 1]} -> ${zooms[k]}", zooms[k] >= zooms[k - 1] - 1e-9)
+        assertTrue("no overshoot past the follow zoom", zooms.all { it <= 17.0 + 1e-9 })
+        assertEquals("reaches the follow zoom", 17.0, zooms.last(), 0.01)
+        // Ease-in: the step speeds up after the first moving frame rather than being largest at once.
+        val steps = (1 until zooms.size).map { zooms[it] - zooms[it - 1] }.filter { it > 1e-6 }
+        assertTrue("eases in (not a lag's instant full speed)", steps.size > 3 && steps[2] > steps[0])
+        // And it settles: once at the follow zoom the glide stops asking for frames.
+        assertNull(g.frame(t + 33))
+    }
+
+    @Test
     fun backFromTheOverviewAtAStopItZoomsBackIn() {
         // Following, then the overview (the follow resets), then back to following at a red light.
         val g = FollowGlide()

@@ -66,6 +66,58 @@ class PoseSmootherTest {
     }
 
     @Test
+    fun smoothDampEasesToTheTargetWithoutOvershootThenSettlesAtRest() {
+        var v = 0.0
+        var vel = 0.0
+        val path = ArrayList<Double>()
+        // 0 → 17 (a large zoom step), 30 fps, smoothTime 0.8 s, run out to settling (~8 s).
+        repeat(240) {
+            val d = PoseSmoother.smoothDamp(v, 17.0, vel, 0.8, 1.0 / 30)
+            v = d.value
+            vel = d.velocity
+            path += v
+        }
+        // Monotone up (a critically-damped step never swings back) and never past the target.
+        for (k in 1 until path.size) assertTrue("monotone: ${path[k - 1]} -> ${path[k]}", path[k] >= path[k - 1] - 1e-9)
+        assertTrue("no overshoot", path.all { it <= 17.0 + 1e-9 })
+        // Reached the target and came to rest.
+        assertEquals(17.0, v, 1e-3)
+        assertTrue("at rest", abs(vel) < 1e-3)
+    }
+
+    @Test
+    fun smoothDampStartsAndSettlesWithZeroVelocityNoStep() {
+        // The first step from rest moves only a little (eases in), not a jump to full speed like a lag.
+        val first = PoseSmoother.smoothDamp(0.0, 10.0, 0.0, 0.8, 1.0 / 30)
+        val lagFirst = 10.0 * (1 - kotlin.math.exp(-(1.0 / 30) / 0.8)) // the old first-order step
+        assertTrue("eases in slower than a lag: ${first.value} vs $lagFirst", first.value < lagFirst)
+        assertTrue(first.value > 0.0)
+    }
+
+    @Test
+    fun smoothDampIsFrameRateIndependent() {
+        // The same elapsed time reaches about the same place at 30 fps and at 120 fps.
+        fun run(fps: Int): Double {
+            var v = 0.0; var vel = 0.0
+            repeat(fps) { val d = PoseSmoother.smoothDamp(v, 1.0, vel, 0.8, 1.0 / fps); v = d.value; vel = d.velocity }
+            return v // one second of easing
+        }
+        assertEquals(run(30), run(120), 5e-3)
+    }
+
+    @Test
+    fun smoothDampDegenerateInputsSnapOrHold() {
+        // A zero smoothTime snaps straight to the target at rest.
+        val snap = PoseSmoother.smoothDamp(5.0, 9.0, 3.0, 0.0, 1.0 / 30)
+        assertEquals(9.0, snap.value, 1e-9)
+        assertEquals(0.0, snap.velocity, 1e-9)
+        // A zero dt (the first frame of a glide) changes nothing and keeps the velocity.
+        val hold = PoseSmoother.smoothDamp(5.0, 9.0, 3.0, 0.8, 0.0)
+        assertEquals(5.0, hold.value, 1e-9)
+        assertEquals(3.0, hold.velocity, 1e-9)
+    }
+
+    @Test
     fun theFollowEaseOverlapsTheFixGapButIsClampedAndReduceMotionPassesThrough() {
         // A 1 s fix gap eases a little longer, so the map is still moving when the next fix lands.
         val d = PoseSmoother.followDurationMs(1_000)

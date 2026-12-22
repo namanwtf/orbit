@@ -110,6 +110,9 @@ class FollowGlide(
     private var road: Double? = null
     private var zoom = 0.0
     private var pitch = 0.0
+    // The spring velocities carried between frames so zoom and pitch ease in and out (PoseSmoother.smoothDamp).
+    private var zoomVel = 0.0
+    private var pitchVel = 0.0
     private var lastMs: Long? = null
     private var last: Frame? = null
 
@@ -156,6 +159,8 @@ class FollowGlide(
         offN = 0.0
         offCam = 0.0
         offPuck = 0.0
+        zoomVel = 0.0
+        pitchVel = 0.0
         fixAlong = Double.NaN
         back = false
         needsSeed = true
@@ -175,6 +180,8 @@ class FollowGlide(
         if (prev == null) {
             zoom = t.zoom
             pitch = t.pitch
+            zoomVel = 0.0
+            pitchVel = 0.0
         } else if (prev.northUp != t.northUp) {
             // The compass toggled north-up or back: the camera turns round from where it is, not in one frame.
             blendCamera(prev, t)
@@ -282,6 +289,8 @@ class FollowGlide(
         offCam = angleDelta(cameraBearing(t, r), live.bearing)
         zoom = live.zoom
         pitch = live.pitch
+        zoomVel = 0.0
+        pitchVel = 0.0
         if (keepZoom) target = t.copy(zoom = live.zoom)
         if (puck == null) puck = baseCar
         lastMs = nowMs
@@ -306,11 +315,19 @@ class FollowGlide(
             offN = 0.0
         }
         if (abs(offCam) < 0.01) offCam = 0.0
-        val z = 1 - decay(dt, zoomS)
-        zoom += (t.zoom - zoom) * z
-        pitch += (t.pitch - pitch) * z
-        if (abs(t.zoom - zoom) < 0.0005) zoom = t.zoom
-        if (abs(t.pitch - pitch) < 0.01) pitch = t.pitch
+        // Zoom and pitch ease to the fix's with a critically-damped spring, not a first-order lag, so a
+        // new fix's zoom (the speed-based baseline shifts as the car speeds up or slows) does not snap
+        // the glide into motion: it carries its speed across the fix and settles without overshoot.
+        val dz = PoseSmoother.smoothDamp(zoom, t.zoom, zoomVel, zoomS, dt)
+        zoom = dz.value
+        zoomVel = dz.velocity
+        val dp = PoseSmoother.smoothDamp(pitch, t.pitch, pitchVel, zoomS, dt)
+        pitch = dp.value
+        pitchVel = dp.velocity
+        // Snap the last sliver (and kill the velocity) so the glide reaches the target exactly and the
+        // loop can stop asking for frames — a stopped car draws nothing (no idle frames, no battery cost).
+        if (abs(t.zoom - zoom) < 0.0005) { zoom = t.zoom; zoomVel = 0.0 }
+        if (abs(t.pitch - pitch) < 0.01) { pitch = t.pitch; pitchVel = 0.0 }
         val p = baseCar
         val lat = baseLat + offN / M_PER_DEG
         val lon = baseLon + offE / (M_PER_DEG * cos(baseLat * PI / 180))
