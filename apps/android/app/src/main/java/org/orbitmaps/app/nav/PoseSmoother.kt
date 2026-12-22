@@ -67,6 +67,46 @@ object PoseSmoother {
         return (fixGapMs * FOLLOW_OVERLAP).roundToInt().coerceAtMost(MAX_FOLLOW_MS)
     }
 
+    /** The new value and velocity of one [smoothDamp] step. */
+    data class Damped(val value: Double, val velocity: Double)
+
+    /**
+     * One critically-damped step of [current] toward [target], carrying [velocity]
+     * between calls — a spring with no overshoot and no oscillation (the game-feel
+     * "smooth damp").
+     *
+     * Unlike a first-order lag (value += (target − value)·(1 − e^(−dt/τ))), which
+     * jumps to full speed the instant the target moves and so visibly steps when a
+     * new fix shifts the target mid-glide, this is C1-continuous: it starts and
+     * settles with zero velocity and carries its speed across a target change, so
+     * the zoom and pitch ease in and out instead of snapping into motion. [smoothTime]
+     * is roughly how long the move takes; the closed form is stable for any [dt] and
+     * all but frame-rate independent, so 30 fps, 60 Hz or a skipped frame glide alike.
+     *
+     * A zero or negative [smoothTime] snaps to [target] (velocity 0); a zero or
+     * negative [dt] leaves [current]/[velocity] untouched, so the first frame of a
+     * glide (dt = 0) moves nothing, exactly as the old lag did. The result never
+     * overshoots [target].
+     */
+    fun smoothDamp(current: Double, target: Double, velocity: Double, smoothTime: Double, dt: Double): Damped {
+        if (smoothTime <= 0.0) return Damped(target, 0.0)
+        if (dt <= 0.0) return Damped(current, velocity)
+        // Closed-form critically-damped response (two equal poles at ω = 2/smoothTime).
+        val omega = 2.0 / smoothTime
+        val x = omega * dt
+        val expf = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+        val change = current - target
+        val temp = (velocity + omega * change) * dt
+        var newVel = (velocity - omega * temp) * expf
+        var newVal = target + (change + temp) * expf
+        // Never past the target: clamp an overshoot and kill the velocity there.
+        if ((target - current > 0.0) == (newVal > target)) {
+            newVal = target
+            newVel = 0.0
+        }
+        return Damped(newVal, newVel)
+    }
+
     /** Bearing wrapped to 0..360. */
     fun norm(deg: Double): Double = ((deg % 360) + 360) % 360
 
