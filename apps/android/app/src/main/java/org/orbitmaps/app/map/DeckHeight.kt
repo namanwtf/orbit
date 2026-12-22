@@ -1,5 +1,7 @@
 package org.orbitmaps.app.map
 
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -30,12 +32,31 @@ object DeckHeight {
     const val THICKNESS_M = 2.5
 
     /**
-     * A ramp's `ramp` tile attribute is the share of the full height in these units (hundredths): a fine
-     * unit so the short ramp pieces climb by small amounts and the incline reads as a smooth slope, not a
-     * coarse staircase. Mirrored in the pack builder (infra/scripts/flyover_decks.py RAMP_UNITS) and the
-     * exported style (apps/web/src/map/style.ts DECK_RAMP_UNITS); change the three together.
+     * A ramp's `ramp` tile attribute is the share of the full height in these units: the pack's
+     * deck ramp-unit scale. A fine unit makes the short ramp pieces climb by small amounts so the
+     * incline reads as a smooth slope, not a coarse staircase.
+     *
+     * [RAMP_UNITS] (hundredths) is the scale packs are authored at now: the pack builder
+     * (infra/scripts/flyover_decks.py RAMP_UNITS) and the exported style
+     * (apps/web/src/map/style.ts DECK_RAMP_UNITS) both use it, and a pack built now declares it
+     * (packs.json "deck_ramp_units"). Packs published before the hundredths scale were on the
+     * twentieths scale ([V4_RAMP_UNITS]) and declare nothing; the app must read a pack's declared
+     * scale and fall back to [V4_RAMP_UNITS] when it is absent, so every currently-published pack
+     * renders at the right height. [rampUnits] resolves the two; the drawn deck layer's divisor
+     * ([applyRampUnits]) and the Kotlin [topM] are both taken from the loaded pack's scale, so they
+     * can never disagree.
      */
     const val RAMP_UNITS = 100
+
+    /**
+     * The deck ramp-unit scale of a pack that declares none: the twentieths scale every pack
+     * published before the hundredths scale uses. The default is a pack-correctness requirement, not
+     * a style default: a pack without a declared scale ("deck_ramp_units") must be read at this scale.
+     */
+    const val V4_RAMP_UNITS = 20
+
+    /** A loaded pack's deck ramp-unit scale: its [declared] value, else [V4_RAMP_UNITS] (an older pack). */
+    fun rampUnits(declared: Int?): Int = (declared ?: V4_RAMP_UNITS).coerceAtLeast(1)
 
     /** The decks' height factor by zoom: (zoom, factor), linear between, held past the ends. */
     val ZOOM_SCALE: List<Pair<Double, Double>> = listOf(14.0 to 0.0, 15.0 to 1.2, 17.0 to 1.0)
@@ -47,10 +68,17 @@ object DeckHeight {
     const val RIBBON_BASE_M = 0.15
     const val RIBBON_TOP_M = 0.6
 
-    /** A deck's top in metres at true scale: its [roadClass] (OpenMapTiles' class), OSM [level] (1 and up) and ramp share in [RAMP_UNITS]. */
-    fun topM(roadClass: String?, level: Int, rampUnits: Int = RAMP_UNITS): Double {
+    /**
+     * A deck's top in metres at true scale: its [roadClass] (OpenMapTiles' class), OSM [level] (1 and
+     * up) and the ramp share [ramp] of the full height near a landing, measured in [scale] units (the
+     * loaded pack's ramp-unit scale, [rampUnits]). [ramp] is the deck piece's `ramp` tile attribute,
+     * or [scale] for a full-height piece (no attribute). [scale] must be the same scale the drawn deck
+     * layer divides by ([applyRampUnits]), so the ribbon and the follow car sit on the deck's top.
+     */
+    fun topM(roadClass: String?, level: Int, ramp: Int = RAMP_UNITS, scale: Int = RAMP_UNITS): Double {
         val base = if (roadClass in HIGH_CLASSES) TOP_HIGH_M else TOP_LOW_M
-        return (base + M_PER_LEVEL * (level.coerceAtLeast(1) - 1)) * rampUnits.coerceIn(0, RAMP_UNITS) / RAMP_UNITS.toDouble()
+        val s = scale.coerceAtLeast(1)
+        return (base + M_PER_LEVEL * (level.coerceAtLeast(1) - 1)) * ramp.coerceIn(0, s) / s.toDouble()
     }
 
     /** The decks' height factor at [zoom] ([ZOOM_SCALE]). */
@@ -91,11 +119,54 @@ object DeckHeight {
     /** A number as the style export writes it (whole numbers without a decimal point). */
     internal fun num(d: Double): String = if (d == Math.floor(d) && Math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
-    /** The style's DECK_TOP: a deck's top in metres at true scale from its tile properties. */
-    fun topExpression(): String {
+    /**
+     * The style's DECK_TOP: a deck's top in metres at true scale from its tile properties, dividing the
+     * `ramp` share by [scale] (the loaded pack's ramp-unit scale, [rampUnits]). The exported style is
+     * authored at [RAMP_UNITS]; [applyRampUnits] re-writes the deck layer to the loaded pack's scale.
+     */
+    fun topExpression(scale: Int = RAMP_UNITS): String {
+        val s = scale.coerceAtLeast(1)
         val classes = HIGH_CLASSES.joinToString(",") { "\"$it\"" }
         return """["*",["+",["match",["get","class"],[$classes],${num(TOP_HIGH_M)},${num(TOP_LOW_M)}],""" +
-            """["*",${num(M_PER_LEVEL)},["-",["coalesce",["get","level"],1],1]]],["/",["coalesce",["get","ramp"],$RAMP_UNITS],$RAMP_UNITS]]"""
+            """["*",${num(M_PER_LEVEL)},["-",["coalesce",["get","level"],1],1]]],["/",["coalesce",["get","ramp"],$s],$s]]"""
+    }
+
+    // ---- The drawn deck layers at a pack's scale --------------------------------------------
+
+    /** The deck layer's `fill-extrusion-height` at ramp-unit [scale]: the deck's top by zoom. */
+    fun deckHeightExpression(scale: Int): String = byZoom(topExpression(scale))
+
+    /** The deck layer's `fill-extrusion-base` at ramp-unit [scale]: the deck's top, a slab's thickness lower. */
+    fun deckBaseExpression(scale: Int): String = byZoom(topExpression(scale), THICKNESS_M)
+
+    /** The pillar layer's `fill-extrusion-height` at ramp-unit [scale]: up to the deck's underside (its base). */
+    fun pillarHeightExpression(scale: Int): String = byZoom(topExpression(scale), THICKNESS_M)
+
+    /**
+     * Re-write the exported style's raised-deck layers ([Buildings.DECK], [Buildings.PILLAR]) to divide
+     * the `ramp` share by [scale] (the loaded pack's ramp-unit scale, [rampUnits]) instead of the scale
+     * the style was exported at, so a pack on any scale renders its ramps at the right height and the
+     * GPU divisor matches the Kotlin [topM] the ribbon and the follow car use. Done once per composed
+     * style, never per frame. A style without the layers (an older export) is left as it is. Pillars
+     * carry no `ramp` attribute (they stand only under full-height deck, where `coalesce` makes the
+     * scale cancel), so this does not change where a pillar reaches, only which scale it reads at.
+     */
+    fun applyRampUnits(style: JSONObject, scale: Int) {
+        val layers = style.optJSONArray("layers") ?: return
+        val height = JSONArray(deckHeightExpression(scale))
+        val base = JSONArray(deckBaseExpression(scale))
+        val pillarHeight = JSONArray(pillarHeightExpression(scale))
+        for (i in 0 until layers.length()) {
+            val layer = layers.optJSONObject(i) ?: continue
+            val paint = layer.optJSONObject("paint") ?: continue
+            when (layer.optString("id")) {
+                Buildings.DECK -> {
+                    paint.put("fill-extrusion-height", JSONArray(height.toString()))
+                    paint.put("fill-extrusion-base", JSONArray(base.toString()))
+                }
+                Buildings.PILLAR -> paint.put("fill-extrusion-height", JSONArray(pillarHeight.toString()))
+            }
+        }
     }
 
     /** The style's deckByZoom([metres], [less]): [ZOOM_SCALE]'s factor times [metres] (an expression), minus [less], never below 0. */

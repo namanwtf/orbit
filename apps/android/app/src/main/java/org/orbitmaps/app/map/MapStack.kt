@@ -81,13 +81,22 @@ data class RegionTiles(
      * false for a state or country extract, whose box also covers its neighbours.
      */
     val fillsBox: Boolean = false,
+    /**
+     * The pack's declared deck ramp-unit scale ("deck_ramp_units"), or null when it declares none (an
+     * older pack): [DeckHeight.rampUnits] resolves it to the scale the deck layer and [DeckHeight.topM]
+     * are drawn at, so this region's flyover ramps render at the right height.
+     */
+    val deckRampUnits: Int? = null,
 ) {
     companion object {
         /** The region's map, or null when its map file is not on the phone (a search-only region, a download in progress). */
         fun of(region: InstalledRegion): RegionTiles? {
             val file = region.file(PackKind.MAP) ?: return null
             val box = Box.of(region.pack.bbox) ?: return null
-            return RegionTiles(region.pack.id, box, "pmtiles://file://${file.absolutePath}", "${file.absolutePath}|${file.lastModified()}", region.pack.fillsBox)
+            return RegionTiles(
+                region.pack.id, box, "pmtiles://file://${file.absolutePath}",
+                "${file.absolutePath}|${file.lastModified()}", region.pack.fillsBox, region.pack.deckRampUnits,
+            )
         }
     }
 }
@@ -142,7 +151,19 @@ data class MapInputs(
 }
 
 /** One vector source of the map, with the layer set drawn from it. */
-data class StackSource(val id: String, val kind: Kind, val url: String, val layers: LayerSet, val region: String? = null) {
+data class StackSource(
+    val id: String,
+    val kind: Kind,
+    val url: String,
+    val layers: LayerSet,
+    val region: String? = null,
+    /**
+     * The region pack's declared deck ramp-unit scale, or null (a region that declares none, or a
+     * non-region source). The primary source's value sets the drawn deck layer's divisor
+     * ([DeckHeight.applyRampUnits]), so this view's flyover ramps render at the right height.
+     */
+    val deckRampUnits: Int? = null,
+) {
     enum class Kind { WORLD, ONLINE, REGION }
 }
 
@@ -228,7 +249,7 @@ object MapStacking {
         val world = inputs.worldBaseUrl
         fun world(set: LayerSet) = world?.let { StackSource(WORLD_ID, StackSource.Kind.WORLD, it, set) }
         fun online(set: LayerSet) = online?.let { StackSource(ONLINE_ID, StackSource.Kind.ONLINE, it, set) }
-        fun region(r: RegionTiles, set: LayerSet) = StackSource(regionSourceId(r), StackSource.Kind.REGION, r.url, set, r.id)
+        fun region(r: RegionTiles, set: LayerSet) = StackSource(regionSourceId(r), StackSource.Kind.REGION, r.url, set, r.id, r.deckRampUnits)
 
         if (view == null) {
             val active = inputs.regions.firstOrNull { it.id == inputs.active }

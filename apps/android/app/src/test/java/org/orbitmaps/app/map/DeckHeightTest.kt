@@ -39,6 +39,49 @@ class DeckHeightTest {
     }
 
     @Test
+    fun deckLayersScaleToThePacksRampUnits() {
+        // A pack's ramps are drawn at its own scale: an older pack (twentieths, V4_RAMP_UNITS) and a
+        // pack authored at the hundredths scale each produce the matching deck and pillar expressions,
+        // so the GPU divisor can never disagree with the Kotlin topM the ribbon and car use. Patching
+        // at the authored scale (RAMP_UNITS) leaves the exported style unchanged.
+        for (theme in MapTheme.entries) {
+            for (scale in listOf(DeckHeight.V4_RAMP_UNITS, DeckHeight.RAMP_UNITS)) {
+                val style = asset("orbit-${theme.id}.json")
+                DeckHeight.applyRampUnits(style, scale)
+                val top = DeckHeight.topExpression(scale)
+                same(DeckHeight.byZoom(top), paint(style, Buildings.DECK).get("fill-extrusion-height"))
+                same(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M), paint(style, Buildings.DECK).get("fill-extrusion-base"))
+                same(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M), paint(style, Buildings.PILLAR).get("fill-extrusion-height"))
+            }
+        }
+    }
+
+    @Test
+    fun rampUnitsFallsBackToV4WhenAbsent() {
+        // A pack that declares no scale is an older one on the twentieths scale; a declared scale is used as is.
+        assertEquals(20, DeckHeight.V4_RAMP_UNITS)
+        assertEquals(DeckHeight.V4_RAMP_UNITS, DeckHeight.rampUnits(null))
+        assertEquals(100, DeckHeight.rampUnits(100))
+        assertEquals(20, DeckHeight.rampUnits(20))
+        // A nonsense declared value never divides by zero.
+        assertEquals(1, DeckHeight.rampUnits(0))
+    }
+
+    @Test
+    fun topsScaleWithThePacksRampUnits() {
+        // The same deck piece reads the same true height whether the pack is on the twentieths or the
+        // hundredths scale, as long as the ramp share is read at the pack's own scale.
+        // Full height (ramp == scale): the scale cancels.
+        assertEquals(16.0, DeckHeight.topM("trunk", 2, ramp = 20, scale = 20), 1e-9)
+        assertEquals(16.0, DeckHeight.topM("trunk", 2, ramp = 100, scale = 100), 1e-9)
+        // Half height on each scale.
+        assertEquals(8.0, DeckHeight.topM("trunk", 2, ramp = 10, scale = 20), 1e-9)
+        assertEquals(8.0, DeckHeight.topM("trunk", 2, ramp = 50, scale = 100), 1e-9)
+        // The twentieths scale: a one-unit ramp step is a twentieth of the full height.
+        assertEquals(11.0 / 20, DeckHeight.topM("motorway", 1, ramp = 1, scale = 20), 1e-9)
+    }
+
+    @Test
     fun theRibbonUsesTheDecksStops() {
         // Same zoom stops as the deck, each the deck's top at that zoom plus the ribbon's own lift.
         val h = JSONArray(RouteRibbon.heightExpression())

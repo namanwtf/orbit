@@ -1,5 +1,6 @@
 package org.orbitmaps.app.map
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,6 +172,31 @@ class OrbitStyleTest {
             assertTrue(order.filter { it.startsWith("bridge-") }.all { order.indexOf(it) < order.indexOf(Buildings.DECK_SHADOW) })
         }
         assertFalse(Buildings.DECK in ids(asset("orbit-day-nobasemap.json")))
+    }
+
+    @Test
+    fun flyoverDecksRenderAtThePrimaryPacksScale() {
+        // The drawn deck layer divides a ramp share by the primary pack's scale: an older pack that
+        // declares none (null) reads at the twentieths scale, a pack that declares the hundredths scale
+        // reads at it. So today's live packs (no declared scale) render correctly the moment this ships.
+        val box = Box.of(AMSTERDAM_BBOX)!!
+        val cases = mapOf(
+            null to DeckHeight.V4_RAMP_UNITS, // an older, currently-published pack
+            100 to 100, // a pack built on the hundredths scale
+            20 to 20,
+        )
+        for ((declared, scale) in cases) {
+            val region = RegionTiles("amsterdam", box, "pmtiles://file:///data/packs/amsterdam/amsterdam.pmtiles", "k", deckRampUnits = declared)
+            val c = OrbitStyle.compose(asset("orbit-night.json"), MapTheme.NIGHT, stack(CENTRAAL, MapInputs(listOf(region))), OrbitStyle.BUNDLED_GLYPHS, navigating = true)
+            val deck = c.layers.single { it.getString("id") == Buildings.DECK }.getJSONObject("paint")
+            val top = DeckHeight.topExpression(scale)
+            assertEquals(JSONArray(DeckHeight.byZoom(top)).toString(), deck.getJSONArray("fill-extrusion-height").toString())
+            assertEquals(JSONArray(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M)).toString(), deck.getJSONArray("fill-extrusion-base").toString())
+            // The divisor is the pack's scale, nothing else.
+            assertTrue("scale $scale", deck.getJSONArray("fill-extrusion-height").toString().contains("[\"get\",\"ramp\"],$scale],$scale]"))
+            val pillar = c.layers.single { it.getString("id") == Buildings.PILLAR }.getJSONObject("paint")
+            assertEquals(JSONArray(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M)).toString(), pillar.getJSONArray("fill-extrusion-height").toString())
+        }
     }
 
     @Test
