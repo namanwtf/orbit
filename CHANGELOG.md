@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Changed
+- Your car now dims as it passes beneath a flyover or overpass it isn't driving on, so the bridge clearly reads as overhead instead of the car appearing to sit on top of it. (2026-12-22)
 - 3D buildings, flyover decks and their support pillars now have gently rounded corners instead of hard square edges, so the raised world reads as a soft, modern city rather than a stack of cubes. The rounding is dropped in the flat, battery-saving map mode, where nothing is raised, so it costs nothing there. (2026-12-21)
 - Elevated flyover ramps now climb as smooth inclines in the map data itself, not just the styling: the on- and off-ramps are built from fine one-metre steps at a hundred height levels, so a raised road rises and falls gently into the ground instead of looking like a stack of chunky blocks. The map data is rebuilt to take advantage of this. (2026-12-21)
 

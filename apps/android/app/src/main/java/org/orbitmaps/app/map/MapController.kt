@@ -37,6 +37,7 @@ import org.maplibre.geojson.Polygon
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
 import org.orbitmaps.app.nav.CarPuckLook
@@ -166,6 +167,12 @@ class MapController(
 
     /** The car's progress at the last fix ([trailFix]), NaN before one. */
     private var trailFixAlong = Double.NaN
+
+    /** The follow car is dimmed now because it is under an overhead deck ([updateCarFade], map/CarUnderDeck). */
+    private var carFaded = false
+
+    /** Where the under-deck scan last ran, so it reruns only once the car has moved ([CAR_FADE_RESCAN_M]); null before any. */
+    private var carFadeScanAt: LngLat? = null
 
     /** The driven route's bridges and the ribbon found on their decks (map/RouteRibbon), and its line's distances. */
     private var ribbon = RouteRibbon.Tracker(emptyList())
@@ -701,6 +708,7 @@ class MapController(
             trailPlan.restyled()
             applyTrail(loaded)
             applyGradient(loaded)
+            applyCarFade(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
             onStyleLoaded?.invoke(loadTheme)
@@ -745,6 +753,7 @@ class MapController(
         applyTrail(s)
         // A layer the plan re-created starts without it.
         applyGradient(s)
+        applyCarFade(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -828,6 +837,8 @@ class MapController(
         if (on == buildings3d) return
         buildings3d = on
         submit(MapGate.BUILDINGS, { if (on) "3d" else "flat" }) { style?.let(::applyBuildings) }
+        // Off: no decks drawn, so the car never reads as beneath one — clear any fade and rescan from the next fix.
+        if (!on) { carFadeScanAt = null; setCarFaded(false) } else lastPuck?.let(::updateCarFade)
     }
 
     /**
@@ -1138,6 +1149,44 @@ class MapController(
         lastPuckKeepOut = keepOut
         lastCarLook = carLookFor(puck)
         put(OrbitStyle.PUCK, puckGeoJson(puck, keepOut, lastCarLook))
+        updateCarFade(puck)
+    }
+
+    /**
+     * Dim the follow car while it passes under a flyover deck it is not driving on, so the bridge
+     * reads as overhead (map/CarUnderDeck). Only a car puck with the 3D buildings on; the scan (the
+     * decks loaded now, then a point-in-polygon per deck above the car) runs only once the car has
+     * moved [CAR_FADE_RESCAN_M] or more since the last one, never per frame (docs/battery.md). With
+     * the 3D buildings off, no car, or off every overhead deck, the car is fully opaque as before.
+     */
+    private fun updateCarFade(puck: MapPuck?) {
+        val s = style
+        if (s == null || puck == null || !puck.car || !buildings3d) {
+            carFadeScanAt = null
+            setCarFaded(false)
+            return
+        }
+        val pos = puck.position
+        carFadeScanAt?.let { if (haversine(it, pos) < CAR_FADE_RESCAN_M) return }
+        carFadeScanAt = pos
+        val decks = runCatching { deckOutlines(s) }.onFailure { Log.w(TAG, "Deck fade lookup failed", it) }.getOrNull().orEmpty()
+        // The car's own driving surface: the top of the deck it rides on (map/RouteRibbon.liftAt), 0 on the ground.
+        val surface = RouteRibbon.liftAt(ribbon.all, trailFixAlong)
+        setCarFaded(CarUnderDeck.under(decks, pos.lon, pos.lat, surface))
+    }
+
+    private fun setCarFaded(faded: Boolean) {
+        if (faded == carFaded) return
+        carFaded = faded
+        submit(MapGate.PUCK_FADE, { if (faded) "under deck" else "clear" }) { style?.let(::applyCarFade) }
+    }
+
+    /** The car layers' icon opacity for whether the car is under an overhead deck ([carFaded]); re-asserted on a style load. */
+    private fun applyCarFade(s: Style) {
+        val opacity = CarUnderDeck.opacity(carFaded)
+        for (id in listOf(OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER)) {
+            s.getLayer(id)?.setProperties(PropertyFactory.iconOpacity(opacity))
+        }
     }
 
     /** The map-puck car's look for where the camera is now, or null when the puck is not a directional car. */
@@ -1352,6 +1401,9 @@ class MapController(
 
         /** The car rides at most this share of the map's height up a deck (a very tall deck close up). */
         private const val MAX_LIFT_SHARE = 0.15
+
+        /** The car must move at least this far (metres) before the under-deck fade scan runs again: none while it stands (docs/battery.md). */
+        private const val CAR_FADE_RESCAN_M = 4.0
 
         /** While the camera moves, the stack is re-decided at most this often. */
         const val RESTACK_MS = 1_500L
