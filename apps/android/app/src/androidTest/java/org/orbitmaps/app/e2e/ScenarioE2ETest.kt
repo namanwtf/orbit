@@ -1350,7 +1350,9 @@ class ScenarioE2ETest {
 
     /**
      * The car held [Decks3d.BEFORE_DECK_M] before where [route] passes under a deck at [p] (within
-     * its first [before] metres), and the before/after pictures there as `under-[name]`.
+     * its first [before] metres), and the before/after pictures there as `under-[name]`; then the
+     * car held directly under the deck, where the follow car's icon must dim (map/CarUnderDeck): the
+     * live car layer's icon opacity is read back and checked to be dimmed, with a picture of it.
      */
     private fun underDeck(route: org.orbitmaps.app.nav.RouteInfo, name: String, what: String, p: LngLat, before: Double = Double.POSITIVE_INFINITY) = report.step("under: $what") {
         val (at, off) = Decks3d.along(route.line, route.cum, p, before)
@@ -1365,6 +1367,30 @@ class ScenarioE2ETest {
             val plain = onMap { f -> f.map?.let(Decks3d::tunnelContinuous) }
             report.check("ui", "$what by $t: the route in a tunnel is one continuous line", plain != false, plain ?: "no tunnel layer", "no dashes")
         }
+        // Now drive the car right under the deck and prove it dims (feature in map/CarUnderDeck): the car
+        // icon draws over everything, so under an overhead deck it is faded to read as beneath the bridge.
+        // The 3D buildings are on (the deck is drawn above, checked just above) and guidance shows the car
+        // puck, so the under-deck fade (applied off the puck update through MapGate.PUCK_FADE) can take.
+        holdAt(route, at)
+        // The fade is asserted on the live car layer's icon opacity. holdAt already waits for the map to
+        // come to rest, which drains the fade's gate submission; settle once more so the layer read reflects
+        // the car's final position under the deck. The read is null-safe so a missing layer fails the check
+        // with a clear value instead of crashing.
+        s.settle()
+        val carOpacity: Float? = onMap { f ->
+            runCatching {
+                (f.map?.style?.getLayer(org.orbitmaps.app.map.OrbitStyle.PUCK_CAR_LAYER) as? org.maplibre.android.style.layers.SymbolLayer)?.iconOpacity?.value
+            }.getOrNull()
+        }
+        report.metric("under_${name}_car_opacity", carOpacity)
+        report.check(
+            "ui",
+            "$what: the car dims under the deck above it",
+            carOpacity != null && carOpacity < 0.95f,
+            carOpacity?.toString() ?: "no car layer",
+            "< 0.95 (dimmed under the deck)",
+        )
+        s.screenshot("under-$name-beneath", "The car directly under $what, dimmed so the bridge reads as overhead")
     }
 
     /** A browse-map view of the 3D scenario: [show] places the camera and, given "day" or "night", checks the map. */
