@@ -422,6 +422,8 @@ class AddTest(TOB.ArchiveBase):
         self.assertGreater(s["pillars"], 0)
         self.assertEqual(meta["orbit_flyover_decks"]["ways"], 2)
         self.assertEqual(meta["orbit_flyover_decks"]["version"], fd.VERSION)
+        # The scale the ramp shares are in, so the manifest and the apps read this map's ramps right.
+        self.assertEqual(meta["orbit_flyover_decks"]["ramp_units"], fd.RAMP_UNITS)
         # Again on its own output: the layer is replaced, not doubled.
         fd.add(self.p("out.pmtiles"), self.bridges(ways), self.p("again.pmtiles"), log=lambda m: None)
         _, meta2, again = self.tiles(self.p("again.pmtiles"))

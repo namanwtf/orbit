@@ -89,6 +89,20 @@ def write_pmtiles(path, tiles, level=6):
     os.unlink(dpath)
 
 
+def write_map_meta(path, meta):
+    """A minimal PMTiles v3 map (one empty tile) carrying `meta` as its archive metadata, so a map's
+    recorded fields (e.g. "orbit_flyover_decks") can be read back by the manifest builder."""
+    dpath = path + ".data"
+    body = gzip.compress(b"x", 6, mtime=0)
+    with open(dpath, "wb") as f:
+        f.write(body)
+    h = {"tile_type": 1, "min_zoom": 0, "max_zoom": 14,
+         "bounds": (48000000, 521000000, 51000000, 524000000), "center_zoom": 10,
+         "center": (49000000, 523000000)}
+    st.write_archive(path, h, meta, [(0, 1, len(body), 0)], dpath, len(body), 1)
+    os.unlink(dpath)
+
+
 def run(*args):
     p = subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True)
     return p.returncode, p.stderr
@@ -221,6 +235,55 @@ class PacksManifestTest(unittest.TestCase):
         rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
         self.assertEqual(rc, 0, err)
         self.assertIn("8 files checked", err)
+
+    def build_entry(self, rid, bbox, version="20261127"):
+        """An entry built against the pack files already on disk (unlike self.entry, which rewrites
+        the map first): used after write_map_meta has put metadata into the map."""
+        rc, err = run("entry", "--id", rid, "--name", rid.title(), f"--bbox={bbox}", "--version", version,
+                      "--packs-dir", self.d, "--out", self.p(f"{rid}.region.json"))
+        self.assertEqual(rc, 0, err)
+        return self.p(f"{rid}.region.json")
+
+    def test_deck_ramp_units_from_the_map(self):
+        # A map whose flyover tiles record a ramp-unit scale: the entry carries "deck_ramp_units"; the
+        # apps read this pack's ramps at that scale. map_deck_ramp_units reads it straight off the map.
+        write_pack(self.d, "delhi-ncr")  # the pack's other files
+        write_map_meta(self.p("delhi-ncr.pmtiles"), {"name": "t", "vector_layers": [],
+                                                     "orbit_flyover_decks": {"version": 5, "ramp_units": 100}})
+        self.assertEqual(pm.map_deck_ramp_units(self.p("delhi-ncr.pmtiles")), 100)
+        region = self.build_entry("delhi-ncr", "76.8,28.3,77.6,28.9")
+        self.assertEqual(read_json(region)["deck_ramp_units"], 100)
+        rc, err = run("merge", "--out", self.p("packs.json"), region)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.load()["regions"][0]["deck_ramp_units"], 100)
+        rc, err = run("validate", self.p("packs.json"))
+        self.assertEqual(rc, 0, err)
+
+    def test_no_deck_ramp_units_when_the_map_records_none(self):
+        # A map with no deck metadata (an older pack, or one without flyovers): no field, so the apps
+        # fall back to the older-pack scale. map_deck_ramp_units returns None; the entry omits the field.
+        write_pack(self.d, "delhi-ncr")
+        write_map_meta(self.p("delhi-ncr.pmtiles"), {"name": "t", "vector_layers": []})
+        self.assertIsNone(pm.map_deck_ramp_units(self.p("delhi-ncr.pmtiles")))
+        region = self.build_entry("delhi-ncr", "76.8,28.3,77.6,28.9")
+        self.assertNotIn("deck_ramp_units", read_json(region))
+        # The minimal map write_pack makes (an empty header) and a missing file both read as none, never an error.
+        write_pack(self.d, "amsterdam")
+        self.assertIsNone(pm.map_deck_ramp_units(self.p("amsterdam.pmtiles")))
+        self.assertIsNone(pm.map_deck_ramp_units(self.p("nonexistent.pmtiles")))
+
+    def test_validate_rejects_a_bad_deck_ramp_units(self):
+        region = self.entry("delhi-ncr", "76.8,28.3,77.6,28.9")
+        rc, err = run("merge", "--out", self.p("packs.json"), region)
+        self.assertEqual(rc, 0, err)
+        m = self.load()
+        for bad in (0, -5, "100", 1.5, True, 20000):
+            m["regions"][0]["deck_ramp_units"] = bad
+            with open(self.p("packs.json"), "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            rc, err = run("validate", self.p("packs.json"))
+            self.assertEqual(rc, 1, f"{bad!r} should be rejected")
+            self.assertIn("deck_ramp_units", err)
 
     def test_country_and_optional_transit(self):
         ams = self.entry("amsterdam", "4.70,52.27,5.10,52.46", country="NL", transit=True)

@@ -474,6 +474,10 @@ object OrbitStyle {
         Buildings.applyTo(style, buildings3d)
         Flyovers.applyTo(style, flyoverShadows)
         Borders.applyTo(style, borders)
+        // The raised flyover decks draw only from the primary source; divide its `ramp` share by that
+        // pack's declared scale (an older pack that declares none reads at DeckHeight.V4_RAMP_UNITS), so
+        // its ramps render at the right height. The exported divisor would under-draw an older pack's ramps.
+        DeckHeight.applyRampUnits(style, DeckHeight.rampUnits(stack.primary?.deckRampUnits))
         MapWorldPaint.overlay(style, look)
         return Composed(stack, style, pois)
     }

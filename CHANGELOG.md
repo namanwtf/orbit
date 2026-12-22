@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Fixed
+- Elevated flyover ramps no longer show a gap between the ground and the raised road on your installed maps: the app now reads each map's own ramp-height scale, so ramps render at the right height on both existing maps and newer ones. (2026-12-22)
+
 ### Changed
 - Your car now dims as it passes beneath a flyover or overpass it isn't driving on, so the bridge clearly reads as overhead instead of the car appearing to sit on top of it. (2026-12-22)
 - 3D buildings, flyover decks and their support pillars now have gently rounded corners instead of hard square edges, so the raised world reads as a soft, modern city rather than a stack of cubes. The rounding is dropped in the flat, battery-saving map mode, where nothing is raised, so it costs nothing there. (2026-12-21)
