@@ -1383,6 +1383,7 @@ class ScenarioE2ETest {
             }.getOrNull()
         }
         report.metric("under_${name}_car_opacity", carOpacity)
+        report.metric("under_${name}_fade_dbg", org.orbitmaps.app.map.MapController.lastFadeDebug ?: "never-called")
         report.check(
             "ui",
             "$what: the car dims under the deck above it",

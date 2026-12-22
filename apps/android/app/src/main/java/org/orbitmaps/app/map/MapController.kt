@@ -1164,15 +1164,24 @@ class MapController(
         if (s == null || puck == null || !puck.car || !buildings3d) {
             carFadeScanAt = null
             setCarFaded(false)
+            lastFadeDebug = "skip style=${s != null} puck=${puck != null} car=${puck?.car} b3d=$buildings3d"
             return
         }
         val pos = puck.position
-        carFadeScanAt?.let { if (haversine(it, pos) < CAR_FADE_RESCAN_M) return }
+        carFadeScanAt?.let {
+            if (haversine(it, pos) < CAR_FADE_RESCAN_M) {
+                lastFadeDebug = "throttled moved=${haversine(it, pos).toInt()}m<${CAR_FADE_RESCAN_M.toInt()} faded=$carFaded at=${pos.lon},${pos.lat}"
+                return
+            }
+        }
         carFadeScanAt = pos
         val decks = runCatching { deckOutlines(s) }.onFailure { Log.w(TAG, "Deck fade lookup failed", it) }.getOrNull().orEmpty()
         // The car's own driving surface: the top of the deck it rides on (map/RouteRibbon.liftAt), 0 on the ground.
         val surface = RouteRibbon.liftAt(ribbon.all, trailFixAlong)
-        setCarFaded(CarUnderDeck.under(decks, pos.lon, pos.lat, surface))
+        val containing = decks.filter { it.contains(pos.lon, pos.lat) }
+        val under = CarUnderDeck.under(decks, pos.lon, pos.lat, surface)
+        setCarFaded(under)
+        lastFadeDebug = "scan decks=${decks.size} contain=${containing.size} maxTop=${"%.1f".format(containing.maxOfOrNull { it.topM } ?: 0.0)} surf=${"%.1f".format(surface)} under=$under faded=$carFaded at=${pos.lon},${pos.lat}"
     }
 
     private fun setCarFaded(faded: Boolean) {
@@ -1398,6 +1407,12 @@ class MapController(
 
     companion object {
         private const val TAG = "OrbitMap"
+
+        /** Test-only: the last [updateCarFade] decision (inputs + result), so an e2e can tell why the car did or didn't dim. */
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        @JvmStatic
+        var lastFadeDebug: String? = null
 
         /** The car rides at most this share of the map's height up a deck (a very tall deck close up). */
         private const val MAX_LIFT_SHARE = 0.15
