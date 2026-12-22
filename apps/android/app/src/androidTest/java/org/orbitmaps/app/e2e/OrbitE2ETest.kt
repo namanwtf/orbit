@@ -343,6 +343,11 @@ class OrbitE2ETest {
             checkThemeApplied(night = true, "navigating_night", searchBar = false)
             screenshot("navigating-night", "Navigating, night theme, simulated at 1×")
             checkGreyAtCar("navigating_night")
+            // The day checks read the street names round the car. The trip's first kilometre has too few of them
+            // (water, house numbers), so they wait until the car is well into the city, still at 1×.
+            val drive = viewModel()
+            Device.waitFor(600_000, 500) { drive.nav.value.hud?.remainingM?.let { it <= DAY_CHECKS_AT_M } == true }
+            report.metric("day_checks_at_remaining_m", drive.nav.value.hud?.remainingM?.toInt())
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             val switchedToDay = SystemClock.elapsedRealtime()
             // The app: its map style is the day style within the usual 19 s (read from MapLibre, not the screen).
@@ -366,7 +371,6 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
-            val drive = viewModel()
             report.metric("sim_speed_up_at_remaining_m", drive.nav.value.hud?.remainingM?.toInt())
             var speed = 1
             while (speed < args.simSpeed) {
@@ -706,5 +710,12 @@ class OrbitE2ETest {
          * times the slowest seen, so only a read that really got slower (or never finishes) fails.
          */
         const val SEARCH_INDEX_READ_LIMIT_MS = 60_000L
+
+        /**
+         * The drive's day theme and label checks start once this much of the 5.6 km trip is left: about
+         * 1.7 km in, among named streets, with room for the checks to take 4 minutes at 1× (10 m/s) and
+         * still leave the car over 1 km out, where the parking checks begin.
+         */
+        const val DAY_CHECKS_AT_M = 3_900.0
     }
 }
