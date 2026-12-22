@@ -152,6 +152,13 @@ update is a rebuild of the same data and when it was built, instead of
 showing the installed data date as "newer". Regions merged from an older
 manifest keep theirs, or have none; apps accept manifests without it.
 
+"deck_ramp_units" (optional, a positive integer) is the scale a flyover deck's "ramp" tile
+attribute is a share of the full height in, read from the map's "orbit_flyover_decks" metadata
+(flyover_decks.py). It is left out for a map with no decks, and for packs built before the scale was
+recorded. The apps divide a deck's drawn height by this scale; a pack that declares none is read on
+the scale packs used before the field, so every pack renders its ramps at the right height. Ids,
+file names and URLs never depend on it; apps that do not know it ignore it.
+
 "source" (optional) says where the region's OpenStreetMap data came from:
 {"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
 extract URL(s) downloaded], "clip": "none" (the extract is the region) |
@@ -293,6 +300,34 @@ RELEASE_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download
 CONTENT_TAG_LEN = 12
 
 
+def map_deck_ramp_units(path):
+    """The deck ramp-unit scale a map's flyover tiles were built on: "ramp_units" of the
+    "orbit_flyover_decks" object in the map's PMTiles metadata (flyover_decks.py). None when the map
+    has no decks or records no scale — a pack built before the scale was recorded, whose ramps the
+    apps read on the scale of their day (a pack-correctness default in the apps, not here). Best-effort:
+    a read error warns to stderr and returns None, so it never fails the build (the map's bytes, sha256
+    and PMTiles format are checked by "validate --files-dir"/"assets --verify")."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import slim_tiles
+        with open(path, "rb") as f:
+            h = slim_tiles.read_header(f)
+            if not h["meta_len"]:
+                return None
+            f.seek(h["meta_off"])
+            meta = json.loads(slim_tiles.decompress(f.read(h["meta_len"]), h["internal_comp"]) or b"{}")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"warning: could not read deck metadata from {path}: {e}", file=sys.stderr)
+        return None
+    decks = meta.get("orbit_flyover_decks")
+    units = decks.get("ramp_units") if isinstance(decks, dict) else None
+    if isinstance(units, bool) or not isinstance(units, int) or not (1 <= units <= 10000):
+        return None
+    return units
+
+
 def content_name(name, sha):
     """The release asset name a file (or gzip copy) named `name` with sha256
     `sha` is published under: its name with "-" and the first 12 hex digits of
@@ -394,6 +429,9 @@ def cmd_entry(a):
             carried.append(kind)
             print(f"{a.id}: {kind} kept as published: {f['name']}, {f['bytes']} B, sha256 {f['sha256'][:12]}…",
                   file=sys.stderr)
+    # The map's recorded deck ramp-unit scale, so the apps read this pack's flyover ramps at the scale
+    # its tiles were built on (absent → the apps' older-pack default). Read from the built map on disk.
+    deck_ramp_units = map_deck_ramp_units(os.path.join(a.packs_dir, files["map"]["name"]))
     path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
     countries = a.countries.split() if a.countries else []
     source = None
@@ -414,6 +452,7 @@ def cmd_entry(a):
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
         "built_at": a.built_at or utc_now(),
+        **({"deck_ramp_units": deck_ramp_units} if deck_ramp_units else {}),
         "files": files,
         **({"carried_over": carried} if carried else {}),
     }
@@ -830,6 +869,11 @@ def check_region(r):
             errors.append(p + f"center {c} outside bbox")
     if not isinstance(r.get("version"), str) or not VERSION_RE.match(r["version"]):
         errors.append(p + "version must be YYYYMMDD")
+    # Optional: the deck ramp-unit scale of the region's flyover tiles; absent on packs built before it.
+    if "deck_ramp_units" in r:
+        dru = r["deck_ramp_units"]
+        if isinstance(dru, bool) or not isinstance(dru, int) or not (1 <= dru <= 10000):
+            errors.append(p + f"deck_ramp_units must be a positive integer (got {r['deck_ramp_units']!r})")
     # Optional: entries written before the field have none.
     if "built_at" in r and not (isinstance(r["built_at"], str) and BUILT_AT_RE.match(r["built_at"])
                                 and valid_time(r["built_at"])):

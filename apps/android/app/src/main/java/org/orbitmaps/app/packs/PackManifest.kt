@@ -38,6 +38,10 @@ import org.json.JSONObject
  * working; the app no longer offers it for download and offers its parts
  * instead ([Supersession]). Absent, empty or malformed: a normal region.
  *
+ * "deck_ramp_units" (optional) is the scale a flyover deck's "ramp" tile attribute is a share of
+ * the full height in (see [RegionPack.deckRampUnits]). Manifests from before the field have none,
+ * and the map reads those packs' ramps at the scale they were authored on then.
+ *
  * "built_at" (optional) is when the region's files were built, ISO 8601 in UTC
  * ("2026-12-06T09:14:00Z"). "version" is the date of the OpenStreetMap data,
  * and a region rebuilt from the same data (new search places, say) keeps it;
@@ -268,6 +272,14 @@ data class RegionPack(
      * manifests and installs. See [fillsBox].
      */
     val clip: String? = null,
+    /**
+     * The region's deck ramp-unit scale ("deck_ramp_units"): the units a flyover deck's `ramp` tile
+     * attribute is a share of the full height in. Null when the manifest declares none — every pack
+     * published before the field, whose ramps are on the twentieths scale; the map reads those at
+     * [org.orbitmaps.app.map.DeckHeight.V4_RAMP_UNITS] ([org.orbitmaps.app.map.DeckHeight.rampUnits]).
+     * A pack built now declares it (the hundredths scale), so its ramps render at the right height.
+     */
+    val deckRampUnits: Int? = null,
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -330,6 +342,7 @@ data class RegionPack(
             .also { o -> if (supersededBy.isNotEmpty()) o.put("superseded_by", JSONArray(supersededBy)) }
             .also { o -> if (builtAt != null) o.put("built_at", builtAt) }
             .also { o -> if (clip != null) o.put("source", JSONObject().put("clip", clip)) }
+            .also { o -> if (deckRampUnits != null) o.put("deck_ramp_units", deckRampUnits) }
     }
 
     companion object {
@@ -368,6 +381,17 @@ data class RegionPack(
         fun parseBuilt(raw: Any?): String? = (raw as? String)?.trim()
             ?.takeIf { it.length <= 40 && it.matches(BUILT) && PackDate.format(it.take(10).replace("-", "")) != null }
 
+        /**
+         * The manifest's "deck_ramp_units": a positive whole number in a sane range (the authored
+         * hundredths scale is 100). Missing, zero, negative, out of range or not a number gives null,
+         * never an error, so one bad field from a newer builder does not hide the region; the map then
+         * reads the pack's ramps at [org.orbitmaps.app.map.DeckHeight.V4_RAMP_UNITS].
+         */
+        fun parseRampUnits(raw: Any?): Int? = when (raw) {
+            is Number -> raw.toInt().takeIf { it.toDouble() == raw.toDouble() && it in 1..10_000 }
+            else -> null
+        }
+
         /** The non-blank strings of a JSON array; anything else gives an empty list. */
         private fun strings(raw: Any?): List<String> = (raw as? JSONArray)?.let { a ->
             (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
@@ -396,6 +420,7 @@ data class RegionPack(
                 supersededBy = parseSupersededBy(o.opt("superseded_by"), o.getString("id")),
                 builtAt = parseBuilt(o.opt("built_at")),
                 clip = parseSlug(o.optJSONObject("source")?.opt("clip")),
+                deckRampUnits = parseRampUnits(o.opt("deck_ramp_units")),
             )
         }
     }

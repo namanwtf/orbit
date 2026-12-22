@@ -749,8 +749,8 @@ def add(src, bridges, dst, min_length=MIN_LENGTH_M, level=9, log=print):
                    "minzoom": z, "maxzoom": z})
     layers.append({"id": PILLAR_LAYER, "fields": {"class": "String", "level": "Number"}, "minzoom": z, "maxzoom": z})
     meta["vector_layers"] = layers
-    meta["orbit_flyover_decks"] = {"version": VERSION, "ways": counts["ways"], "pieces": counts["pieces"],
-                                   "tiles": len(tiles), "left_out_short": counts["short"],
+    meta["orbit_flyover_decks"] = {"version": VERSION, "ramp_units": RAMP_UNITS, "ways": counts["ways"],
+                                   "pieces": counts["pieces"], "tiles": len(tiles), "left_out_short": counts["short"],
                                    "min_length_m": min_length, "pillars": counts["pillars"],
                                    "pillar_tiles": len(posts), "pillar_spacing_m": PILLAR_SPACING_M,
                                    "pillar_min_bridge_m": PILLAR_MIN_BRIDGE_M}

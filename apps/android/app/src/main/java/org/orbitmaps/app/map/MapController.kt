@@ -938,12 +938,16 @@ class MapController(
     private fun deckOutlines(s: Style): List<RouteRibbon.Deck> {
         val layer = s.getLayerAs<FillExtrusionLayer>(Buildings.DECK) ?: return emptyList()
         val source = s.getSourceAs<VectorSource>(layer.sourceId) ?: return emptyList()
+        // The deck layer draws only from the primary source; read its ramp share at that pack's scale,
+        // the same scale the layer is drawn at ([DeckHeight.applyRampUnits]), so the ribbon and the
+        // follow car sit on the deck's top. An older pack that declares none reads at V4_RAMP_UNITS.
+        val scale = DeckHeight.rampUnits(applied?.stack?.primary?.deckRampUnits)
         val out = ArrayList<RouteRibbon.Deck>()
         for (f in source.querySourceFeatures(arrayOf(layer.sourceLayer), null)) {
             val cls = if (f.hasProperty("class")) runCatching { f.getStringProperty("class") }.getOrNull() else null
             val level = if (f.hasProperty("level")) runCatching { f.getNumberProperty("level").toInt() }.getOrDefault(1) else 1
-            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(DeckHeight.RAMP_UNITS) else DeckHeight.RAMP_UNITS
-            val top = DeckHeight.topM(cls, level, ramp)
+            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(scale) else scale
+            val top = DeckHeight.topM(cls, level, ramp, scale)
             val key = "$cls/$level"
             val polygons = when (val g = f.geometry()) {
                 is Polygon -> listOf(g.coordinates())
