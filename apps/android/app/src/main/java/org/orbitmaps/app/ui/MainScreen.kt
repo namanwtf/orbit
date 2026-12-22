@@ -527,6 +527,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // A free drive works the same way, with the car (never the arrow) when looking around.
             if (FollowHandover.focalCar(following, followSettled.value)) freeLookHold = null
             c.setPuck(mapPuck(), keepOut(c))
+            // The follow car is a Compose overlay over the 3D map (below), not the map-puck layer, so a
+            // deck can never occlude it: feed the car's road position so it dims under an overhead deck
+            // (map/CarUnderDeck). Null when the map puck shows the car instead, so the map-puck fade owns
+            // the decision. Covers a free drive's focal car too.
+            c.setFollowCar(
+                if (FollowHandover.focalCar(following, followSettled.value) && ((nav.active && !nav.arrived) || drive.active))
+                    (if (nav.active) nav.hud?.position else drive.shown?.position)
+                else null,
+            )
         }
         // Following again (Re-center, the overview over, a drive starting): the map car marks the position
         // until a frame the map drew has the camera's focal point on it, or a few seconds at most
@@ -799,7 +808,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.
                     val look = PuckLook.of(nav.hud, lost = !nav.simulating && (nav.gpsLost || nav.locationOff))
-                    val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
+                    // Under an overhead deck the car does not drive on (map/CarUnderDeck): the overlay draws
+                    // over the 3D map, so it is faded to read as beneath the bridge instead of on top of it.
+                    // Combined with the lost/estimated dim so neither state is lost — the car stays dimmed
+                    // under a bridge even if a fix drops.
+                    val underDeck by remember(c) { c?.carUnderDeck ?: kotlinx.coroutines.flow.MutableStateFlow(false) }.collectAsStateWithLifecycle()
+                    val alpha = minOf(
+                        if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f,
+                        if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f,
+                    )
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
                     // A soft contact shadow under the puck, drawn first so it lies behind the
                     // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.

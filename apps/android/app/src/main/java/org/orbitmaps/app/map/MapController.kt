@@ -9,6 +9,9 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -168,10 +171,25 @@ class MapController(
     /** The car's progress at the last fix ([trailFix]), NaN before one. */
     private var trailFixAlong = Double.NaN
 
-    /** The follow car is dimmed now because it is under an overhead deck ([updateCarFade], map/CarUnderDeck). */
+    /** The on-map puck car's layer is dimmed now because it is under an overhead deck ([updateCarFade], map/CarUnderDeck). */
     private var carFaded = false
 
-    /** Where the under-deck scan last ran, so it reruns only once the car has moved ([CAR_FADE_RESCAN_M]); null before any. */
+    /**
+     * The visible car is under an overhead deck it is not driving on, so its marker should read as
+     * beneath the bridge. While the follow camera tracks, the car is a Compose overlay drawn over the
+     * 3D map (ui/MainScreen), not the map-puck layer, so it can never be occluded by a deck: the
+     * overlay observes this and dims itself ([setFollowCar], map/CarUnderDeck). False with the 3D
+     * buildings off or off every overhead deck.
+     */
+    private val _carUnderDeck = MutableStateFlow(false)
+    val carUnderDeck: StateFlow<Boolean> = _carUnderDeck.asStateFlow()
+
+    /**
+     * Where the under-deck scan last ran, so it reruns only once the car has moved ([CAR_FADE_RESCAN_M]);
+     * null before any. One gate shared by the map-puck fade ([updateCarFade]) and the follow-car overlay
+     * ([setFollowCar]): in any one fix only the path that owns the visible car carries a position, so the
+     * gate is advanced by that path alone and the other leaves it be (docs/battery.md).
+     */
     private var carFadeScanAt: LngLat? = null
 
     /** The driven route's bridges and the ribbon found on their decks (map/RouteRibbon), and its line's distances. */
@@ -837,8 +855,10 @@ class MapController(
         if (on == buildings3d) return
         buildings3d = on
         submit(MapGate.BUILDINGS, { if (on) "3d" else "flat" }) { style?.let(::applyBuildings) }
-        // Off: no decks drawn, so the car never reads as beneath one — clear any fade and rescan from the next fix.
-        if (!on) { carFadeScanAt = null; setCarFaded(false) } else lastPuck?.let(::updateCarFade)
+        // Off: no decks drawn, so the car never reads as beneath one — clear any fade and the overlay
+        // state, and rescan from the next fix. On: re-decide the map-puck car now; the follow overlay
+        // follows from the next fix's setFollowCar.
+        if (!on) { carFadeScanAt = null; setCarFaded(false); setCarUnderDeck(false) } else lastPuck?.let(::updateCarFade)
     }
 
     /**
@@ -1153,25 +1173,51 @@ class MapController(
     }
 
     /**
-     * Dim the follow car while it passes under a flyover deck it is not driving on, so the bridge
-     * reads as overhead (map/CarUnderDeck). Only a car puck with the 3D buildings on; the scan (the
-     * decks loaded now, then a point-in-polygon per deck above the car) runs only once the car has
-     * moved [CAR_FADE_RESCAN_M] or more since the last one, never per frame (docs/battery.md). With
-     * the 3D buildings off, no car, or off every overhead deck, the car is fully opaque as before.
+     * Dim the on-map puck car while it passes under a flyover deck it is not driving on, so the bridge
+     * reads as overhead (map/CarUnderDeck): the panned-away or browsing car, drawn as the map-puck layer.
+     * Only a car puck with the 3D buildings on; it shares the throttled scan with the follow-car overlay
+     * ([underDeckAt], [setFollowCar]). No car to show here leaves the shared gate alone (the follow path
+     * may own it this fix) and only clears this layer's fade.
      */
     private fun updateCarFade(puck: MapPuck?) {
-        val s = style
-        if (s == null || puck == null || !puck.car || !buildings3d) {
-            carFadeScanAt = null
+        if (style == null || puck == null || !puck.car || !buildings3d) {
             setCarFaded(false)
-            lastFadeDebug = "skip style=${s != null} puck=${puck != null} car=${puck?.car} b3d=$buildings3d"
             return
         }
-        val pos = puck.position
+        underDeckAt(puck.position)?.let(::setCarFaded)
+    }
+
+    /**
+     * The following car's position each fix (ui/MainScreen), null while the map puck shows the car or the
+     * follow car is not drawn. While the follow camera tracks, the visible car is a Compose overlay over
+     * the 3D map, not the map-puck layer, so it can never be occluded by a deck: the overlay watches
+     * [carUnderDeck] and dims itself. Shares the one throttled scan with the map-puck fade ([underDeckAt]):
+     * never per frame, only once the car has moved [CAR_FADE_RESCAN_M] since the last scan (docs/battery.md).
+     * An explicit null (no follow car, or the 3D buildings off) clears the state; it leaves the shared gate
+     * untouched so the map-puck path keeps its movement throttle, and the UI combines this with the
+     * GPS-lost dim so the car stays dimmed under a bridge even if a fix drops.
+     */
+    fun setFollowCar(pos: LngLat?) {
+        if (pos == null || !buildings3d || style == null) {
+            setCarUnderDeck(false)
+            return
+        }
+        underDeckAt(pos)?.let(::setCarUnderDeck)
+    }
+
+    /**
+     * Whether the car at [pos] is under an overhead deck it is not driving on, or null when the scan is
+     * throttled (the car has not moved [CAR_FADE_RESCAN_M] since the last one) and the caller should keep
+     * its last decision. The one scan both the map-puck fade and the follow overlay share: the decks loaded
+     * now ([deckOutlines]), the car's own driving surface ([RouteRibbon.liftAt], 0 on the ground) and a
+     * point-in-polygon per deck above it ([CarUnderDeck.under]). Advances the shared gate only when it scans.
+     */
+    private fun underDeckAt(pos: LngLat): Boolean? {
+        val s = style ?: return null
         carFadeScanAt?.let {
             if (haversine(it, pos) < CAR_FADE_RESCAN_M) {
-                lastFadeDebug = "throttled moved=${haversine(it, pos).toInt()}m<${CAR_FADE_RESCAN_M.toInt()} faded=$carFaded at=${pos.lon},${pos.lat}"
-                return
+                lastFadeDebug = "throttled moved=${haversine(it, pos).toInt()}m<${CAR_FADE_RESCAN_M.toInt()} faded=$carFaded under=${_carUnderDeck.value} at=${pos.lon},${pos.lat}"
+                return null
             }
         }
         carFadeScanAt = pos
@@ -1180,14 +1226,20 @@ class MapController(
         val surface = RouteRibbon.liftAt(ribbon.all, trailFixAlong)
         val containing = decks.filter { it.contains(pos.lon, pos.lat) }
         val under = CarUnderDeck.under(decks, pos.lon, pos.lat, surface)
-        setCarFaded(under)
-        lastFadeDebug = "scan decks=${decks.size} contain=${containing.size} maxTop=${"%.1f".format(containing.maxOfOrNull { it.topM } ?: 0.0)} surf=${"%.1f".format(surface)} under=$under faded=$carFaded at=${pos.lon},${pos.lat}"
+        lastFadeDebug = "scan decks=${decks.size} contain=${containing.size} maxTop=${"%.1f".format(containing.maxOfOrNull { it.topM } ?: 0.0)} surf=${"%.1f".format(surface)} under=$under at=${pos.lon},${pos.lat}"
+        return under
     }
 
     private fun setCarFaded(faded: Boolean) {
         if (faded == carFaded) return
         carFaded = faded
         submit(MapGate.PUCK_FADE, { if (faded) "under deck" else "clear" }) { style?.let(::applyCarFade) }
+    }
+
+    /** The follow-car overlay's under-deck state (map/CarUnderDeck); also mirrored for the e2e ([lastUnderDeck]). */
+    private fun setCarUnderDeck(under: Boolean) {
+        lastUnderDeck = under
+        _carUnderDeck.value = under
     }
 
     /** The car layers' icon opacity for whether the car is under an overhead deck ([carFaded]); re-asserted on a style load. */
@@ -1408,11 +1460,17 @@ class MapController(
     companion object {
         private const val TAG = "OrbitMap"
 
-        /** Test-only: the last [updateCarFade] decision (inputs + result), so an e2e can tell why the car did or didn't dim. */
+        /** Test-only: the last under-deck scan ([underDeckAt]) decision (inputs + result), so an e2e can tell why the car did or didn't dim. */
         @Volatile
         @androidx.annotation.VisibleForTesting
         @JvmStatic
         var lastFadeDebug: String? = null
+
+        /** Test-only: the follow-car overlay's under-deck state now ([setCarUnderDeck]), the live signal an e2e asserts. */
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        @JvmStatic
+        var lastUnderDeck: Boolean = false
 
         /** The car rides at most this share of the map's height up a deck (a very tall deck close up). */
         private const val MAX_LIFT_SHARE = 0.15

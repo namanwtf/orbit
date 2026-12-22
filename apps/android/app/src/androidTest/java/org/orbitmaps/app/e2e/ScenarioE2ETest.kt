@@ -1330,7 +1330,10 @@ class ScenarioE2ETest {
                 ?.also { report.metric("flyover_bridge", "${it.start.toInt()}-${it.end.toInt()} m of ${over.lineLength.toInt()} m") }
                 ?: throw StepFailed("no bridge of ${Decks3d.MIN_BRIDGE_M.toInt()} m or more on the route: " + over.levels.joinToString { "${it.level} ${it.start.toInt()}-${it.end.toInt()}${if (it.bridge) " bridge" else ""}" })
         }
-        underDeck(over, "street", "the street under Piet Heinkade's bridge", Decks3d.UNDER_STREET, bridge.start)
+        // The street under-point sits to the side of the deck (not within its polygon), so the car there
+        // is not under an overhead deck: it must not dim. The tunnel under-point is within the full-height
+        // deck, so the car there must read as beneath it.
+        underDeck(over, "street", "the street by Piet Heinkade's bridge", Decks3d.UNDER_STREET, expectUnder = false, before = bridge.start)
         report.step("over the flyover") {
             holdAt(over, (bridge.start + bridge.end) / 2)
             beforeAfter("flyover", "Driving over Piet Heinkade's bridge, the car held mid-deck", " (the car's lift is this build's)") { t ->
@@ -1344,17 +1347,19 @@ class ScenarioE2ETest {
         report.step("to the underpass drive's start") { gps!!.follow(listOf(TestFix(Decks3d.UNDER_FROM, 45.0, 0.0))) }
         openLink()
         val under = startGuidance(Decks3d.UNDER_FROM)
-        underDeck(under, "tunnel", "the IJ-tunnel under Piet Heinkade's bridge", Decks3d.UNDER_TUNNEL)
+        underDeck(under, "tunnel", "the IJ-tunnel under Piet Heinkade's bridge", Decks3d.UNDER_TUNNEL, expectUnder = true)
         endNavigation()
     }
 
     /**
      * The car held [Decks3d.BEFORE_DECK_M] before where [route] passes under a deck at [p] (within
      * its first [before] metres), and the before/after pictures there as `under-[name]`; then the
-     * car held directly under the deck, where the follow car's icon must dim (map/CarUnderDeck): the
-     * live car layer's icon opacity is read back and checked to be dimmed, with a picture of it.
+     * car held directly under the point, where the follow car must ([expectUnder]) or must not read
+     * as beneath an overhead deck (map/CarUnderDeck). The follow car is a Compose overlay over the 3D
+     * map, not a map layer, so a deck can never occlude it: the controller's under-deck decision
+     * (MapController.lastUnderDeck) is the signal, read back and checked, with a picture of the car.
      */
-    private fun underDeck(route: org.orbitmaps.app.nav.RouteInfo, name: String, what: String, p: LngLat, before: Double = Double.POSITIVE_INFINITY) = report.step("under: $what") {
+    private fun underDeck(route: org.orbitmaps.app.nav.RouteInfo, name: String, what: String, p: LngLat, expectUnder: Boolean, before: Double = Double.POSITIVE_INFINITY) = report.step("under: $what") {
         val (at, off) = Decks3d.along(route.line, route.cum, p, before)
         if (off > 40) throw StepFailed("the route does not pass $what (${off.toInt()} m from it)")
         val level = route.levels.firstOrNull { at >= it.start && at <= it.end }
@@ -1367,29 +1372,24 @@ class ScenarioE2ETest {
             val plain = onMap { f -> f.map?.let(Decks3d::tunnelContinuous) }
             report.check("ui", "$what by $t: the route in a tunnel is one continuous line", plain != false, plain ?: "no tunnel layer", "no dashes")
         }
-        // Now drive the car right under the deck and prove it dims (feature in map/CarUnderDeck): the car
-        // icon draws over everything, so under an overhead deck it is faded to read as beneath the bridge.
-        // The 3D buildings are on (the deck is drawn above, checked just above) and guidance shows the car
-        // puck, so the under-deck fade (applied off the puck update through MapGate.PUCK_FADE) can take.
+        // Now drive the car right under the point and read the follow car's under-deck decision
+        // (feature in map/CarUnderDeck). The follow car is a Compose overlay over the 3D map, not the
+        // map-puck layer, so a deck can never occlude it: the controller decides whether the car is
+        // beneath an overhead deck and the overlay fades itself, so that decision is the signal.
         holdAt(route, at)
-        // The fade is asserted on the live car layer's icon opacity. holdAt already waits for the map to
-        // come to rest, which drains the fade's gate submission; settle once more so the layer read reflects
-        // the car's final position under the deck. The read is null-safe so a missing layer fails the check
-        // with a clear value instead of crashing.
-        s.settle()
-        val carOpacity: Float? = onMap { f ->
-            runCatching {
-                (f.map?.style?.getLayer(org.orbitmaps.app.map.OrbitStyle.PUCK_CAR_LAYER) as? org.maplibre.android.style.layers.SymbolLayer)?.iconOpacity?.value
-            }.getOrNull()
-        }
-        report.metric("under_${name}_car_opacity", carOpacity)
+        // holdAt waits for the map to come to rest; the decision is set from the per-fix effect
+        // (MainScreen.setFollowCar) once the car reaches its held position, so give it a moment to
+        // settle on the expected value, then read it back.
+        val under = Device.waitFor(8_000, 250) { org.orbitmaps.app.map.MapController.lastUnderDeck == expectUnder }
+        report.metric("under_${name}_state", org.orbitmaps.app.map.MapController.lastUnderDeck)
         report.metric("under_${name}_fade_dbg", org.orbitmaps.app.map.MapController.lastFadeDebug ?: "never-called")
         report.check(
             "ui",
-            "$what: the car dims under the deck above it",
-            carOpacity != null && carOpacity < 0.95f,
-            carOpacity?.toString() ?: "no car layer",
-            "< 0.95 (dimmed under the deck)",
+            if (expectUnder) "$what: the follow car dims under the deck above it"
+            else "$what: the follow car is not dimmed (not under a deck)",
+            under,
+            org.orbitmaps.app.map.MapController.lastUnderDeck.toString(),
+            expectUnder.toString(),
         )
         // ---- Diagnostic (metrics only; the check above is the signal and is left untouched) ----
         // Replicate the app's detection from the LIVE map to tell a positioning miss (the car is not
@@ -1487,7 +1487,11 @@ class ScenarioE2ETest {
             }
             report.metric("under_${name}_nearest_deck_m", if (nearest.isFinite()) nearest.toInt() else -1)
         }
-        s.screenshot("under-$name-beneath", "The car directly under $what, dimmed so the bridge reads as overhead")
+        s.screenshot(
+            "under-$name-beneath",
+            if (expectUnder) "The car directly under $what, dimmed so the bridge reads as overhead"
+            else "The car at $what, beside the deck (not under it), at full strength",
+        )
     }
 
     /** A browse-map view of the 3D scenario: [show] places the camera and, given "day" or "night", checks the map. */
