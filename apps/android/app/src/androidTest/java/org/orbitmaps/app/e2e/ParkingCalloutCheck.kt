@@ -16,12 +16,12 @@ import kotlin.math.abs
 /**
  * The car parks near the destination on the final approach of the simulated drive, as a person sees
  * them: a suggestion on the way like the others (ui/OnTheWay), in the callout bottom-left above the
- * trip bar (not a card under the turn card). The drive is slowed to 1× before the approach
- * ([guardApproach], from the drive's start; [run] then sets the trip bar's button to 1× too), so every
- * part runs before the car arrives: the callout ("parking-callout"); its "+N" opening the full list
- * in its own panel over the map (the sheet with Continue, never in the callout slot) with at least
- * two car parks seen whole ("parking-sheet"); and Close folding it back into the callout; then a tap
- * on the car park opening the add-a-stop choice, closed with Cancel so the trip goes on unchanged.
+ * trip bar (not a card under the turn card). [run] slows the drive to 1× on the trip bar's button
+ * before the approach, so every part runs before the car arrives: the callout ("parking-callout");
+ * its "+N" opening the full list in its own panel over the map (the sheet with Continue, never in the
+ * callout slot) with at least two car parks seen whole ("parking-sheet"); and Close folding it back
+ * into the callout; then a tap on the car park opening the add-a-stop choice, closed with Cancel so
+ * the trip goes on unchanged.
  *
  * The route and its map data are fixed (the test region, the destination's car parks): a callout
  * that never shows, a car that arrives first, or fewer than two car parks fail the run.
@@ -48,8 +48,10 @@ object ParkingCalloutCheck {
     /**
      * Waits (at most [timeoutMs]) until the car is [SLOW_AT_M] from the destination ([remainingM]), slows
      * the drive to 1×, then checks the callout, its list and its choice; [shot] takes the two frames.
+     * [simWarp] is the speed the drive really runs at. Call it with nothing slow left to do before the
+     * approach: the car must not pass [SLOW_AT_M] unwatched.
      */
-    fun run(report: E2eReport, timeoutMs: Long, remainingM: () -> Double?, shot: (name: String, caption: String) -> Unit) {
+    fun run(report: E2eReport, timeoutMs: Long, remainingM: () -> Double?, simWarp: () -> Int, shot: (name: String, caption: String) -> Unit) {
         val ui = Device.ui
         fun arrived() = ui.findObject(By.text(ARRIVED)) != null
         fun failArrived(what: String) = report.check("ui", "parking checks done before the arrival", false, "arrived before $what", "every parking check before the arrival")
@@ -57,8 +59,8 @@ object ParkingCalloutCheck {
         Device.waitFor(timeoutMs, 250) { arrived() || (remainingM()?.let { it <= SLOW_AT_M } == true) }
         report.metric("parking_slow_at_remaining_m", remainingM()?.toInt())
         if (arrived()) return failArrived("the drive was slowed for the final approach")
-        val slowed = slowToOne()
-        report.check("app", "drive slowed to 1× for the final approach", slowed, if (slowed) "1×" else "not slowed", "1×", "the trip bar's simulation speed button")
+        val slowed = slowToOne(simWarp)
+        report.check("app", "drive slowed to 1× for the final approach", slowed, if (slowed) "1×" else "not slowed (the drive at ${simWarp()}×)", "1×", "the trip bar's simulation speed button")
 
         var found: Rect? = null
         Device.waitFor(APPROACH_MS, 250) {
@@ -134,25 +136,6 @@ object ParkingCalloutCheck {
         }
     }
 
-    /**
-     * From the start of the drive: once the car is [SLOW_AT_M] from the destination ([remainingM]), the
-     * drive goes to 1× ([slow], the view model's own speed) at once, whatever check the test is on then,
-     * so the car cannot reach the destination before [run]. Ends when [done] (arrived, guidance off).
-     */
-    fun guardApproach(remainingM: () -> Double?, done: () -> Boolean, slow: () -> Unit): Thread = Thread {
-        while (!done()) {
-            if (remainingM()?.let { it <= SLOW_AT_M } == true) {
-                slow()
-                return@Thread
-            }
-            Thread.sleep(250)
-        }
-    }.apply {
-        isDaemon = true
-        name = "parking-approach"
-        start()
-    }
-
     /** At most this many taps on "+N", each after the last one missed it ([MoreTap.missed]). */
     private const val MORE_TAPS = 3
 
@@ -193,7 +176,6 @@ object ParkingCalloutCheck {
         return Opened(null, taps)
     }
 
-    /** Taps the trip bar's simulation speed button until it says 1× (4× → 1×, 2× → 4× → 1×). */
     /**
      * The car parks on screen whole (each row is at least a 48 dp button; one shown less than 40 dp tall
      * is cut off), counted once each by their words: behind the sheet the callout's own car park is
@@ -208,16 +190,23 @@ object ParkingCalloutCheck {
         }.getOrDefault(0)
     }
 
-    private fun slowToOne(): Boolean {
-        val one = "Simulation speed 1 times"
+    /**
+     * Taps the trip bar's simulation speed button until the drive runs at 1× (4× → 1×, 2× → 4× → 1×),
+     * and waits for the button to say so. Whether to tap again is decided by the drive's own speed
+     * ([simWarp]): the button's words can lag a tap behind, and a tap made on stale words would take
+     * a drive already at 1× up to 2× again.
+     */
+    private fun slowToOne(simWarp: () -> Int): Boolean {
+        val button = By.descStartsWith("Simulation speed")
         repeat(3) {
-            val desc = read(By.descStartsWith("Simulation speed"), 5_000) { it.contentDescription } ?: return false
-            if (desc == one) return true
-            val at = read(By.descStartsWith("Simulation speed"), 1_000) { it.visibleCenter } ?: return false
-            Device.ui.click(at.x, at.y)
-            Device.waitFor(3_000, 250) { read(By.descStartsWith("Simulation speed"), 0) { it.contentDescription } != desc }
+            val before = simWarp()
+            if (before != 1) {
+                val at = read(button, 5_000) { it.visibleCenter } ?: return false
+                Device.ui.click(at.x, at.y)
+                Device.waitFor(10_000, 250) { simWarp() != before }
+            }
         }
-        return read(By.descStartsWith("Simulation speed"), 1_000) { it.contentDescription } == one
+        return simWarp() == 1 && Device.waitFor(10_000, 250) { read(button, 0) { it.contentDescription } == "Simulation speed 1 times" }
     }
 
     /** Finds [selector] within [timeoutMs] and reads it at once; null if not found (or stale every time). */
