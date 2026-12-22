@@ -22,8 +22,13 @@ package org.orbitmaps.app.map
  * Pure Kotlin, unit-tested (CarUnderDeckTest).
  */
 object CarUnderDeck {
-    /** The car's icon opacity while it is under an overhead deck (tune here); full otherwise. */
-    const val UNDER_OPACITY = 0.4f
+    /**
+     * The car's icon opacity while it is under an overhead deck (tune here); full otherwise. Kept
+     * see-through enough that the bridge clearly reads as overhead, but not so faint the car is lost
+     * at a glance while driving. The whole position marker (car, its contact shadow and the compass
+     * ring) fades together to this, so it reads as one marker gone beneath the deck, not a lone ghost.
+     */
+    const val UNDER_OPACITY = 0.5f
 
     /** The car's icon opacity when it is not under any overhead deck. */
     const val CLEAR_OPACITY = 1f

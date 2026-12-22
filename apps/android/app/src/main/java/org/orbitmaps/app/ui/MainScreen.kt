@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -825,8 +826,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up; ui/CompassRing).
+                    // Under an overhead deck it fades with the car (the same graphicsLayer alpha also carries to
+                    // the ring's side marks), so the whole position marker reads as one thing gone beneath the
+                    // bridge rather than a ghosted car under a full-strength ring.
                     val ringPx = with(density) { COMPASS_RING_DP.dp.roundToPx() }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation.takeIf { look.directional })
+                    val ringAlpha = if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f
+                    CompassRing(
+                        camBearing,
+                        camPitch,
+                        Modifier
+                            .offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }
+                            .graphicsLayer { this.alpha = ringAlpha },
+                        carRotation.takeIf { look.directional },
+                    )
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {
