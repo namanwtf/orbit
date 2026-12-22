@@ -1390,6 +1390,102 @@ class ScenarioE2ETest {
             carOpacity?.toString() ?: "no car layer",
             "< 0.95 (dimmed under the deck)",
         )
+        // ---- Diagnostic (metrics only; the check above is the signal and is left untouched) ----
+        // Replicate the app's detection from the LIVE map to tell a positioning miss (the car is not
+        // inside any deck polygon) from a detection miss (the deck lookup or surface failing). No
+        // production code is added or changed; this only reads the map and reports what it finds.
+        report.metric("under_${name}_offset_m", off.toInt())
+        // The car point the app fades from: the live puck source's car feature (OrbitStyle.PUCK, a
+        // Point whose kind is "car"). Falls back to a tiny local interpolation of the route line by
+        // its cum array to the held distance `at` when the puck feature cannot be read.
+        val puck: LngLat? = onMap { f ->
+            runCatching {
+                val src = f.map?.style?.getSourceAs<org.maplibre.android.style.sources.GeoJsonSource>(org.orbitmaps.app.map.OrbitStyle.PUCK)
+                src?.querySourceFeatures(null)?.firstOrNull { ft ->
+                    ft.geometry() is org.maplibre.geojson.Point &&
+                        ft.hasProperty(org.orbitmaps.app.map.OrbitStyle.PUCK_KIND) &&
+                        ft.getStringProperty(org.orbitmaps.app.map.OrbitStyle.PUCK_KIND) == org.orbitmaps.app.map.OrbitStyle.PUCK_KIND_CAR
+                }?.let { it.geometry() as? org.maplibre.geojson.Point }?.let { LngLat(it.longitude(), it.latitude()) }
+            }.getOrNull()
+        }
+        val carPoint: LngLat = puck ?: run {
+            val line = route.line
+            val cum = route.cum
+            when {
+                line.isEmpty() -> LngLat(Double.NaN, Double.NaN)
+                line.size == 1 || at <= 0.0 -> line.first()
+                at >= (cum.lastOrNull() ?: 0.0) -> line.last()
+                else -> {
+                    var i = 1
+                    while (i < cum.size && cum[i] < at) i++
+                    val a = line[i - 1]
+                    val b = line[i]
+                    val span = cum[i] - cum[i - 1]
+                    val t = if (span > 0) (at - cum[i - 1]) / span else 0.0
+                    LngLat(a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t)
+                }
+            }
+        }
+        report.metric("under_${name}_car_point_src", if (puck != null) "puck" else "route")
+        report.metric("under_${name}_car_lon", carPoint.lon)
+        report.metric("under_${name}_car_lat", carPoint.lat)
+        // Replicate MapController.deckOutlines in the test: the flyover-deck layer, its VectorSource,
+        // its source features parsed into RouteRibbon.Deck polygons, exactly as the app does.
+        val decks: List<org.orbitmaps.app.map.RouteRibbon.Deck>? = onMap { f ->
+            runCatching {
+                val style = f.map?.style ?: return@runCatching null
+                val layer = style.getLayerAs<org.maplibre.android.style.layers.FillExtrusionLayer>(org.orbitmaps.app.map.Buildings.DECK)
+                    ?: return@runCatching null
+                val source = style.getSourceAs<org.maplibre.android.style.sources.VectorSource>(layer.sourceId)
+                    ?: return@runCatching null
+                val out = ArrayList<org.orbitmaps.app.map.RouteRibbon.Deck>()
+                for (ft in source.querySourceFeatures(arrayOf(layer.sourceLayer), null)) {
+                    val cls = if (ft.hasProperty("class")) runCatching { ft.getStringProperty("class") }.getOrNull() else null
+                    val level = if (ft.hasProperty("level")) runCatching { ft.getNumberProperty("level").toInt() }.getOrDefault(1) else 1
+                    val ramp = if (ft.hasProperty("ramp")) runCatching { ft.getNumberProperty("ramp").toInt() }.getOrDefault(org.orbitmaps.app.map.DeckHeight.RAMP_UNITS) else org.orbitmaps.app.map.DeckHeight.RAMP_UNITS
+                    val top = org.orbitmaps.app.map.DeckHeight.topM(cls, level, ramp)
+                    val key = "$cls/$level"
+                    val polygons = when (val g = ft.geometry()) {
+                        is org.maplibre.geojson.Polygon -> listOf(g.coordinates())
+                        is org.maplibre.geojson.MultiPolygon -> g.coordinates()
+                        else -> emptyList()
+                    }
+                    for (rings in polygons) {
+                        val flat = rings.map { r -> DoubleArray(r.size * 2) { k -> if (k % 2 == 0) r[k / 2].longitude() else r[k / 2].latitude() } }
+                        if (flat.isNotEmpty()) out.add(org.orbitmaps.app.map.RouteRibbon.Deck(flat, top, key))
+                    }
+                }
+                out
+            }.getOrNull()
+        }
+        if (decks == null) {
+            // Missing/unreadable deck layer or source: a clear sentinel instead of a crash.
+            report.metric("under_${name}_deck_features", -1)
+            report.metric("under_${name}_decks_containing", -1)
+            report.metric("under_${name}_max_top_over_car", -1)
+            report.metric("under_${name}_nearest_deck_m", -1)
+        } else {
+            report.metric("under_${name}_deck_features", decks.size)
+            val lon = carPoint.lon
+            val lat = carPoint.lat
+            val bad = lon.isNaN() || lat.isNaN()
+            val containing = if (bad) emptyList() else decks.filter { it.contains(lon, lat) }
+            report.metric("under_${name}_decks_containing", containing.size)
+            report.metric("under_${name}_max_top_over_car", containing.maxOfOrNull { it.topM } ?: 0.0)
+            // Nearest deck ring vertex to the car (metres, haversine) to tell "just outside" from "far".
+            var nearest = Double.POSITIVE_INFINITY
+            if (!bad) {
+                for (d in decks) for (r in d.rings) {
+                    var i = 0
+                    while (i + 1 < r.size) {
+                        val dist = haversine(carPoint, LngLat(r[i], r[i + 1]))
+                        if (dist < nearest) nearest = dist
+                        i += 2
+                    }
+                }
+            }
+            report.metric("under_${name}_nearest_deck_m", if (nearest.isFinite()) nearest.toInt() else -1)
+        }
         s.screenshot("under-$name-beneath", "The car directly under $what, dimmed so the bridge reads as overhead")
     }
 
