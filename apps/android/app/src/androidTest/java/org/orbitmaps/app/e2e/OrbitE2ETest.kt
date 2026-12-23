@@ -371,21 +371,28 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
-            report.metric("sim_speed_up_at_remaining_m", drive.nav.value.hud?.remainingM?.toInt())
+            val remainBeforeSpeedUp = drive.nav.value.hud?.remainingM
+            report.metric("sim_speed_up_at_remaining_m", remainBeforeSpeedUp?.toInt())
             var speed = 1
-            while (speed < args.simSpeed) {
-                // Matched by prefix: the accessibility description can lag one tap behind the label.
-                val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
-                if (pill == null) {
-                    // Not fatal: the drive still runs at the current speed (and the view
-                    // tree goes into the report so the layout can be checked).
-                    report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
-                    runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
-                    break
+            // Speed up to cover the dull middle of the trip fast — but only while the 1× checks above have left
+            // enough road ([SPEED_UP_MIN_REMAINING_M], safely clear of the parking approach). On the emulator's
+            // slowest frames those checks can drag the car near the approach already; speeding up then would race
+            // it past the callout before [ParkingCalloutCheck.run] can slow it, so the test stays at 1× instead.
+            if (remainBeforeSpeedUp == null || remainBeforeSpeedUp > SPEED_UP_MIN_REMAINING_M) {
+                while (speed < args.simSpeed) {
+                    // Matched by prefix: the accessibility description can lag one tap behind the label.
+                    val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
+                    if (pill == null) {
+                        // Not fatal: the drive still runs at the current speed (and the view
+                        // tree goes into the report so the layout can be checked).
+                        report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
+                        runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
+                        break
+                    }
+                    pill.click()
+                    speed *= 2
+                    Device.find(By.text("${speed}×"), 5_000)
                 }
-                pill.click()
-                speed *= 2
-                Device.find(By.text("${speed}×"), 5_000)
             }
             report.metric("sim_speed", speed)
             // The final approach: the car parks near the destination as the small callout bottom-left, opened into its list.
@@ -717,5 +724,13 @@ class OrbitE2ETest {
          * still leave the car over 1 km out, where the parking checks begin.
          */
         const val DAY_CHECKS_AT_M = 3_900.0
+
+        /**
+         * The drive speeds up to cover the dull middle only while at least this much of the trip is left — safely
+         * clear of the parking approach ([ParkingCalloutCheck.SLOW_AT_M], ~2 km). On the emulator's slowest frames
+         * the 1× checks can drag the car below this; the test then skips the speed-up and approaches at 1×, with
+         * road to spare, so a slow runner can never race the car past the parking callout.
+         */
+        const val SPEED_UP_MIN_REMAINING_M = 2_600.0
     }
 }

@@ -169,7 +169,14 @@ fun FreeDriveHost(
             val carSizeDp by remember(latBucket) { derivedStateOf { CarScale.spriteDp(cameraZoom.value.toDouble(), latBucket.toDouble()) } }
             val spritePx = with(density) { carSizeDp.dp.roundToPx() }
             // GPS signal lost: the car stays where the last fix put it, greyed, as the navigation's estimated puck.
-            val alpha = if (drive.gpsLost) PuckLook.DIMMED_ALPHA else 1f
+            // Under an overhead deck it is not driving on it is faded too, so the bridge reads as overhead
+            // (map/CarUnderDeck); combined so neither dim is lost. The overlay draws over the 3D map, so a
+            // deck cannot occlude it — MainScreen feeds the car's position to the controller each fix.
+            val underDeck by remember(map) { map?.carUnderDeck ?: kotlinx.coroutines.flow.MutableStateFlow(false) }.collectAsStateWithLifecycle()
+            val alpha = minOf(
+                if (drive.gpsLost) PuckLook.DIMMED_ALPHA else 1f,
+                if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f,
+            )
             val said = if (drive.gpsLost) "Your last known position, GPS signal lost" else "Your position"
             val shadowWpx = with(density) { ContactShadowSize.widthDp(carSizeDp).dp.roundToPx() }
             val shadowHpx = with(density) { ContactShadowSize.heightDp(carSizeDp).dp.roundToPx() }

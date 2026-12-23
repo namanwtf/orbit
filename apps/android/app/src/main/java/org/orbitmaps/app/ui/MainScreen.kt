@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -527,6 +528,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // A free drive works the same way, with the car (never the arrow) when looking around.
             if (FollowHandover.focalCar(following, followSettled.value)) freeLookHold = null
             c.setPuck(mapPuck(), keepOut(c))
+            // The follow car is a Compose overlay over the 3D map (below), not the map-puck layer, so a
+            // deck can never occlude it: feed the car's road position so it dims under an overhead deck
+            // (map/CarUnderDeck). Null when the map puck shows the car instead, so the map-puck fade owns
+            // the decision. Covers a free drive's focal car too.
+            c.setFollowCar(
+                if (FollowHandover.focalCar(following, followSettled.value) && ((nav.active && !nav.arrived) || drive.active))
+                    (if (nav.active) nav.hud?.position else drive.shown?.position)
+                else null,
+            )
         }
         // Following again (Re-center, the overview over, a drive starting): the map car marks the position
         // until a frame the map drew has the camera's focal point on it, or a few seconds at most
@@ -799,7 +809,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.
                     val look = PuckLook.of(nav.hud, lost = !nav.simulating && (nav.gpsLost || nav.locationOff))
-                    val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
+                    // Under an overhead deck the car does not drive on (map/CarUnderDeck): the overlay draws
+                    // over the 3D map, so it is faded to read as beneath the bridge instead of on top of it.
+                    // Combined with the lost/estimated dim so neither state is lost — the car stays dimmed
+                    // under a bridge even if a fix drops.
+                    val underDeck by remember(c) { c?.carUnderDeck ?: kotlinx.coroutines.flow.MutableStateFlow(false) }.collectAsStateWithLifecycle()
+                    val alpha = minOf(
+                        if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f,
+                        if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f,
+                    )
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
                     // A soft contact shadow under the puck, drawn first so it lies behind the
                     // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
@@ -808,8 +826,19 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up; ui/CompassRing).
+                    // Under an overhead deck it fades with the car (the same graphicsLayer alpha also carries to
+                    // the ring's side marks), so the whole position marker reads as one thing gone beneath the
+                    // bridge rather than a ghosted car under a full-strength ring.
                     val ringPx = with(density) { COMPASS_RING_DP.dp.roundToPx() }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation.takeIf { look.directional })
+                    val ringAlpha = if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f
+                    CompassRing(
+                        camBearing,
+                        camPitch,
+                        Modifier
+                            .offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }
+                            .graphicsLayer { this.alpha = ringAlpha },
+                        carRotation.takeIf { look.directional },
+                    )
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {

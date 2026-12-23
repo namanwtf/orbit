@@ -92,6 +92,9 @@ class MapGate {
 
         /** The route's ribbon on a flyover's deck (MapController.applyRibbon). */
         const val RIBBON = "ribbon"
+
+        /** The follow car dimmed while it passes under an overhead flyover deck (MapController, map/CarUnderDeck). */
+        const val PUCK_FADE = "puck-fade"
         fun source(id: String) = "source:$id"
     }
 }
