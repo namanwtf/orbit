@@ -7,20 +7,22 @@ Dates are UTC.
 
 ## Unreleased
 
-### Fixed
-- Elevated flyover ramps no longer show a gap between the ground and the raised road on your installed maps: the app now reads each map's own ramp-height scale, so ramps render at the right height on both existing maps and newer ones. (2026-12-22)
-
-### Changed
-- Your car now dims as it passes beneath a flyover or overpass it isn't driving on, so the bridge clearly reads as overhead instead of the car appearing to sit on top of it. (2026-12-22)
-- 3D buildings, flyover decks and their support pillars now have gently rounded corners instead of hard square edges, so the raised world reads as a soft, modern city rather than a stack of cubes. The rounding is dropped in the flat, battery-saving map mode, where nothing is raised, so it costs nothing there. (2026-12-21)
-- Elevated flyover ramps now climb as smooth inclines in the map data itself, not just the styling: the on- and off-ramps are built from fine one-metre steps at a hundred height levels, so a raised road rises and falls gently into the ground instead of looking like a stack of chunky blocks. The map data is rebuilt to take advantage of this. (2026-12-21)
-
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+
+## 1.1.75 — 2026-12-23
+
+### Fixed
+- Elevated flyover ramps no longer show a gap between the ground and the raised road on your installed maps: the app now reads each map's own ramp-height scale, so ramps render at the right height on both existing maps and newer ones.
+
+### Changed
+- Your car now dims as it passes beneath a flyover or overpass it isn't driving on, so the bridge clearly reads as overhead instead of the car appearing to sit on top of it.
+- 3D buildings, flyover decks and their support pillars now have gently rounded corners instead of hard square edges, so the raised world reads as a soft, modern city rather than a stack of cubes. The rounding is dropped in the flat, battery-saving map mode, where nothing is raised, so it costs nothing there.
+- Elevated flyover ramps now climb as smooth inclines in the map data itself, not just the styling: the on- and off-ramps are built from fine one-metre steps at a hundred height levels, so a raised road rises and falls gently into the ground instead of looking like a stack of chunky blocks. The map data is rebuilt to take advantage of this.
 
 ## 1.1.74 — 2026-12-21
 
