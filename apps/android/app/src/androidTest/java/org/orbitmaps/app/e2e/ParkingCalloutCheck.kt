@@ -35,6 +35,15 @@ object ParkingCalloutCheck {
     /** From there at 1×, the car parks are on screen well within this (city speeds: about 2 minutes). */
     private const val APPROACH_MS = 300_000L
 
+    /**
+     * How long the open list's rows may take to reach the accessibility tree. The panel slides up in
+     * 220 ms, but on a slow emulator Compose can fill its rows into the tree seconds behind the drawn
+     * panel. Polled, not read once: the check waits (stopping early at two car parks, or on arrival)
+     * rather than judging the panel on a tree that has not caught up. Generous so a lagging tree is
+     * never read as an empty panel; it resolves at once when the rows are already there.
+     */
+    private const val PANEL_FILL_MS = 15_000L
+
     /** A car park's own button: its words carry "from the destination"; the card's start with the heading. */
     private val CAR_PARK = By.desc(Pattern.compile("^(?!${Pattern.quote(OnTheWay.PARKING_HEADING)}).*from the destination.*", Pattern.DOTALL))
     private val MORE = By.desc(Pattern.compile("Show \\d+ more suggestions?"))
@@ -96,15 +105,23 @@ object ParkingCalloutCheck {
             val heading = opened.heading
             report.check("ui", "\"+N\" opens the list in its own panel", heading != null, if (heading != null) "open" else "not shown", "\"${OnTheWay.PARKING_HEADING}\" on screen", opened.taps.joinToString("; "))
             if (heading != null) {
-                // A panel of its own over the map, the way the highway ahead's details open: it slides up
-                // (220 ms), so give the rows that long to be seen whole.
-                Device.waitFor(5_000, 250) { wholeCarParks() >= 2 }
+                // A panel of its own over the map, the way the highway ahead's details open. Its rows can
+                // reach the accessibility tree ([PANEL_FILL_MS]) a little after the panel is drawn, so poll
+                // until two car parks are seen whole, keeping the most seen at once, rather than reading the
+                // tree once before it has filled. Stops early at two, or if the car arrives (the panel then
+                // gives way to the arrival screen, which the arrival guards below report).
+                var rows = 0
+                Device.waitFor(PANEL_FILL_MS, 250) {
+                    rows = maxOf(rows, wholeCarParks())
+                    rows >= 2 || arrived()
+                }
+                // The full count for the report (the poll stops at two, but the panel may show more).
+                rows = maxOf(rows, wholeCarParks())
                 val headingBounds = read(LIST_HEADING, 1_000) { it.visibleBounds }
                 // The panel ends with Continue, as the highway ahead's sheet does.
                 val sheet = Device.find(By.text("Continue"), 2_000) != null
                 report.check("ui", "the list opens as its own panel, not in the callout slot", sheet, if (sheet) "panel with Continue" else "no Continue", "the panel with Continue")
                 headingBounds?.let { report.metric("parking_list_heading_bounds", it.toShortString()) }
-                val rows = wholeCarParks()
                 report.metric("parking_list_rows", rows)
                 report.check("ui", "the panel shows the car parks", rows >= 2, rows, "≥ 2 car parks seen whole")
                 shot("parking-sheet", "\"+N\" opened: every suggestion in its own panel, each car park with its tags and distance to the destination, each a tap into the add-a-stop choice")

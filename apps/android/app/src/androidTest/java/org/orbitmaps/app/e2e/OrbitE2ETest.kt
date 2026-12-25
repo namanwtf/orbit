@@ -359,7 +359,7 @@ class OrbitE2ETest {
                 timeoutMs = maxOf(0L, args.navDayThemeLimitMs - (SystemClock.elapsedRealtime() - switchedToDay)))
             report.metric("theme_navigating_day_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
             report.metric("theme_navigating_day_limit_ms", args.navDayThemeLimitMs)
-            frames?.let { DriveLabels.check(report, it, "navigating_day") }
+            frames?.let { DriveLabels.check(report, it, "navigating_day", args.navLabelsLimitMs) }
             // Whether and when the day map came after the theme check (the labels check waits for it): for the report only.
             report.metric("navigating_day_labels_checked_since_switch_ms", SystemClock.elapsedRealtime() - switchedToDay)
             screenshot("navigating-day", "Navigating, day theme: street names and route arrows")

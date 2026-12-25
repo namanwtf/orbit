@@ -337,10 +337,16 @@ object DriveLabels {
     const val FADE_MS = 400L
 
     /**
-     * How long frames are read for a settled pair: a few of the CI
+     * How long frames are read for a settled pair, by default: a few of the CI
      * emulator's frames. Without one the names check fails (street names never
      * stayed placed from one frame to the next), with the frame on screen at
-     * the end in the report.
+     * the end in the report. The caller passes a longer budget on the slow
+     * ANGLE emulator ([check]'s limitMs, E2eArgs.navLabelsLimitMs): there a map
+     * frame can take many seconds, so a fixed minute leaves too few frames read
+     * for the names to settle (they arrive over the first frames after the
+     * drag), while a quick renderer still settles in the first few and returns
+     * at once. The thresholds below (names, cells, kept, churn) are unchanged;
+     * only how long the check keeps reading frames before giving up is.
      */
     const val LIMIT_MS = 60_000L
 
@@ -394,7 +400,7 @@ object DriveLabels {
      */
     fun lowFrame(finished: Int, underWay: Boolean): Int = if (underWay) finished + 1 else finished
 
-    fun check(report: E2eReport, frames: MapFrames, what: String) {
+    fun check(report: E2eReport, frames: MapFrames, what: String, limitMs: Long = LIMIT_MS) {
         var labels: LabelsDrawn? = null
         var ink: DriveLabelInk? = null
         var zoom = Double.NaN
@@ -440,7 +446,7 @@ object DriveLabels {
             ink = DriveLabelInk.now(frames)
             labels = LabelsDrawn.read(frames)
         }
-        Device.waitFor(LIMIT_MS, 250) {
+        Device.waitFor(limitMs, 250) {
             val finishedNow = finished()
             if (judgedAt >= 0) {
                 // Judged: the screen of a frame begun after the read's names faded in.
@@ -464,7 +470,13 @@ object DriveLabels {
                 Locale.ROOT, "%+.1f s, frame %d: %d street name(s), %s kept, %.1f s",
                 (startMs - began) / 1000.0, low - framesBefore, names.size, r.kept?.toString() ?: "none", (doneMs - startMs) / 1000.0,
             )
-            if (!r.settled) return@waitFor false
+            // Keep distinct frames coming: with the map held still a quiet renderer draws none, so the next
+            // read would have no newer frame to be of. A repaint when quiet (as after a skipped read) asks
+            // for one, so reads keep pace with the limit instead of stalling.
+            if (!r.settled) {
+                repaintWhenQuiet()
+                return@waitFor false
+            }
             kept = r.kept ?: 0
             judgedNames = names.size
             judgedAt = SystemClock.uptimeMillis() - began
@@ -502,7 +514,7 @@ object DriveLabels {
                     String.format(Locale.ROOT, "; the names' ink read on the frame begun %.1f s after that read", (inkFrameStart - judgedDoneMs) / 1000.0)
                 }
         } else {
-            String.format(Locale.ROOT, "failed: within %d s no frame read had %d or more of its street names, and all but %.0f %% at most, placed in the frame read before too (%d frame(s) drawn, %d read); the values are the frame on screen at the end", LIMIT_MS / 1000, STREET_NAMES_KEPT, NEW_NAMES_SHARE * 100, drawnFrames, pairs.reads)
+            String.format(Locale.ROOT, "failed: within %d s no frame read had %d or more of its street names, and all but %.0f %% at most, placed in the frame read before too (%d frame(s) drawn, %d read); the values are the frame on screen at the end", limitMs / 1000, STREET_NAMES_KEPT, NEW_NAMES_SHARE * 100, drawnFrames, pairs.reads)
         }
         report.metric(
             "${what}_label_frames",
