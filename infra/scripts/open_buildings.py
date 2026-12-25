@@ -100,6 +100,11 @@ bh = _load("building_heights")  # plausible heights where the data gives none
 
 FLOOR_M = 3.0
 MAX_HEIGHT_M = 900.0  # taller is a data error: no attribute, the style's default
+# OpenMapTiles/Planetiler's render_height for a building with no height and no building:levels tag: a
+# hard-coded 5 m default (ceil(height | levels*3.66 | 5)), not a measurement. The estimate pass treats it
+# as "no mapped height" (estimate_layer) and the app style renders it at its one-storey default; mirrored
+# in the exported style (apps/web/src/map/style.ts OMT_UNKNOWN_HEIGHT).
+OMT_UNKNOWN_HEIGHT = 5
 # Open licences (SPDX ids, as Overture's sources list them) whose data may be
 # stored in the ODbL map tiles with attribution.
 LICENSES = frozenset(("ODbL-1.0", "CC-BY-4.0", "CDLA-Permissive-2.0", "CC0-1.0", "PDDL-1.0"))
@@ -1102,6 +1107,12 @@ def estimate_layer(layer, x, y, z=MAX_ZOOM):
     hide_key = keys.index("hide_3d") if "hide_3d" in keys else None
     # a value index whose decoded value is boolean true (for hide_3d)
     true_vals = {i for i, vb in enumerate(vals) if _value_is_true(vb)}
+    # OpenMapTiles/Planetiler writes render_height = OMT_UNKNOWN_HEIGHT (5 m) for every building with no
+    # height tag and no building:levels tag — the overwhelming majority of a city's buildings. Those carry
+    # a render_height, but it is a default, not a measurement, so the estimate must fill them too: otherwise
+    # they keep the 5 m sentinel and the style draws them all at its flat one-storey default, a whole city
+    # of identical slabs. A value index that decodes to the sentinel marks such a building (see candidates).
+    unknown_vals = {i for i, vb in enumerate(vals) if st.mvt_value(bytes(vb)) == OMT_UNKNOWN_HEIGHT}
     key_ix = {k: i for i, k in enumerate(keys)}
     val_ix = {v: i for i, v in enumerate(vals)}
 
@@ -1129,19 +1140,35 @@ def estimate_layer(layer, x, y, z=MAX_ZOOM):
                 gtype = v
             elif fn == 4:
                 geom = v
+        tags = list(tags)
         tag_keys = set(tags[0::2])
-        has_height = (rh_key is not None and rh_key in tag_keys) or (rmh_key is not None and rmh_key in tag_keys)
+        # The position of render_height's value in this feature's tags (so a sentinel can be replaced), and
+        # whether that value is the OMT unknown sentinel. A real render_min_height (a mapped base) always
+        # keeps the feature as it is.
+        rh_pos = None
+        if rh_key is not None:
+            for i in range(0, len(tags) - 1, 2):
+                if tags[i] == rh_key:
+                    rh_pos = i + 1
+                    break
+        has_min = rmh_key is not None and rmh_key in tag_keys
+        unknown_height = rh_pos is not None and tags[rh_pos] in unknown_vals
         hidden = False
         if hide_key is not None:
             for i in range(0, len(tags) - 1, 2):
                 if tags[i] == hide_key and tags[i + 1] in true_vals:
                     hidden = True
                     break
-        if gtype == 3 and geom is not None and not has_height and not hidden:
+        # A candidate carries no mapped height: either no render_height at all, or only the OMT sentinel,
+        # and never a render_min_height. A real height or levels (render_height != 5) is left untouched.
+        if gtype == 3 and geom is not None and not has_min and (rh_pos is None or unknown_height) and not hidden:
             candidates += 1
             h = _estimate_from_geom(geom, x, y, z)
             if h is not None:
-                tags = list(tags) + [key_ix["render_height"], add_value(h)]
+                if rh_pos is not None:
+                    tags[rh_pos] = add_value(h)  # replace the sentinel with the estimate
+                else:
+                    tags = tags + [key_ix["render_height"], add_value(h)]
                 filled += 1
         out_feats.append(_encode_feature(fid, tags, gtype, geom))
 

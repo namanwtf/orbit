@@ -45,9 +45,13 @@ import hashlib
 import math
 import struct
 
-# Bumped whenever the heuristic below changes, so config.sh's map-options stamp
-# changes and BUILD=auto rebuilds the affected tiles.
-HEURISTIC_VERSION = 1
+# Bumped whenever the heuristic below changes, or the estimate pass fills a
+# different set of buildings, so config.sh's map-options stamp changes and
+# BUILD=auto rebuilds the affected tiles.
+# 2: the estimate pass also fills buildings that carry OpenMapTiles' 5 m
+#    "unknown" default (render_height == 5, no levels/height), which is almost
+#    every OSM building — before, they kept the flat 5 m sentinel.
+HEURISTIC_VERSION = 2
 
 # Metres per storey, matching the rest of the pipeline (open_buildings.FLOOR_M).
 FLOOR_M = 3.0
