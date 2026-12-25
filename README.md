@@ -43,31 +43,39 @@ unless you tap something that plainly says it goes online.
 
 Every picture below is a screenshot from the Android emulator, taken by the CI
 end-to-end test (Android 14, no Play Services, Amsterdam region pack, simulated
-GPS — so drives and walks are simulated). Map data © OpenStreetMap contributors.
+GPS — so drives and walks are simulated, and the satellite panel shows its
+waiting state because the emulator has no real GPS). Map data © OpenStreetMap
+contributors.
 
 <table>
   <tr>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/map-day.jpg" width="220" alt="Day map of central Amsterdam with category chips for fuel, charging and parking"><br><sub><b>Map, day</b><br>Amsterdam, category chips<br><i>emulator</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/map-night.jpg" width="220" alt="Night map of central Amsterdam with a dark search bar, category chips and map buttons"><br><sub><b>Map, night</b><br>same place after dark<br><i>emulator</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/search.jpg" width="220" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub><b>Offline search</b><br>typed as &quot;Vondelp&quot;<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/map-day.jpg" width="200" alt="Day map of central Amsterdam with category chips for fuel, charging and parking"><br><sub><b>Map, day</b><br>category chips<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/map-night.jpg" width="200" alt="Night map of central Amsterdam with a dark search bar, category chips and map buttons"><br><sub><b>Map, night</b><br>same place after dark<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/map-3d.jpg" width="200" alt="Tilted 3D map of central Amsterdam with sculpted, raised buildings"><br><sub><b>3D map</b><br>raised, sculpted buildings<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/search.jpg" width="200" alt="Offline search for Vondel listing Vondelpark first, with distances"><br><sub><b>Offline search</b><br>typed as &quot;Vondelp&quot;<br><i>emulator</i></sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/navigating-day.jpg" width="220" alt="Day navigation on a light map with light panels: turn card with lanes, speed, speed limit and the white car following the route"><br><sub><b>Navigating, day</b><br>turn card, speed, limit sign<br><i>emulator, simulated drive</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/navigating-night.jpg" width="220" alt="Night navigation on a dark map with dark panels: turn card, speed, speed limit sign, trip rail and the white car on the route"><br><sub><b>Navigating, night</b><br>the same drive after dark<br><i>emulator, simulated drive</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/rerouted.jpg" width="220" alt="Day navigation over 3D buildings after a reroute, with red screen edges while over the limit and the white car on the route"><br><sub><b>New route, too fast</b><br>red edges over the limit<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/place-card.jpg" width="200" alt="Place card for the Rijksmuseum with distance, coordinates, plus code, Directions, Save and Share"><br><sub><b>Place card</b><br>from a shared map link<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/route-options.jpg" width="200" alt="Route sheet for the Rijksmuseum with Drive, Two-wheeler, Bike and Walk, routes with their times, and Start and Simulate"><br><sub><b>Route options</b><br>worked out on the phone<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/navigating-day.jpg" width="200" alt="Day navigation over 3D buildings: turn card, speed, speed limit and the car following the route"><br><sub><b>Navigating, day</b><br>turn card, speed, limit<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/navigating-night.jpg" width="200" alt="Night navigation over 3D buildings: turn card, speed, speed limit sign and the car on the route"><br><sub><b>Navigating, night</b><br>the same drive after dark<br><i>emulator, simulated drive</i></sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/route-options.jpg" width="220" alt="Route sheet for Vondelpark with Drive, Two-wheeler, Bike and Walk, three routes with their times, and Start and Simulate"><br><sub><b>Route options</b><br>worked out on the phone<br><i>emulator</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/place-card.jpg" width="220" alt="Place card for the Rijksmuseum with distance, coordinates, plus code, Directions, Save and Share"><br><sub><b>Place card</b><br>from a shared map link<br><i>emulator</i></sub></td>
-    <td align="center" valign="top" width="33%"><img src="docs/screenshots/android/offline-regions.jpg" width="220" alt="Offline regions screen with the region you are in suggested first"><br><sub><b>Offline regions</b><br>the region you are in comes first<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/rerouted.jpg" width="200" alt="Day navigation with a junction view after a reroute, red screen edges while over the limit and the car on the route"><br><sub><b>New route, too fast</b><br>junction view, red over-limit<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/satellite.jpg" width="200" alt="Satellite positioning panel open over the night drive screen"><br><sub><b>Satellite panel</b><br>GPS / GNSS status<br><i>emulator, simulated drive</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/walk-options.jpg" width="200" alt="Walking route sheet with walking routes and Start and Simulate"><br><sub><b>Walking routes</b><br>footpaths and crossings<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/walking.jpg" width="200" alt="Walking navigation with a turn card, the next step and the walking arrow on the route"><br><sub><b>Walking</b><br>turn card and next step<br><i>emulator, simulated walk</i></sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/arrived.jpg" width="200" alt="Arrival sheet with distance, time, average speed and parking near the destination"><br><sub><b>Arrived</b><br>trip summary, parking nearby<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/android/offline-regions.jpg" width="200" alt="Offline regions screen with the region you are in suggested first"><br><sub><b>Offline regions</b><br>the region you are in comes first<br><i>emulator</i></sub></td>
+    <td align="center" valign="top" width="25%"></td>
+    <td align="center" valign="top" width="25%"></td>
   </tr>
 </table>
 
 <p align="center"><sub>
-More: <a href="docs/screenshots/android/walking.jpg">walking</a> ·
-<a href="docs/screenshots/android/arrived.jpg">arrival</a> ·
-<a href="docs/screenshots/android/walk-options.jpg">walking routes</a> ·
-<a href="docs/screenshots/phone/shenzhen-night.jpg">a real phone (Shenzhen, earlier build)</a> ·
+More: <a href="docs/screenshots/phone/shenzhen-night.jpg">a real phone (Shenzhen, earlier build)</a> ·
 <a href="docs/screenshots/previews.md">design previews</a> ·
 <a href="#web-prototype">web prototype</a>
 </sub></p>
