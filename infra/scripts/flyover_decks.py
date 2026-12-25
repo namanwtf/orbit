@@ -90,7 +90,9 @@ PILLAR_LAYER = "flyover_pillar"
 # 4: endpoint snapping + gap bridging (multi-part flyovers read as one continuous raised road).
 # 5: much finer ramp stepping (RAMP_STEP_M 1 m) and percent-height quantization (RAMP_UNITS 100), so an
 #    incline reads as a smooth slope at drive zoom instead of a coarse staircase of blocks.
-VERSION = 5
+# 6: finer centreline simplification (SIMPLIFY_M), so a curved elevated carriageway follows its bend as a
+#    smooth ribbon instead of a few long straight chords that read as "block, block, block".
+VERSION = 6
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -109,7 +111,13 @@ DEFAULT_LANES = {
 LINK_LANES = (1, 2)
 MIN_WIDTH_M, MAX_WIDTH_M = 3.0, 60.0
 MIN_LENGTH_M = 30.0
-SIMPLIFY_M = 0.75
+# Douglas-Peucker tolerance for a deck's centreline: the most a flat chord of the extruded ribbon may
+# stray sideways from the true carriageway. The deck is a wide, up-close extrusion, so a coarse tolerance
+# that is invisible on a thin map line reads as faceting on a bend: at 0.75 m a gentle curve collapses to
+# 18-57 m chords (a visible "block, block, block"). Kept small so a curve follows its bend as a smooth
+# ribbon, while a straight run still collapses to its two ends (no extra vertices, no battery cost); the
+# finer geometry is baked into the pack at build time, not computed per frame.
+SIMPLIFY_M = 0.25
 RAMP_M = 60.0
 # A ramp comes down to its landing in RAMP_STEP_M pieces, each a flat-topped slab at a quantized
 # share of the full height in RAMP_UNITS (hundredths; 1…RAMP_UNITS-1 near a landing, absent for full
