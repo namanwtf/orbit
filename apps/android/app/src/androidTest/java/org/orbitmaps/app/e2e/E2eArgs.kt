@@ -51,6 +51,16 @@ data class E2eArgs(
      * OrbitE2ETest.checkStyleSwitched) is still held to 19 s everywhere.
      */
     val navDayThemeLimitMs: Long = NAV_DAY_THEME_LIMIT_MS,
+    /**
+     * How long the drive's day-labels check (DriveLabels) keeps reading frames for a settled pair
+     * of street-name reads. 120 s by default (twice DriveLabels.LIMIT_MS, its own default). On the
+     * emulator's ANGLE renderer a held-still map's frames come many seconds apart and the street
+     * names arrive over the first few after the drag, so a fixed minute leaves too few frames read
+     * to judge whether they settled; run-e2e.sh passes a longer value there. A quick renderer still
+     * settles in the first few frames and returns at once, so a larger budget only ever helps a slow
+     * one; the stability thresholds (names, cells, kept, churn) are unchanged.
+     */
+    val navLabelsLimitMs: Long = NAV_LABELS_LIMIT_MS,
 ) {
     /** IP literals the app may talk to: the pack and routing hosts, plus extras. Loopback is always allowed. */
     val allowedIps: Set<String>
@@ -73,10 +83,14 @@ data class E2eArgs(
             outDir = (b.getString("outDir") ?: "/sdcard/orbit-e2e").trimEnd('/'),
             extraAllowedIps = (b.getString("allowIps") ?: "").split(',').map { it.trim() }.filter { it.isNotEmpty() },
             navDayThemeLimitMs = b.getString("navDayThemeLimitMs")?.toLongOrNull()?.takeIf { it >= NAV_DAY_THEME_LIMIT_MS } ?: NAV_DAY_THEME_LIMIT_MS,
+            navLabelsLimitMs = b.getString("navLabelsLimitMs")?.toLongOrNull()?.takeIf { it >= NAV_LABELS_LIMIT_MS } ?: NAV_LABELS_LIMIT_MS,
         )
 
         /** [navDayThemeLimitMs] by default. */
         const val NAV_DAY_THEME_LIMIT_MS = 19_000L
+
+        /** [navLabelsLimitMs] by default: twice DriveLabels.LIMIT_MS, so slow runs read enough frames. */
+        const val NAV_LABELS_LIMIT_MS = 120_000L
 
         fun hostOf(url: String): String? = runCatching { URI(url.trim()).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")
     }

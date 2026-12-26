@@ -185,6 +185,15 @@ night-to-day switch while navigating.** That switch is checked in two parts:
    `-e navDayThemeLimitMs 120000`: the map must be drawn light within 120 s
    of the switch instead of 19 s (`theme_navigating_day_since_switch_ms` in
    metrics.json is the time it took).
+3. The street names (`DriveLabels`): with the map held still the check reads
+   frames until the names settle (placed the same from one frame to the next).
+   The names arrive over the first few frames after the drag, far apart on
+   ANGLE, so a held minute leaves too few read; `run-e2e.sh` gives the drive
+   test `-e navLabelsLimitMs 180000` on ANGLE so it keeps reading for up to
+   180 s instead of 60 s. A quick renderer settles in the first few frames and
+   returns at once, so the larger budget only ever helps a slow one, and the
+   stability thresholds (names placed, name cells, names kept, new-name share)
+   are unchanged (`navigating_day_label_frames` lists the reads).
 
 That is slow software frames on the emulator, not a slow app; every other
 check keeps its limit.
@@ -280,6 +289,7 @@ Instrumentation arguments (`E2E_ARGS="-e name value …"`): `packsUrl`,
 `query`, `destination`, `simSpeed` (1/2/4), `idleSeconds`, `maxIdleFrames`,
 `maxDriveTxBytes` (also the limit for the scenarios' routing and reroute),
 `allowIps`, `outDir`, `navDayThemeLimitMs` (19000; run-e2e.sh passes 120000
+on ANGLE, see above), `navLabelsLimitMs` (120000; run-e2e.sh passes 180000
 on ANGLE, see above), and the [scenario arguments](#scenarios).
 `E2E_SCENARIOS="placeFromMapLink"` runs only that scenario after the drive
 test.

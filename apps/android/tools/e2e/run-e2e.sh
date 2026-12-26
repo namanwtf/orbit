@@ -305,12 +305,15 @@ gles="$(adb shell dumpsys SurfaceFlinger 2>/dev/null | tr -d '\r' | grep -m1 '^G
 log "${gles:-GLES: unknown}"
 # ANGLE on SwiftShader draws every map symbol but slowly (0.1 to 0.2 map frames a second or fewer
 # while navigating): after the drive's switch from the night to the day theme, the light map may
-# take up to 120 s to reach the screen there instead of 19 s. Slow software frames on the emulator,
-# not a slow app: the app's own switch (its map style) is still checked within 19 s.
+# take up to 120 s to reach the screen there instead of 19 s. The day-labels check reads frames of
+# the held-still map until the street names settle; its minute is likewise too short there (the names
+# arrive over the first few far-apart frames), so it is given 180 s. Slow software frames on the
+# emulator, not a slow app: the app's own switch (its map style) is still checked within 19 s, and the
+# label stability thresholds are unchanged — only how long the check keeps reading frames.
 drive_args=()
 if [[ "$gles" == *ANGLE* ]]; then
-  drive_args=(-e navDayThemeLimitMs 120000)
-  log "ANGLE renderer: the light map may take up to 120 s to be drawn after the drive's night-to-day switch"
+  drive_args=(-e navDayThemeLimitMs 120000 -e navLabelsLimitMs 180000)
+  log "ANGLE renderer: the light map may take up to 120 s after the night-to-day switch; the day-labels check reads frames for up to 180 s"
 fi
 
 app_apk="$(find "$apks" -name "app-$abi-debug.apk" | head -1)"
