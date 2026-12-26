@@ -466,12 +466,13 @@ class EstimateTileTest(ArchiveBase):
         """A z13 tile (no building layer) and a z14 tile whose building layer
         mixes heighted, un-heighted, hidden and point features, plus water."""
         building = T.layer_bytes("building", [
-            (3, {"render_height": 5}, self.square(1000, 1000, 1200, 1200), 1),   # has a height: kept as is
+            (3, {"render_height": 5}, self.square(1000, 1000, 1200, 1200), 1),   # OMT 5 m unknown default: estimated
             (3, {}, self.square(2000, 2000, 2200, 2200), 2),                     # no height: a big low-rise
             (3, {}, self.square(2500, 2500, 2560, 2560), 3),                     # no height: a mid footprint
             (3, {"hide_3d": True}, self.square(3000, 3000, 3100, 3100), 4),      # hidden from 3D: left alone
             (3, {"render_min_height": 4}, self.square(3200, 3200, 3300, 3300), 5),  # only a base: left alone
             (1, {}, [(500, 500)], 6),                                            # a point: not extruded
+            (3, {"render_height": 12}, self.square(3400, 3400, 3600, 3600), 7),  # a real mapped height: kept as is
         ])
         water = T.layer_bytes("water", [(3, {}, self.square(0, 0, 50, 50), None)])
         z14 = bytes([0x1a]) + _len(building) + building + bytes([0x1a]) + _len(water) + water
@@ -495,18 +496,21 @@ class EstimateTileTest(ArchiveBase):
         src = self.est_archive()
         before = self.tiles(src)[2]
         summary = ob.estimate_heights(src, self.p("out.pmtiles"), jobs=1, log=lambda m: None)
-        self.assertEqual(summary["candidates"], 2, "two un-heighted, un-hidden polygons")
-        self.assertEqual(summary["filled"], 2)
+        # Three candidates: the two with no height, and the one with OpenMapTiles' 5 m unknown default.
+        self.assertEqual(summary["candidates"], 3, "two un-heighted polygons and the OMT 5 m sentinel")
+        self.assertEqual(summary["filled"], 3)
         _, meta, after = self.tiles(self.p("out.pmtiles"))
         feats = {f[3]: f for f in T.read_tile(after[ob.tile_id(Z, TX, TY)])["building"]["features"]}
-        self.assertEqual(feats[1][1], {"render_height": 5}, "a mapped height is untouched")
+        self.assertEqual(feats[7][1], {"render_height": 12}, "a real mapped height is untouched")
         self.assertEqual(feats[4][1], {"hide_3d": True}, "hidden-from-3D building left alone")
         self.assertEqual(feats[5][1], {"render_min_height": 4}, "a base-only building left alone")
         self.assertNotIn("render_height", feats[6][1], "the point is not extruded")
-        for fid in (2, 3):
+        # The OMT 5 m sentinel is replaced by an estimate (a storey multiple, never left at the flat 5).
+        for fid in (1, 2, 3):
             h = feats[fid][1]["render_height"]
             self.assertTrue(3 <= h <= 24 and h % 3 == 0, (fid, h))
-        self.assertEqual(meta["orbit_estimated_heights"], {"filled": 2, "candidates": 2, "floor_m": 3.0})
+            self.assertNotEqual(h, 5, (fid, "the sentinel is replaced"))
+        self.assertEqual(meta["orbit_estimated_heights"], {"filled": 3, "candidates": 3, "floor_m": 3.0})
 
     def test_geometry_and_other_layers_preserved(self):
         src = self.est_archive()
@@ -538,7 +542,7 @@ class EstimateTileTest(ArchiveBase):
         p = subprocess.run([sys.executable, "-I", SCRIPT, "estimate", src, self.p("out.pmtiles"), "--jobs", "1"],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("2 of 2 un-heighted buildings", p.stderr)
+        self.assertIn("3 of 3 un-heighted buildings", p.stderr)
 
 
 def _len(b):
