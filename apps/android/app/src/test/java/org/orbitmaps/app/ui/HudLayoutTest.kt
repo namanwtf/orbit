@@ -64,6 +64,7 @@ class HudLayoutTest {
         withCallout: Boolean = false,
         withCar: Boolean = false,
         notes: List<Pair<Float, Float>> = emptyList(),
+        calloutPriority: Boolean = false,
     ) = layout.frame(
         w, h, turnH, pillH,
         if (!speed) 0f else if (expanded) overSpeedW else speedW, if (!speed) 0f else if (expanded) overSpeedH else speedH,
@@ -71,6 +72,7 @@ class HudLayoutTest {
         stackContentHeight = stackContent,
         notes = notes,
         callout = if (withCallout) callout else null,
+        calloutPriority = calloutPriority,
         car = if (withCar) car(w, h, turnH) else null,
     )
 
@@ -176,6 +178,34 @@ class HudLayoutTest {
         // Landscape keeps the cards in a left column, leaving the right of the map free.
         assertTrue(landscape.turn.right < 640f / 2)
         assertTrue(landscape.free.w > 200f)
+    }
+
+    @Test
+    fun priorityCalloutKeepsItsSlotWhenNotesWouldStarveIt() {
+        // Final approach: the last-maneuver turn card is tall (junction picture + lanes), so the callout column
+        // is short, and several hazard notes stack down the left column under the over-limit speed pill. Without
+        // priority the parking callout is dropped (it comes and goes); with priority it keeps its bottom-left slot.
+        val notes = listOf(200f to 40f, 200f to 40f, 200f to 40f)
+        val plain = frame(393f, 803f, 340f, expanded = true, withCallout = true, withCar = true, notes = notes)
+        assertNull("the callout is starved without priority", plain.callout)
+
+        val priority = frame(393f, 803f, 340f, expanded = true, withCallout = true, withCar = true, notes = notes, calloutPriority = true)
+        assertNotNull("the parking callout keeps its slot", priority.callout)
+        // Nothing overlaps and the speed pill is still there; the car's ring stays clear.
+        assertApart(priority, "393x803 priority callout")
+        assertNotNull("speed pill still shown", priority.speed)
+        // No functionality loss: every hazard note still has a place (below the pill or beside it).
+        assertEquals("every note placed", notes.size, priority.notes.size)
+    }
+
+    @Test
+    fun priorityCalloutNeverOverlapsAcrossScreens() {
+        val someNotes = listOf(220f to 40f, 180f to 58f, 160f to 44f)
+        for ((w, h) in screens) for (t in turnHeights) for (expanded in listOf(false, true)) for (withCar in listOf(false, true)) {
+            val f = frame(w, h, t, expanded = expanded, withCallout = true, withCar = withCar, notes = someNotes, calloutPriority = true)
+            assertApart(f, "${w}x$h, turn $t, priority callout")
+            assertNotNull("speed pill on ${w}x$h", f.speed)
+        }
     }
 
     @Test
