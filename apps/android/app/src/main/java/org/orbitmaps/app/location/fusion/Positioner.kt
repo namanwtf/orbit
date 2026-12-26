@@ -91,6 +91,9 @@ class Positioner(
         }
         val other = hint?.road
         val snap = route?.let { snapper.snap(it, fix, hint?.snapped, hint?.along, hint?.offRoute == true || other != null) }
+        // The last place the car was on the line, captured before lose() forgets it: where to look for the
+        // route when a fix lands off the line but the car is still believed on the route (see [onRoute]).
+        val nearAlong = snapper.lastAlong ?: hint?.along
         if (route != null && snap == null) snapper.lose()
         val heading = arbiter.update(
             fix.timeMs,
@@ -101,8 +104,9 @@ class Positioner(
             compass,
         )
         val out = Positioned(
-            // On another road: on it. Off the line: beside the route at a steady offset (a service road), or the fix as it is.
-            position = snap?.point ?: other ?: snapper.beside ?: fix.position,
+            // On another road: on it. Off the line: beside the route at a steady offset (a service road),
+            // on the route when still believed on it ([onRoute]), or the raw fix.
+            position = snap?.point ?: other ?: snapper.beside ?: onRoute(route, fix, hint, nearAlong),
             along = snap?.along,
             heading = heading,
             headingSource = arbiter.source,
@@ -113,5 +117,37 @@ class Positioner(
         )
         last = out
         return out
+    }
+
+    /**
+     * Where to draw a fix that lies off the route line while the car is still believed to be *on* the
+     * route: not flagged off-route (Ferrostar and nav/OffRouteJudge agree it is on the route), judged on
+     * no road beside it (nav/ParallelRoads gave no [RouteHint.road]), and with no steady service-road
+     * offset ([RouteSnapper.beside]). Such a fix is noise around the route — a single multipath spike, or
+     * the steady 10–20 m sideways bias of a street canyon — not the car on another road. Showing the raw
+     * fix there flings the car onto a road alongside the route and, under a persistent bias, strands it
+     * there: the lateral hysteresis never lets it back ([RouteSnapper.RETURN_M]). Drawing it on the route,
+     * near where it last was, keeps it on the road it is really on until the road matcher (which decides
+     * exits, service roads and flyovers) actually places it elsewhere — the *decisions* are unchanged,
+     * only the displayed point is steadied.
+     *
+     * A fix farther than [ON_ROUTE_MAX_M] from the route is clearly somewhere else (a gross GPS glitch):
+     * it is shown as it is rather than pretended onto the route. Off the route, or with no route at all,
+     * the raw fix is always shown.
+     */
+    private fun onRoute(route: RouteLine?, fix: Fix, hint: RouteHint?, nearAlong: Double?): LngLat {
+        if (route == null || hint?.offRoute == true) return fix.position
+        val p = route.project(fix.position, nearAlong) ?: return fix.position
+        return if (p.offsetM > ON_ROUTE_MAX_M) fix.position else p.point
+    }
+
+    companion object {
+        /**
+         * The greatest distance from the route at which a fix off the line, with the car still believed on
+         * the route, is drawn *on* the route rather than where it lies (see [onRoute]). Comfortably past the
+         * widest snap tolerance (`RouteSnapper.toleranceM`, 80 m) and any realistic parallel road or
+         * multipath spike, so those are steadied, while a gross glitch far beyond it still shows as it is.
+         */
+        const val ON_ROUTE_MAX_M = 120.0
     }
 }
