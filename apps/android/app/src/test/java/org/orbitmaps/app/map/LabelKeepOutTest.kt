@@ -15,7 +15,7 @@ class LabelKeepOutTest {
 
     @Test
     fun theRingBoxIsTheRingWithItsMarginFlatAndItsTiltedFootprintLeaningBack() {
-        // Flat: the 170 dp square the e2e labels check keeps clear (DriveLabelInk.RING_HALF_DP).
+        // Flat: the ring plus its margin each way (here a representative 150 dp ring → a 170 dp square).
         assertEquals(LabelKeepOut.Box(-85.0, -85.0, 170.0, 170.0), LabelKeepOut.ring(0.0, ring))
         // The drive's 45°: as wide, shorter (150 × (cos + 0.1 sin) = 117, + 20, to the next 10 dp).
         assertEquals(LabelKeepOut.Box(-85.0, -70.0, 170.0, 140.0), LabelKeepOut.ring(45.0, ring))

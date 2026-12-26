@@ -18,7 +18,7 @@ import java.util.Locale
  * counts only when
  *  - no view of the app that shows a text or a description is over it (turn
  *    card, speed, signs, trip pill, map buttons), and it is outside the
- *    square of the compass ring around the car (NavHud's 150 dp ring);
+ *    square of the compass ring around the car (NavHud's ring, [RING_HALF_DP] each way);
  *  - its cell is not part of a dark panel ([panelCells]: the turn card's glass
  *    reaches past its accessibility node);
  *  - its cell ([CELL_DP] square) holds a placed symbol of the map style (a
@@ -67,8 +67,8 @@ data class DriveLabelInk(
         /** Side of the cells the ink is grouped in before MapLibre is asked what is placed there. */
         const val CELL_DP = 12f
 
-        /** Half the side of the square kept out around the car: NavHud's compass ring is 150 dp. */
-        const val RING_HALF_DP = 85f
+        /** Half the side of the square kept out around the car, following the compass ring's size (ui/CompassRing), so the ring always fits inside it. */
+        val RING_HALF_DP = org.orbitmaps.app.ui.CompassRingMetrics.keepOutHalfDp(org.orbitmaps.app.ui.COMPASS_RING_DP)
 
         /** Style background luminance from which it is the day style (the theme checks' light limit). */
         const val DAY_LIGHT = 0.6

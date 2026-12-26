@@ -34,7 +34,9 @@ import java.util.Locale
  *    level (map/RouteLevels: along the whole line or a stretch, never a
  *    coloured piece), so a flyover the route passes under covers its
  *    chevrons too and a flyover it rides shows them on the deck;
- *  - the part already driven, in grey, over the route and its chevrons,
+ *  - the part already driven, in a faded grey ([TravelledTrail]), over the
+ *    route and its chevrons so the driven tail reads as a quiet trace and the
+ *    eye tracks the bright line ahead,
  *    ending right under the car ([TRAVELLED]: every cell of the route,
  *    sent once per route, map/RouteTrail; per level [TRAVELLED] on the
  *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dimmed
@@ -219,20 +221,18 @@ object RouteExtras {
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
         ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
-        // Over the chevrons, so the driven part shows none. Nothing until the trip (map/TrailLayers sets the filters).
+        // Over the chevrons, covering the route's one colour whole, but faded ([TravelledTrail]) so the
+        // driven tail reads as a quiet trace, not a solid band: the live colour shows through faintly.
+        // Nothing until the trip (map/TrailLayers sets the filters).
         fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
+            PropertyFactory.lineOpacity(TravelledTrail.opacity(level)),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         ).apply {
-            // In a tunnel: as dimmed as the tunnel line it greys out, flat ends.
-            if (level == RouteLevel.TUNNEL) {
-                setProperties(
-                    PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
-                    PropertyFactory.lineOpacity(OrbitStyle.TUNNEL_OPACITY.toFloat()),
-                )
-            }
+            // In a tunnel: flat ends, and as dimmed as the tunnel line it greys out ([TravelledTrail.opacity]).
+            if (level == RouteLevel.TUNNEL) setProperties(PropertyFactory.lineCap(Property.LINE_CAP_BUTT))
         }
         val none = TrailLayers.gradient(TrailGradient.grey(null, 0.0, 0))
         // The driven cells, then the slots over them (the car's cell grey up to the car, a line gradient; cells beside it).
