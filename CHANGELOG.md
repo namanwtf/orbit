@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### Fixed
+- The car on the map now looks three-dimensional from any angle, not just from behind: when you turn the camera round to look at it from the side or head-on, you see a real car front — windscreen, bonnet, grille and headlights — instead of the car flattening into a top-down shape.
 - The moving car now stays on the road you're actually on instead of hopping to a road running alongside it — a service road, or a surface road beneath a flyover — when the GPS signal is noisy in dense, built-up areas.
 - 3D buildings now stand at varied, plausible heights instead of all appearing as uniform low blocks: where a building's height isn't recorded in the map data — most buildings — the map fills in an estimate from its footprint rather than drawing it at a flat one storey. Downloaded regions get this when their map is rebuilt.
 - Curved elevated roads in the 3D map now follow their bends as a smooth ribbon instead of looking faceted — a "block, block, block" along the curve. The raised carriageway is traced more finely in the map data, with no extra detail on straight stretches. Downloaded regions get this when their map is rebuilt.

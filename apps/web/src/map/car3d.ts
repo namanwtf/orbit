@@ -672,19 +672,35 @@ function buildCar(): Group {
   road.renderOrder = 4;
   car.add(road);
 
-  // Front: slim headlight strips and mirrors.
-  const head = new MeshBasicMaterial({ color: 0xeef6ff });
-  for (const side of [-1, 1]) {
-    const g = ribbon(false, 0.4, 0.27, 0.3, 0.004);
+  // Front: a dark lower intake and a slim central grille slot across the nose,
+  // with two headlight clusters (dark housing, cool bright lens and a brighter
+  // core) wrapping the front corners, plus the door mirrors. The tail-lamps mark
+  // the rear at a glance; these give the nose the same read, so a car seen
+  // head-on (map orbited round to the front) reads unmistakably as the front of
+  // a vehicle rather than a blank white wedge.
+  const front = (reach: number, z0: number, z1: number, lift: number, side: number, from: number, to = 1) => {
+    const g = ribbon(false, reach, z0, z1, lift);
     const p = g.attributes.position as BufferAttribute;
     const ix = g.index!;
     const keep: number[] = [];
     for (let i = 0; i < ix.count; i += 3) {
       const cx = (p.getX(ix.getX(i)) + p.getX(ix.getX(i + 1)) + p.getX(ix.getX(i + 2))) / 3;
-      if (side * cx > 0.14) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+      if (side * cx > from && side * cx < to) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
     }
     g.setIndex(keep);
-    car.add(new Mesh(g, head));
+    return g;
+  };
+  const headHousing = new MeshBasicMaterial({ color: 0x12161d });
+  const headLens = new MeshBasicMaterial({ color: 0xe6f1ff });
+  const headCore = new MeshBasicMaterial({ color: 0xbcd6f4 });
+  // Dark lower bumper intake and a slim central grille slot above it.
+  car.add(new Mesh(ribbon(false, 0.3, 0.125, 0.175, 0.004), trim));
+  car.add(new Mesh(ribbon(false, 0.17, 0.195, 0.25, 0.006), trim));
+  const zHead = 0.265;
+  for (const side of [-1, 1]) {
+    car.add(new Mesh(front(0.42, zHead - 0.022, zHead + 0.05, 0.004, side, 0.2), headHousing));
+    car.add(new Mesh(front(0.41, zHead - 0.008, zHead + 0.036, 0.006, side, 0.22), headLens));
+    car.add(new Mesh(front(0.4, zHead + 0.004, zHead + 0.028, 0.008, side, 0.25, 0.4), headCore));
     const mirror = new Mesh(new SphereGeometry(0.036, 12, 8), trim);
     mirror.scale.set(1.2, 1.7, 0.8);
     mirror.position.set(side * 0.445, 0.28, 0.45);
@@ -752,8 +768,15 @@ export class CarSprite {
     // relative bearing is applied negated; yaw 0 leaves the rear 3/4 untouched.
     this.car.rotation.z = (-yawDeg * Math.PI) / 180;
     // Show the car a little more from behind than the map's own tilt, as
-    // navigation apps do, so its rear and roof both read.
-    const tilt = Math.min(70, Math.max(0, pitchDeg + 8));
+    // navigation apps do, so its rear and roof both read. When the car turns to
+    // face the viewer (yaw toward 180°), drop the camera toward the horizon so
+    // the windscreen, bonnet and nose are seen in elevation and read as a real
+    // front — otherwise, at the shallow map pitches, a toward-camera car is seen
+    // almost straight down and the sprite looks like a flat top-down plan
+    // (owner: "still flat if we look at the car from the front"). The focal car
+    // and the rear 3/4 (yaw 0) are untouched.
+    const toward = (1 - Math.cos((yawDeg * Math.PI) / 180)) / 2; // 0 at the rear, 1 head-on
+    const tilt = Math.min(72, Math.max(0, pitchDeg + 8 + 22 * toward));
     const elevation = ((90 - tilt) * Math.PI) / 180;
     const d = 8;
     this.camera.position.set(0, -d * Math.cos(elevation), d * Math.sin(elevation));
