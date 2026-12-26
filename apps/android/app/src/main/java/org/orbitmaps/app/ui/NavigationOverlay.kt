@@ -517,6 +517,9 @@ fun NavigationOverlay(
                 HudButton(SoundModeUi.glyph(nav.sound), SoundModeUi.description(nav.sound)) { vm.setSoundMode(nav.sound.next) }
             }
         },
+        // On the final approach the callout holds the car parks near the destination: keep its slot so it
+        // shows reliably from PARKING_APPROACH_M, never starved by the speed pill or a hazard note.
+        calloutPriority = onTheWay?.parkingFirst == true,
         wideStack = gpsDetails,
         turnJunction = junctionShown,
         headingUp = !northUp && nav.mode.headingUp,
@@ -636,6 +639,8 @@ private fun HudScaffold(
     notes: @Composable () -> Unit,
     /** The along-the-route callout (bottom-left above the trip pill, clear of the car). */
     callout: @Composable () -> Unit,
+    /** The callout holds the car parks near the destination (final approach): it keeps its slot against the speed pill and its notes. */
+    calloutPriority: Boolean = false,
     buttons: @Composable () -> Unit,
     /** The alert column; gets the room (px) it must leave free for the speed pill below its content. */
     stack: @Composable (fitReserve: () -> Int) -> Unit,
@@ -690,7 +695,7 @@ private fun HudScaffold(
             (buttonsP?.width ?: 0).toFloat(), (buttonsP?.height ?: 0).toFloat(),
             wideStack = wideStack, stackContentHeight = contentH.toFloat(),
             notes = noteP.map { it.width.toFloat() to it.height.toFloat() },
-            callout = calloutSize, car = car,
+            callout = calloutSize, calloutPriority = calloutPriority, car = car,
         )
         // First the alert column, in the room under the turn card: the speed pill shares that room, so the
         // panels it shows are picked to leave the pill's height free below them.
