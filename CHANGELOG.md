@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- See live transit departures and delays when you tap to check, on top of the offline schedules: each ride on a planned journey shows whether it's on time, running late or early, or cancelled. It only goes online for the one trip you ask about, never in the background, and the offline timetable stays in place when you're offline.
+
 ### Fixed
 - The moving car now stays on the road you're actually on instead of hopping to a road running alongside it — a service road, or a surface road beneath a flyover — when the GPS signal is noisy in dense, built-up areas.
 - 3D buildings now stand at varied, plausible heights instead of all appearing as uniform low blocks: where a building's height isn't recorded in the map data — most buildings — the map fills in an estimate from its footprint rather than drawing it at a flat one storey. Downloaded regions get this when their map is rebuilt.

@@ -17,6 +17,7 @@ class OnlineAccessTest {
         // Search, routes and the update check: their servers, for a tap only.
         assertEquals("https://photon.komoot.io/api", a.search)
         assertEquals("https://valhalla1.openstreetmap.de", a.routing)
+        assertEquals(OrbitSettings.DEFAULT_TRANSIT_URL, a.transitLive)
         assertEquals(OrbitSettings.DEFAULT_UPDATES_URL, a.updates)
         assertFalse(a.searchAsYouType)
         assertFalse(a.autoRouting)
@@ -69,6 +70,17 @@ class OnlineAccessTest {
         assertNull(a.search)
         assertEquals("https://route.example", a.routing)
         assertTrue(OnlineAccess.of(OrbitSettings(tilesUrl = "", searchUrl = "", valhallaUrl = "")).none)
+    }
+
+    @Test
+    fun liveTransitServerIsTapGatedAndClosedInPrivateModeOrWhenBlank() {
+        // Default: the Transitous server, for a tap only (never a background switch).
+        assertEquals(OrbitSettings.DEFAULT_TRANSIT_URL, OnlineAccess.of(OrbitSettings()).transitLive)
+        // A blank server closes just live times.
+        assertNull(OnlineAccess.of(OrbitSettings(transitUrl = "  ")).transitLive)
+        assertEquals("https://motis.example", OnlineAccess.of(OrbitSettings(transitUrl = " https://motis.example ")).transitLive)
+        // Private mode closes it with everything else.
+        assertNull(OnlineAccess.of(OrbitSettings(privateMode = true, transitUrl = "https://motis.example")).transitLive)
     }
 
     @Test

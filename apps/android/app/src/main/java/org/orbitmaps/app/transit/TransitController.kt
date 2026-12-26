@@ -47,8 +47,28 @@ data class TransitUi(
     val walkReachMeters: Double = RouterOptions().maxAccessWalkMeters,
     /** "Now" for the screen's day markers ("00:05 +1" after midnight). */
     val nowEpochSec: Long = 0,
+    /** Live times for the selected option, once the user taps to check; null until then. */
+    val live: LiveResult? = null,
+    /** Whether "Check live times" can be offered (a live transit server is set and Private mode is off). */
+    val canCheckLive: Boolean = false,
 ) {
     val selectedOption: TransitOption? get() = options.getOrNull(selected)
+
+    /** The live result, only while it still belongs to the option now selected. */
+    val liveForSelected: LiveResult? get() = live?.takeIf { it.option == selected }
+}
+
+/** What "Check live times" has produced for the option it was tapped on. */
+sealed interface LiveResult {
+    /** Which option index this live result is for; it is dropped when another option is selected. */
+    val option: Int
+
+    data class Loading(override val option: Int) : LiveResult
+
+    /** The fetch failed or the server was unreachable; [message] is shown, the schedule stays. */
+    data class Error(override val option: Int, val message: String) : LiveResult
+
+    data class Ready(override val option: Int, val journey: LiveJourney) : LiveResult
 }
 
 /** The offline timetable situation of the active region. */
@@ -103,6 +123,10 @@ class TransitController(
     private val openPlanner: (File) -> TransitPlanner = TransitPlanner::open,
     /** Routes the journeys' walks on the offline street data ([TransitWalks]); null keeps the estimates. */
     private val walks: WalkRouter? = null,
+    /** Fetches live times from a MOTIS/Transitous server on an explicit tap; null disables live times. */
+    private val liveSource: LiveTransitSource? = null,
+    /** The live transit server to use now, or null when live times are off (no server, or Private mode). */
+    private val liveServer: () -> String? = { null },
 ) {
     private val _ui = MutableStateFlow(TransitUi())
     val ui: StateFlow<TransitUi> = _ui.asStateFlow()
@@ -121,6 +145,9 @@ class TransitController(
     private var from: LngLat? = null
     private var to: LngLat? = null
     private var job: Job? = null
+
+    /** The in-flight live-times request, kept apart from [job] so planning and live checks do not cancel each other. */
+    private var liveJob: Job? = null
 
     /**
      * Opens the screen for [region], planning from [origin] (GPS fix or map
@@ -147,18 +174,61 @@ class TransitController(
 
     fun close() {
         job?.cancel()
+        liveJob?.cancel()
         _ui.value = TransitUi()
     }
 
     /** Shift the departure time by [minutes] and plan again. */
     fun shiftDeparture(minutes: Int) {
         val now = clock()
-        _ui.update { it.copy(departEpochSec = maxOf(now, it.departEpochSec + minutes * 60L), nowEpochSec = now) }
+        liveJob?.cancel()
+        // The old live times belong to the old departure: drop them until the user checks again.
+        _ui.update { it.copy(departEpochSec = maxOf(now, it.departEpochSec + minutes * 60L), nowEpochSec = now, live = null) }
         replan()
     }
 
     fun select(i: Int) {
-        _ui.update { if (i in it.options.indices) it.copy(selected = if (it.selected == i) -1 else i) else it }
+        _ui.update {
+            if (i !in it.options.indices) return@update it
+            val next = if (it.selected == i) -1 else i
+            // Live times are tied to the option they were fetched for; drop them when the selection changes.
+            it.copy(selected = next, live = it.live?.takeIf { l -> l.option == next })
+        }
+    }
+
+    /**
+     * Fetch live times for the selected option from the live transit server and
+     * merge them onto its scheduled legs. One request per tap — no polling, no
+     * timer, no refresh on open. Does nothing when live times are off or no
+     * option is selected; the request is cancelled when the screen closes.
+     */
+    fun checkLiveTimes() {
+        val source = liveSource ?: return
+        val sel = _ui.value.selected
+        val option = _ui.value.selectedOption ?: return
+        val a = from ?: return
+        val b = to ?: return
+        val server = liveServer()
+        if (server == null) {
+            _ui.update { it.copy(live = LiveResult.Error(sel, MotisLiveTransit.NO_SERVER)) }
+            return
+        }
+        liveJob?.cancel()
+        _ui.update { it.copy(live = LiveResult.Loading(sel)) }
+        liveJob = scope.launch {
+            val result = try {
+                val rides = source.fetch(server, a, b, option.startEpochSec)
+                LiveResult.Ready(sel, LiveTimes.merge(option, rides, clock()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LiveTransitException) {
+                LiveResult.Error(sel, e.message ?: MotisLiveTransit.UNREACHABLE)
+            } catch (e: Exception) {
+                LiveResult.Error(sel, MotisLiveTransit.UNREACHABLE)
+            }
+            // Only apply if the same option is still selected (the user may have changed it meanwhile).
+            _ui.update { if (it.selected == sel) it.copy(live = result) else it }
+        }
     }
 
     /** Ask the pack server whether this region has timetables (one request for packs.json). */
@@ -276,7 +346,9 @@ class TransitController(
             _ui.update { it.copy(options = emptyList(), selected = -1, message = "The offline timetables cover ${(it.pack as? PackState.Ready)?.let { r -> "${r.validFrom} to ${r.validUntil}" } ?: "other dates"}, not this day. Update the region's timetables.") }
             return
         }
-        _ui.update { it.copy(planning = true, message = null) }
+        // A fresh plan starts with no live times; the user taps to check once the options are up.
+        liveJob?.cancel()
+        _ui.update { it.copy(planning = true, message = null, live = null) }
         // A planner error (a timetable it cannot use) is a message on the screen, never a crash.
         val planned = orNull { withContext(compute) { p.search(a, b, t) } }
         if (planned == null) {
@@ -296,6 +368,7 @@ class TransitController(
                 stopNearStart = planned.stopNearStart,
                 stopNearDestination = planned.stopNearDestination,
                 walkReachMeters = planned.walkReachMeters,
+                canCheckLive = liveSource != null && liveServer() != null,
             )
         }
         refineWalks(options)

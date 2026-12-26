@@ -32,6 +32,8 @@ sealed interface LegItem {
         val stops: String,
         /** "Central, platform 1 → Delta". */
         val between: String,
+        /** Live status for this ride once the user has checked; null when live times were not checked. */
+        val live: LiveStatus? = null,
     ) : LegItem
 
     /** A change at the same stop for which the timetable asks a minimum time. */
@@ -45,13 +47,15 @@ sealed interface LegItem {
  * without them in the data, no change times without transfers.txt.
  */
 object JourneyLegs {
-    fun build(option: TransitOption, units: Units, clock: (Long) -> String, destinationName: String?, destination: LngLat?): List<LegItem> {
+    fun build(option: TransitOption, units: Units, clock: (Long) -> String, destinationName: String?, destination: LngLat?, live: LiveJourney? = null): List<LegItem> {
         val out = ArrayList<LegItem>()
+        var rideIndex = 0
         option.legs.forEachIndexed { i, leg ->
             when (leg) {
                 is TransitLegUi.Walk -> out.add(walk(leg, units, destinationName, destination))
                 is TransitLegUi.Ride -> {
-                    out.add(ride(leg, units, clock))
+                    out.add(ride(leg, units, clock, live?.statuses?.getOrNull(rideIndex)))
+                    rideIndex++
                     if (leg.changeHereSec > 0 && option.legs.getOrNull(i + 1) is TransitLegUi.Ride) {
                         out.add(LegItem.Change("Change at ${leg.toName}: allow at least ${TransitLegs.changeMinutes(leg.changeHereSec)} min (timetable)"))
                     }
@@ -86,13 +90,13 @@ object JourneyLegs {
         return LegItem.Walk(leg, "Walk to $to", detail, notes, end?.let { WalkTarget(targetName, it) }, warning)
     }
 
-    fun ride(leg: TransitLegUi.Ride, units: Units, clock: (Long) -> String): LegItem.Ride {
+    fun ride(leg: TransitLegUi.Ride, units: Units, clock: (Long) -> String, live: LiveStatus? = null): LegItem.Ride {
         val mode = TransitPlanner.modeLabel(leg.mode)
         val name = leg.lineName.takeIf { it.isNotBlank() }?.let { "$mode $it" } ?: mode
         val title = name + (leg.headsign.takeIf { it.isNotBlank() }?.let { " towards $it" } ?: "")
         val ridden = leg.stopsBetween + 1
         val stops = (if (ridden == 1) "1 stop" else "$ridden stops") + " · " + units.duration((leg.endEpochSec - leg.startEpochSec).toDouble())
         val platform = leg.platform.takeIf { it.isNotBlank() }?.let { ", platform $it" }.orEmpty()
-        return LegItem.Ride(leg, title, "${clock(leg.startEpochSec)} – ${clock(leg.endEpochSec)}", stops, "${leg.fromName}$platform → ${leg.toName}")
+        return LegItem.Ride(leg, title, "${clock(leg.startEpochSec)} – ${clock(leg.endEpochSec)}", stops, "${leg.fromName}$platform → ${leg.toName}", live)
     }
 }

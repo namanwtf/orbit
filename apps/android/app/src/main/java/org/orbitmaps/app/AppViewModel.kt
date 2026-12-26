@@ -599,6 +599,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         gates = { org.orbitmaps.app.features.StationGates.parse(roadFeatures().all) },
         // The journeys' walks on the offline street data; never while a trip is guided.
         walks = org.orbitmaps.app.transit.StreetWalkRouter(engine.offlineRouter, { _packs.value.installed }, { travel.value }, enabled = { !_nav.value.active }),
+        // Live transit times, only on an explicit tap; closed in Private mode (online.transitLive is null then).
+        liveSource = org.orbitmaps.app.transit.MotisLiveTransit(orbit.http),
+        liveServer = { online.value.transitLive },
     )
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */

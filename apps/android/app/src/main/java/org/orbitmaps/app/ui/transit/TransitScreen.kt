@@ -53,6 +53,8 @@ import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.transit.FailAction
 import org.orbitmaps.app.transit.JourneyLegs
 import org.orbitmaps.app.transit.LegItem
+import org.orbitmaps.app.transit.LiveJourney
+import org.orbitmaps.app.transit.LiveResult
 import org.orbitmaps.app.transit.WalkTarget
 import org.orbitmaps.app.transit.PackState
 import org.orbitmaps.app.transit.TransitController
@@ -191,12 +193,14 @@ private fun Ready(ui: TransitUi, pack: PackState.Ready, transit: TransitControll
                 TransitText.noStopNear(ui.stopNearStart, ui.stopNearDestination, TransitText.reach(units, ui.walkReachMeters))?.let { Note(it) }
             }
             ui.options.forEachIndexed { i, o ->
-                OptionCard(o, i == ui.selected, units, ::clock, zoneLabel, legs = { JourneyLegs.build(o, units, ::clock, ui.toLabel, ui.destination) }, onWalk = onWalk) { transit.select(i) }
+                val liveJourney = if (i == ui.selected) (ui.liveForSelected as? LiveResult.Ready)?.journey else null
+                OptionCard(o, i == ui.selected, units, ::clock, zoneLabel, legs = { JourneyLegs.build(o, units, ::clock, ui.toLabel, ui.destination, liveJourney) }, onWalk = onWalk) { transit.select(i) }
             }
+            LiveSection(ui, transit, ::clock)
         }
     }
     Spacer(Modifier.height(10.dp))
-    Note("Scheduled times, valid ${pack.validFrom} – ${pack.validUntil}. No live delays.")
+    Note(liveFooter(ui, pack))
     if (pack.attribution.isNotBlank()) Note(pack.attribution)
     if (pack.adapted) Note(stringResource(R.string.transit_feed_adapted))
 }
@@ -267,6 +271,59 @@ private fun SmallChip(text: String, onClick: () -> Unit) {
         Box(Modifier.clip(RoundedCornerShape(10.dp)).background(colors.line).padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(text, color = colors.text, fontSize = 13.sp)
         }
+    }
+}
+
+/**
+ * "Check live times" and what it found. One request per tap, for the selected
+ * journey only: no polling, no refresh on open. Shown only when a live transit
+ * server is set and Private mode is off ([TransitUi.canCheckLive]); the
+ * schedule above stays whatever happens here.
+ */
+@Composable
+private fun LiveSection(ui: TransitUi, transit: TransitController, clock: (Long) -> String) {
+    val colors = LocalOrbitColors.current
+    val option = ui.selectedOption
+    // Live times apply to a selected journey that has at least one ride.
+    if (option == null || option.walkOnly) return
+    when (val live = ui.liveForSelected) {
+        is LiveResult.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
+            Spacer(Modifier.width(10.dp))
+            Text("Checking live times…", color = colors.muted, fontSize = 13.sp)
+        }
+        is LiveResult.Error -> Column {
+            Text(live.message, color = colors.muted, fontSize = 13.sp)
+            if (ui.canCheckLive) {
+                Spacer(Modifier.height(6.dp))
+                SecondaryButton("Try live times again") { transit.checkLiveTimes() }
+            }
+        }
+        is LiveResult.Ready -> Column {
+            Text(liveSummary(live.journey, clock), color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            SecondaryButton("Refresh live times") { transit.checkLiveTimes() }
+        }
+        null -> if (ui.canCheckLive) {
+            SecondaryButton("Check live times (online)") { transit.checkLiveTimes() }
+            Spacer(Modifier.height(4.dp))
+            Note("Asks your transit server for real-time departures and delays. Only when you tap.")
+        }
+    }
+}
+
+/** One line summarising a live result: when it was fetched, or that the feed has no live data for this trip. */
+private fun liveSummary(journey: LiveJourney, clock: (Long) -> String): String =
+    if (journey.anyRealTime) "Live times as of ${clock(journey.fetchedAtSec)}" else "No live times for this journey right now — showing the schedule."
+
+/** The footer note: the schedule's validity, and where live times fit in. */
+private fun liveFooter(ui: TransitUi, pack: PackState.Ready): String {
+    val valid = "Scheduled times, valid ${pack.validFrom} – ${pack.validUntil}."
+    val ready = ui.liveForSelected as? LiveResult.Ready
+    return when {
+        ready != null && ready.journey.anyRealTime -> "$valid Live departures and delays are shown where the feed has them."
+        ui.canCheckLive -> "$valid Tap Check live times for real-time departures and delays."
+        else -> "$valid No live delays available offline."
     }
 }
 
