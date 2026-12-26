@@ -187,8 +187,12 @@ class DriveKeepEverythingTest {
     // ---- The compass ring and the progress strip, quieter -------------------------------------------
 
     @Test
-    fun theCompassRingIsQuieterThanTextAndKeepsItsSize() {
-        assertEquals(150, COMPASS_RING_DP)
+    fun theCompassRingIsQuieterThanTextAndHugsTheCar() {
+        // Tightened to hug the car (the sprite is at most 64 dp) instead of sweeping out past it,
+        // yet still larger than the car so it reads as a ring around it, not a disc on it.
+        assertEquals(116, COMPASS_RING_DP)
+        assertTrue("the ring hugs the car", COMPASS_RING_DP < 150)
+        assertTrue("the ring is still bigger than the car sprite", COMPASS_RING_DP > org.orbitmaps.app.nav.CarScale.MAX_DP)
         assertTrue(CompassRingStyle.RING_STROKE_DP <= 1.5f)
         assertTrue(CompassRingStyle.RING_ALPHA < 0.35f)
         assertTrue(CompassRingStyle.SIDE_ARC_STROKE_DP < 2.5f)

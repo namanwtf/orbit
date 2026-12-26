@@ -87,15 +87,15 @@ class DrivePlacementTest {
 
     @Test
     fun withoutRoomBesideTheRingTheCalloutRisesAboveIt() {
-        // A 320 dp phone: 65 dp beside the ring is too narrow, so the card keeps its width above the ring.
-        val car = car(320f, 760f, 132f)
+        // A 300 dp phone: 72 dp beside the ring is too narrow, so the card keeps its width above the ring.
+        val car = car(300f, 760f, 132f)
         val col = Slot(12f, 140f, 220f, 540f)
         val c = CalloutPlacement.place(col, 200f, card().heightAt, car, 8f, CalloutPlacement.MIN_BESIDE_DP)!!
         assertEquals(car.y - 8f, c.bottom, 0.01f)
         assertEquals(200f, c.w, 0.01f)
         assertFalse(c.overlaps(car))
         // In the frame, with the speed pill under the turn card, it fits between the two.
-        val f = layout.frame(320f, 760f, 132f, pillH, 72f, 173f, 48f, 222f, callout = card(), car = car)
+        val f = layout.frame(300f, 760f, 132f, pillH, 72f, 173f, 48f, 222f, callout = card(), car = car)
         f.callout?.let { assertFalse(it.overlaps(car)); assertFalse(it.overlaps(f.speed!!)) }
     }
 

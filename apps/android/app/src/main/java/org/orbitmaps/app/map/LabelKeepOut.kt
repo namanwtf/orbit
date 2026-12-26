@@ -54,7 +54,7 @@ object LabelKeepOut {
     /** Long side to short side of the images, each way: a box is covered by one or two of them. */
     val ASPECTS = listOf(1, 2, 4, 8)
 
-    /** Clear space round the compass ring (dp each side): the same 170 dp square the e2e labels check keeps clear when flat. */
+    /** Clear space round the compass ring (dp each side): the same square the e2e labels check keeps clear when flat (DriveLabelInk.RING_HALF_DP). */
     const val MARGIN_DP = 10.0
 
     /** Clear space round a panel (dp each side), so a name never touches its edge. */
@@ -97,7 +97,7 @@ object LabelKeepOut {
     /**
      * The compass ring round the car ([ringDp] across, flat) as drawn on a map tilted [pitchDeg]:
      * as wide as the ring, as tall as its foreshortened, slightly perspective-grown footprint, with
-     * [MARGIN_DP] round it. Flat it is the 170 dp square; at the drive's 45° about 170 × 140 dp.
+     * [MARGIN_DP] round it. Flat it is the ring's square; at the drive's 45° it is as wide but shorter.
      */
     fun ring(pitchDeg: Double, ringDp: Double): Box {
         val p = Math.toRadians(pitchDeg.coerceIn(0.0, 85.0))
