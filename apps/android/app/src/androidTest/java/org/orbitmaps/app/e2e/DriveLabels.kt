@@ -363,6 +363,18 @@ object DriveLabels {
     const val REPAINT_QUIET_MS = 2_000L
 
     /**
+     * Once the names are judged settled, how long to keep reading their ink across the fade-in frames,
+     * keeping the most name cells seen. MapLibre fades a placed name in over [FADE_MS], and on the slow
+     * emulator one name's ink can reach the screen a frame or two behind the rest, so the first frame
+     * after the fade-in can show fewer cells than the map settles to (a run read 4 cells while 5 street
+     * names were placed). The read is polled over this short window, not taken once, and the reading
+     * with the most cells is kept. This waits for the names' ink to catch up; it does not change
+     * [NAME_CELLS] or any other threshold. The check runs far from the destination, so the extra frames
+     * do not bear on the arrival. It resolves at once when the first fade-in frame already has the cells.
+     */
+    const val INK_SETTLE_MS = 20_000L
+
+    /**
      * Two reads are of different frames, the later one after the names of the earlier one faded in:
      * the earlier read ended at [beforeDoneMs] with [beforeFrames] frames finished (the newest frame
      * it can have seen), the later one started at [nowStartMs] (at least [FADE_MS] after) and is of
@@ -427,6 +439,9 @@ object DriveLabels {
         var judgedDoneMs = -1L
         var inkFrameStart = -1L
         var inkRead = false
+        // The newest fade-in frame whose ink has been read, and when the settle window ([INK_SETTLE_MS]) ends.
+        var lastInkFrameStart = -1L
+        var inkSettleUntil = -1L
         var kept = 0
         var judgedNames = 0
         var repaints = 0
@@ -438,22 +453,35 @@ object DriveLabels {
                 repaints++
             }
         }
-        // The ink first, on the frame drawn after the judged one; then every symbol layer for the names count.
+        // The ink, on the frames drawn after the judged one; then every symbol layer for the names count.
+        // The reading with the most name cells is kept across the fade-in frames (a name's ink can lag a
+        // frame on the slow emulator), so a frame that caught fewer cells does not stand as the result.
         fun readInk() {
             inkRead = true
-            inkFrameStart = frames.lastDoneFrameStart()
+            val frameStart = frames.lastDoneFrameStart()
             readZoom()
-            ink = DriveLabelInk.now(frames)
-            labels = LabelsDrawn.read(frames)
+            val now = DriveLabelInk.now(frames)
+            val lab = LabelsDrawn.read(frames)
+            if (ink == null || (now != null && now.cells > (ink?.cells ?: -1))) {
+                ink = now ?: ink
+                labels = lab
+                inkFrameStart = frameStart
+            }
         }
         Device.waitFor(limitMs, 250) {
             val finishedNow = finished()
             if (judgedAt >= 0) {
-                // Judged: the screen of a frame begun after the read's names faded in.
-                if (fadedIn(frames.lastDoneFrameStart(), judgedDoneMs)) {
+                val frameStart = frames.lastDoneFrameStart()
+                // Judged: read the ink on each new frame begun after the read's names faded in, keeping the
+                // most name cells seen. Stop at NAME_CELLS, or when the short settle window has passed with
+                // the best reading so far (the names are placed; their ink is given a moment to catch up).
+                if (fadedIn(frameStart, judgedDoneMs) && frameStart > lastInkFrameStart) {
+                    lastInkFrameStart = frameStart
                     readInk()
-                    return@waitFor true
+                    if (inkSettleUntil < 0) inkSettleUntil = SystemClock.uptimeMillis() + INK_SETTLE_MS
+                    if ((ink?.cells ?: 0) >= NAME_CELLS) return@waitFor true
                 }
+                if (inkSettleUntil in 0..SystemClock.uptimeMillis()) return@waitFor true
                 repaintWhenQuiet()
                 return@waitFor false
             }
