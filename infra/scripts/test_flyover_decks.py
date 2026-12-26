@@ -216,6 +216,38 @@ class DecksTest(unittest.TestCase):
         ys = [p[1] for p in full]
         self.assertAlmostEqual((max(ys) - min(ys)) * mpu, 15.0, delta=0.05, msg="15 m wide, centred on the way")
 
+    def test_curved_deck_follows_the_bend_as_short_chords(self):
+        # A long curved flyover (a quarter-circle arc, radius 150 m, finely mapped). The full-height middle
+        # must trace the bend as many short chords, not a few long straight segments that read as a coarse
+        # "block, block, block". The fine centreline tolerance (SIMPLIFY_M) bounds how long a chord can get.
+        R = 150.0
+        start = (77.40, LAT0)
+        m_lon = 111320.0 * math.cos(math.radians(start[1]))
+        n = 60
+        arc = []
+        for i in range(n + 1):
+            a = (math.pi / 2) * i / n
+            arc.append((start[0] + (R * math.sin(a)) / m_lon, start[1] + (R * (1 - math.cos(a))) / M_LAT))
+        out, _counts = fd.decks([way(arc, layer="1", lanes="2")])
+        full = [r for r, _c, _lv, t in out if t == fd.RAMP_UNITS]
+        self.assertEqual(len(full), 1, "one full-height middle piece along the curve")
+        ring = full[0]
+        mpu = fd.metres_per_unit(ring[0][1])
+        seglens = [math.hypot(x1 - x0, y1 - y0) * mpu for (x0, y0), (x1, y1) in zip(ring, ring[1:])]
+        # The curve is cut into many short pieces (not two long chords), and the longest chord stays short
+        # enough that the ribbon reads as a smooth bend. At the old 0.75 m tolerance the longest chord was
+        # ~27 m; the fine tolerance keeps it well under 20 m.
+        self.assertGreater(len(ring), 12, "the bend is traced by many vertices, not a few long chords")
+        self.assertLess(max(seglens), 18.0, "no long straight chord along the curved carriageway")
+
+    def test_straight_deck_keeps_the_minimal_ribbon(self):
+        # A straight full-height carriageway stays a single rectangle: finer curve tracing must not add
+        # vertices (and GPU cost) where the road does not bend.
+        out, _counts = fd.decks([way(east((77.36, LAT0), 300, 4), layer="1", lanes="4")])
+        full = [r for r, _c, _lv, t in out if t == fd.RAMP_UNITS]
+        self.assertEqual(len(full), 1)
+        self.assertEqual(len(full[0]), 5, "four corners and the closing point: no extra vertices on a straight run")
+
     def test_ways_of_one_bridge(self):
         # A flyover in two ways (split where a lane count changes) and a ramp joining it mid-way, a level up.
         a = east((77.36, LAT0), 150, 3)

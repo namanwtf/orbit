@@ -9,6 +9,11 @@ Dates are UTC.
 
 ### Fixed
 - The moving car now stays on the road you're actually on instead of hopping to a road running alongside it — a service road, or a surface road beneath a flyover — when the GPS signal is noisy in dense, built-up areas.
+- 3D buildings now stand at varied, plausible heights instead of all appearing as uniform low blocks: where a building's height isn't recorded in the map data — most buildings — the map fills in an estimate from its footprint rather than drawing it at a flat one storey. Downloaded regions get this when their map is rebuilt.
+- Curved elevated roads in the 3D map now follow their bends as a smooth ribbon instead of looking faceted — a "block, block, block" along the curve. The raised carriageway is traced more finely in the map data, with no extra detail on straight stretches. Downloaded regions get this when their map is rebuilt.
+
+### Changed
+- Refreshed the project README: a more visual layout with the screenshots near the top, a short highlights section, the current feature set (3D map and car, smooth flyovers, power-saving mode, smaller region updates), and up-to-date worldwide coverage (571 regions across 186 countries and all seven continents).
 
 ### In progress
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
