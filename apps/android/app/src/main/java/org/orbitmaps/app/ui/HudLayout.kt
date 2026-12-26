@@ -206,6 +206,14 @@ class HudLayout(
         notes: List<Pair<Float, Float>> = emptyList(),
         /** The along-the-route callout, when there is one. */
         callout: CalloutSize? = null,
+        /**
+         * The callout keeps its bottom-left place against the speed pill and its hazard notes: set on the
+         * final approach, where the callout holds the car parks near the destination ([OnTheWay.Callout.parkingFirst]).
+         * Then the speed pill and its notes stop above the callout rather than take its slot, so the
+         * parking suggestion shows reliably from [RoadAhead.PARKING_APPROACH_M] instead of coming and going.
+         * A note with no room below the pill still goes beside it, as before; nothing is dropped for the callout.
+         */
+        calloutPriority: Boolean = false,
         /** The follow car with its ring ([carKeepOut]); null leaves it out of the rules. */
         car: Slot? = null,
     ): HudFrame {
@@ -249,18 +257,23 @@ class HudLayout(
 
         // The speed pill: top-left under the column's content (portrait), or at the top of the free map
         // area (landscape); it may use the room down to the trip pill (the callout gives way to it).
+        // A priority callout (the car parks on the final approach) keeps its place: the pill and its notes
+        // then stop above it (portrait) rather than take its slot, so the parking suggestion never comes and goes.
+        val reserveCallout = calloutPriority && !landscape && calloutSlot != null
         val cornerX = freeX
         val cornerY = if (landscape) margin else if (contentH > 0.1f) top + contentH + gap else top
-        val cornerBottom = if (landscape) height - margin else bottom
+        val cornerBottom = if (landscape) height - margin else if (reserveCallout) calloutSlot!!.y - gap else bottom
         val cornerRight = if (landscape) rightEdge else leftLimit
         val corner = if (speedWidth > 0.1f && speedHeight > 0.1f) {
             SpeedCorner.place(cornerX, cornerY, speedWidth, speedHeight, notes, cornerBottom, cornerRight, listOfNotNull(car, buttons, railSlot), gap, noteGap, minY = if (landscape) margin else top)
         } else {
             null
         }
-        // The callout waits while the speed pill or a note needs its place.
+        // The callout waits while the speed pill or a note needs its place — unless its slot was reserved
+        // ([reserveCallout]: a priority callout in portrait), which the pill and its notes were already kept
+        // out of. A note with no room below the pill goes beside it either way, so none is dropped for the callout.
         val taken = listOfNotNull(corner?.pill) + (corner?.notes ?: emptyList())
-        if (calloutSlot != null && taken.any { it.overlaps(calloutSlot.grow(gap)) }) calloutSlot = null
+        if (!reserveCallout && calloutSlot != null && taken.any { it.overlaps(calloutSlot.grow(gap)) }) calloutSlot = null
 
         val free = if (landscape) Slot(freeX, margin, (rightEdge - freeX).coerceAtLeast(0f), fullH) else Slot(margin, top, (rightEdge - margin).coerceAtLeast(0f), midH)
         return HudFrame(landscape, turn, pill, attribution, railSlot, corner?.pill, corner?.scale ?: 1f, corner?.notes ?: emptyList(), buttons, stack, stackBox, calloutSlot, car, free, corner?.overflow == true)
