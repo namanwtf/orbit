@@ -89,22 +89,21 @@ class CarPuckLookTest {
     }
 
     @Test
-    fun theRearBandIsSixtyDegreesEitherSideOfStraightBehind() {
-        // The upright chase billboard reads as a 3D car only within 60° of the rear 3/4 (relative
-        // yaw 0); outside it the baked frame is a side/front elevation that stands up like a wall.
-        assertEquals(60, CarSprite.CHASE_YAW_BAND)
+    fun theChaseBandCoversTheFullCircleSoEveryFrameReadsAsAThreeDimensionalCar() {
+        // The toward-camera frames are now baked in elevation (car3d.ts drops the camera as the car
+        // turns to face the viewer), so the upright chase billboard reads as a 3D car at every
+        // relative yaw — the band is the full half-circle and every grid frame qualifies.
+        assertEquals(180, CarSprite.CHASE_YAW_BAND)
         for (yaw in CarSprite.yaws()) {
-            assertEquals("yaw $yaw", yaw <= 60 || yaw >= 300, CarSprite.readsAsChase(yaw))
+            assertTrue("yaw $yaw", CarSprite.readsAsChase(yaw))
         }
-        // The rear 3/4 and the three-quarter angles are chase; side-on (~90/270) and front (~180) are not.
+        // Rear 3/4, side-on (~90/270) and head-on (~180) all read as a 3D car now.
         assertTrue(CarSprite.readsAsChase(0))
         assertTrue(CarSprite.readsAsChase(60))
+        assertTrue(CarSprite.readsAsChase(90))
+        assertTrue(CarSprite.readsAsChase(180))
+        assertTrue(CarSprite.readsAsChase(270))
         assertTrue(CarSprite.readsAsChase(300))
-        assertFalse(CarSprite.readsAsChase(75))
-        assertFalse(CarSprite.readsAsChase(90))
-        assertFalse(CarSprite.readsAsChase(180))
-        assertFalse(CarSprite.readsAsChase(270))
-        assertFalse(CarSprite.readsAsChase(285))
     }
 
     @Test
@@ -132,17 +131,19 @@ class CarPuckLookTest {
     }
 
     @Test
-    fun aCarFacingAcrossOrTowardTheViewerFallsBackToTheFlatTopDownCar() {
-        // Past the rear band the upright billboard would be a flat side/front cutout "on a wall", so the
-        // flat top-down car (OrbitStyle PUCK_CAR, which lies on the road) is used instead — no chase sprite.
+    fun aCarFacingAcrossOrTowardTheViewerAlsoGetsTheChaseSpriteOnATiltedMap() {
+        // The front and side frames now read as a 3D car (car3d.ts bakes the toward-camera frames in
+        // elevation), so on a tilted map every heading gets the chase sprite — no flat-top-down fallback.
         for (rel in listOf(75.0, 90.0, 135.0, 180.0, 225.0, 270.0, 285.0)) {
             val look = CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = rel)
-            assertFalse("rel $rel should fall back to flat", look.chase)
-            assertNull(look.sprite)
+            assertTrue("rel $rel should be the 3D chase car", look.chase)
+            assertEquals(CarSprite.chaseSprite(45, CarSprite.yawBucket(rel)), look.sprite)
         }
-        // The band edge: 60° off is still chase, but a bucket past it (75°) is flat.
-        assertTrue(CarPuckLook.of(45.0, 0.0, 60.0).chase)
-        assertFalse(CarPuckLook.of(45.0, 0.0, 75.0).chase)
+        // Head-on is the toward-camera front frame.
+        assertEquals("car-p45-y180", CarPuckLook.of(45.0, 0.0, 180.0).sprite)
+        // Side-on both ways.
+        assertEquals("car-p45-y090", CarPuckLook.of(45.0, 0.0, 90.0).sprite)
+        assertEquals("car-p45-y270", CarPuckLook.of(45.0, 0.0, 270.0).sprite)
     }
 
     @Test

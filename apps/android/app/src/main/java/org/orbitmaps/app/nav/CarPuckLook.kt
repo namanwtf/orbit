@@ -49,16 +49,19 @@ object CarSprite {
 
     /**
      * How far either side of straight-behind (relative yaw 0, the rear 3/4) the upright chase
-     * billboard still reads as a real 3D vehicle. Past it the baked frame is a side (~90°/270°) or
-     * front (~180°) elevation that, stood up to the screen, looks like a flat cutout riding "on a
-     * wall" (owner device feedback), so there the flat top-down car — which lies on the road and
-     * foreshortens with it — is used instead ([CarPuckLook]). Chosen by inspecting the rendered
-     * frames: out to 60° the rear corner and tail-lights still give the car depth; by 75° it is
-     * side-on and flat.
+     * billboard still reads as a real 3D vehicle — now the full half-circle, so every baked frame
+     * is used and the chase car reads as 3D at every map rotation (sides and front included). The
+     * grid's toward-camera frames (~180°) used to render almost top-down, so stood up to the screen
+     * they looked like a flat cutout and the flat top-down car was used there instead (owner device
+     * feedback). The grid is now baked with the camera dropped toward the horizon as the car turns
+     * to face the viewer (apps/web/src/map/car3d.ts), so the windscreen, bonnet, grille and
+     * headlights read in elevation and the front is a real 3D front — so there is no longer a yaw
+     * where the billboard falls flat, and the only fallback left is the near-flat map
+     * ([CarPuckLook.MIN_CHASE_PITCH_DEG]).
      */
-    const val CHASE_YAW_BAND = 60
+    const val CHASE_YAW_BAND = 180
 
-    /** Does the relative-yaw [bucket] fall in the rear band ([CHASE_YAW_BAND]), where the chase billboard reads as a 3D car? */
+    /** Does the relative-yaw [bucket] fall in the band ([CHASE_YAW_BAND]) where the chase billboard reads as a 3D car? With the full-circle band every frame qualifies. */
     fun readsAsChase(yawBucket: Int): Boolean = yawBucket <= CHASE_YAW_BAND || yawBucket >= 360 - CHASE_YAW_BAND
 
     /** The asset/base name of the chase sprite for a (pitch, yaw) bucket: car-p{pp}-y{yyy}, e.g. car-p45-y090. */
@@ -74,16 +77,16 @@ object CarSprite {
  * 3D vehicle at any tilt. So on near-flat ground (below [MIN_CHASE_PITCH_DEG])
  * the flat top-down car is kept, where it still reads right from above.
  *
- * Once the map is tilted, the car is drawn as a real 3D vehicle while it points
- * roughly away from the camera (the rear band, [CarSprite.CHASE_YAW_BAND]): the
- * chase sprite is the frame of the pitch×relative-yaw grid whose baked-in facing
- * matches the car's heading relative to the map camera ([CarSprite]), drawn as an
- * upright screen billboard. When the car instead faces across or toward the viewer
- * (after a compass tap to north-up, or a hand-rotation of the map), that upright
- * billboard would be a flat side/front cutout standing up "on a wall", so the flat
- * top-down car is kept there too — it lies on the road and foreshortens with it.
- * No per-frame 3D work on the phone (docs/battery.md). Pure, so the choice is
- * unit-tested ([CarPuckLookTest]).
+ * Once the map is tilted, the car is drawn as a real 3D vehicle whichever way it
+ * points ([CarSprite.CHASE_YAW_BAND], now the full circle): the chase sprite is
+ * the frame of the pitch×relative-yaw grid whose baked-in facing matches the car's
+ * heading relative to the map camera ([CarSprite]), drawn as an upright screen
+ * billboard. Facing away, across or toward the viewer (after a compass tap to
+ * north-up, or a hand-rotation of the map) all read as a 3D car, because the grid
+ * is baked with the camera dropping toward the horizon as the car turns to face
+ * the viewer, so the front is seen in elevation rather than flattened to a
+ * top-down plan (apps/web/src/map/car3d.ts). No per-frame 3D work on the phone
+ * (docs/battery.md). Pure, so the choice is unit-tested ([CarPuckLookTest]).
  *
  * [sprite] is the chosen chase frame's base name, or null when flat.
  */
@@ -94,9 +97,9 @@ data class CarPuckLook(val chase: Boolean, val sprite: String?) {
 
         /**
          * The look for the live camera and the car's heading. The flat top-down car ([chase] false, no
-         * [sprite]) on a near-flat map, or when the car points too far off straight-behind for the upright
-         * chase billboard to read as a 3D vehicle ([CarSprite.readsAsChase]); otherwise the chase sprite
-         * for the camera pitch and the car's relative bearing ([CarSprite.chaseSprite]).
+         * [sprite]) on a near-flat map; otherwise, once the map is tilted, the 3D chase sprite for the
+         * camera pitch and the car's relative bearing ([CarSprite.chaseSprite]), whichever way the car
+         * points — the whole grid reads as a 3D car ([CarSprite.readsAsChase], the full-circle band).
          */
         fun of(cameraPitchDeg: Double, cameraBearingDeg: Double, carBearingDeg: Double): CarPuckLook {
             if (cameraPitchDeg < MIN_CHASE_PITCH_DEG) return CarPuckLook(false, null)
