@@ -7,6 +7,9 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- See live transit departures and delays when you tap to check, on top of the offline schedules: each ride on a planned journey shows whether it's on time, running late or early, or cancelled. It only goes online for the one trip you ask about, never in the background, and the offline timetable stays in place when you're offline.
+
 ### Changed
 - Refreshed the project README: a more visual layout with the screenshots near the top, a short highlights section, the current feature set (3D map and car, smooth flyovers, power-saving mode, smaller region updates), and up-to-date worldwide coverage (571 regions across 186 countries and all seven continents).
 

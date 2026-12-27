@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.orbitmaps.app.transit.LegItem
+import org.orbitmaps.app.transit.LiveKind
+import org.orbitmaps.app.transit.LiveStatus
 import org.orbitmaps.app.transit.TransitPlanner
 import org.orbitmaps.app.transit.WalkTarget
 import org.orbitmaps.app.ui.Glyph
@@ -100,6 +102,10 @@ private fun RideRow(item: LegItem.Ride, time: String, last: Boolean) {
             }
             Spacer(Modifier.width(8.dp))
             Text(item.times, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            item.live?.takeIf { it.known }?.let {
+                Spacer(Modifier.width(6.dp))
+                LiveChip(it)
+            }
         }
         Spacer(Modifier.height(2.dp))
         Text(item.title, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -132,6 +138,24 @@ private fun WalkRow(item: LegItem.Walk, time: String, last: Boolean, onWalk: (Wa
         }
         for (note in item.notes) Text(note, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         item.warning?.let { Text(it, color = colors.warningInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** A small live-status badge on a ride: green on time / early, amber late, red cancelled. */
+@Composable
+private fun LiveChip(status: LiveStatus) {
+    val colors = LocalOrbitColors.current
+    val tint = when (status.kind) {
+        LiveKind.ON_TIME, LiveKind.EARLY -> colors.goodInk
+        LiveKind.LATE -> colors.warningInk
+        LiveKind.CANCELLED -> colors.dangerInk
+        LiveKind.UNKNOWN -> colors.muted
+    }
+    Box(
+        Modifier.clip(RoundedCornerShape(6.dp)).background(tint.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 2.dp)
+            .semantics { contentDescription = "Live: ${status.label}" },
+    ) {
+        Text(status.label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

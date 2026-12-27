@@ -573,6 +573,18 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 }
             },
         )
+        add(
+            SettingsEntry(listOf("Live transit times", "transit", "departures", "delays", "realtime", "real-time", "MOTIS", "Transitous", "timetables server")) {
+                UrlField("Live transit times (MOTIS)", s.transitUrl, placeholder = "None: offline schedules only") { url ->
+                    vm.updateSettings { it.copy(transitUrl = url) }
+                }
+                Hint("Gets the trip's stops and time only.", more = "Default: api.transitous.org (community MOTIS instance, open source). Empty: offline schedules only. Asked once each time you tap Check live times on a journey; never in the background, never on a timer.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Transitous") { vm.updateSettings { it.copy(transitUrl = OrbitSettings.DEFAULT_TRANSIT_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(transitUrl = "") } }
+                }
+            },
+        )
     }
     // A glyph server is online too: unused in Private mode (OnlineAccess.userGlyphs), so hidden then.
     if (!s.privateMode) {

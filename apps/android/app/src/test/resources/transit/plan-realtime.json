@@ -1,0 +1,71 @@
+{
+  "_comment": "A cut-down MOTIS/Transitous v5 /plan response for the live-times tests: the leg fields LiveTimes reads (scheduled vs live times, realTime, cancelled, line names), in the shape apps/web/src/transit/motis.ts parses. Two itineraries; times carry zone offsets so timezone handling is exercised.",
+  "itineraries": [
+    {
+      "duration": 1560,
+      "startTime": "2026-03-02T08:03:00+02:00",
+      "endTime": "2026-03-02T08:29:00+02:00",
+      "transfers": 1,
+      "legs": [
+        {
+          "mode": "WALK",
+          "from": { "name": "Start", "lat": 0.0, "lon": 0.0 },
+          "to": { "name": "Central", "lat": 0.001, "lon": 0.0 },
+          "startTime": "2026-03-02T08:03:00+02:00",
+          "endTime": "2026-03-02T08:04:00+02:00",
+          "duration": 60
+        },
+        {
+          "mode": "SUBWAY",
+          "from": { "name": "Central", "lat": 0.001, "lon": 0.0, "departure": "2026-03-02T08:07:00+02:00", "scheduledDeparture": "2026-03-02T08:04:00+02:00" },
+          "to": { "name": "Delta", "lat": 0.02, "lon": 0.0 },
+          "startTime": "2026-03-02T08:07:00+02:00",
+          "endTime": "2026-03-02T08:19:00+02:00",
+          "scheduledStartTime": "2026-03-02T08:04:00+02:00",
+          "scheduledEndTime": "2026-03-02T08:16:00+02:00",
+          "realTime": true,
+          "cancelled": false,
+          "displayName": "M1",
+          "routeShortName": "M1",
+          "headsign": "Delta"
+        },
+        {
+          "mode": "BUS",
+          "from": { "name": "Delta", "lat": 0.02, "lon": 0.0 },
+          "to": { "name": "Harbour", "lat": 0.03, "lon": 0.0 },
+          "startTime": "2026-03-02T08:22:00+02:00",
+          "endTime": "2026-03-02T08:29:00+02:00",
+          "scheduledStartTime": "2026-03-02T08:22:00+02:00",
+          "scheduledEndTime": "2026-03-02T08:29:00+02:00",
+          "realTime": true,
+          "cancelled": false,
+          "displayName": "B5",
+          "routeShortName": "B5",
+          "headsign": "Harbour"
+        }
+      ]
+    },
+    {
+      "duration": 1500,
+      "startTime": "2026-03-02T08:34:00+02:00",
+      "endTime": "2026-03-02T08:59:00+02:00",
+      "transfers": 0,
+      "legs": [
+        {
+          "mode": "TRAM",
+          "from": { "name": "Central", "lat": 0.001, "lon": 0.0 },
+          "to": { "name": "Harbour", "lat": 0.03, "lon": 0.0 },
+          "startTime": "2026-03-02T08:34:00+02:00",
+          "endTime": "2026-03-02T08:59:00+02:00",
+          "scheduledStartTime": "2026-03-02T08:34:00+02:00",
+          "scheduledEndTime": "2026-03-02T08:59:00+02:00",
+          "realTime": true,
+          "cancelled": true,
+          "displayName": "T3",
+          "routeShortName": "T3",
+          "headsign": "Harbour"
+        }
+      ]
+    }
+  ]
+}
