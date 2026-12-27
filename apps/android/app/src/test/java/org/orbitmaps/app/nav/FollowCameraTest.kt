@@ -146,6 +146,26 @@ class FollowCameraTest {
         assertEquals(plain.pose.zoom, back.pose.zoom, 1e-9) // the speed-based zoom, no offset
     }
 
+    @Test
+    fun aSpeedHoveringOnAZoomBoundaryDoesNotFlipTheFollowZoom() {
+        val cam = FollowCamera()
+        // Cruising at 5 m/s (18 km/h): the follow zoom settles on that speed bucket.
+        val base = cam.next(info, hud(500.0), 5.0, TravelMode.DRIVE)!!.pose.zoom
+        assertEquals(CameraModel.zoomFor(5.0), base, 1e-9)
+        // The GPS speed now wanders a little either side of the 5.0 <-> 7.5 edge (6.25 m/s). Without
+        // the hysteresis the zoom would flip between two levels every fix (the camera hunting); here
+        // it holds steady.
+        var travelled = 520.0
+        for (s in listOf(6.4, 6.0, 6.6, 6.1, 5.9, 6.5)) {
+            val z = cam.next(info, hud(travelled), s, TravelMode.DRIVE)!!.pose.zoom
+            assertEquals("zoom holds at $s m/s", base, z, 1e-9)
+            travelled += 20.0
+        }
+        // A sustained, clear speed-up still moves the zoom at once — no lag on a real change.
+        val up = cam.next(info, hud(travelled), 12.0, TravelMode.DRIVE)!!.pose.zoom
+        assertEquals(CameraModel.zoomFor(12.0), up, 1e-9)
+    }
+
     // A route that runs due north, then turns hard east — a 90° corner to ease round.
     private val bendN = GeographicCoordinate(52.02, 4.90)
     private val bendE = GeographicCoordinate(52.02, 4.94)
