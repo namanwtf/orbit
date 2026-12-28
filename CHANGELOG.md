@@ -7,11 +7,15 @@ Dates are UTC.
 
 ## Unreleased
 
+### Added
+- See live transit departures and delays when you tap to check, on top of the offline schedules: each ride on a planned journey shows whether it's on time, running late or early, or cancelled. It only goes online for the one trip you ask about, never in the background, and the offline timetable stays in place when you're offline.
+
 ### Changed
 - Refreshed the project README: a more visual layout with the screenshots near the top, a short highlights section, the current feature set (3D map and car, smooth flyovers, power-saving mode, smaller region updates), and up-to-date worldwide coverage (571 regions across 186 countries and all seven continents).
 
 ### Fixed
 - The junction close-up under the turn card now appears with real lead time before a turn instead of popping up right at it: how early it opens scales with the road's speed, so on a fast road or expressway you see the junction well ahead, while in slow town traffic it still opens at the usual distance.
+- The car on the map now looks three-dimensional from any angle, not just from behind: when you turn the camera round to look at it from the side or head-on, you see a real car front — windscreen, bonnet, grille and headlights — instead of the car flattening into a top-down shape.
 - Smoother, more natural camera motion while driving: the map no longer zooms in and out on its own ("hunting") when your speed hovers around a threshold, such as in stop-start town traffic or a steady cruise — the zoom now holds until your speed really changes.
 - Parking suggestions near your destination now appear earlier and stay put on the final approach, instead of popping in late when you're almost there — the speed pill and hazard notes no longer crowd them out of their spot.
 - The moving car now stays on the road you're actually on instead of hopping to a road running alongside it — a service road, or a surface road beneath a flyover — when the GPS signal is noisy in dense, built-up areas.

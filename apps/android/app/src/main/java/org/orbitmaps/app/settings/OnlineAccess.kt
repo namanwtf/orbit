@@ -33,6 +33,8 @@ data class OnlineAccess(
     val search: String?,
     val routing: String?,
     val updates: String? = null,
+    /** Live transit times server (MOTIS/Transitous), usable only on an explicit tap; null in Private mode or when unset. */
+    val transitLive: String? = null,
     val searchAsYouType: Boolean = false,
     val autoRouting: Boolean = false,
     val autoUpdates: Boolean = false,
@@ -59,6 +61,7 @@ data class OnlineAccess(
                 search = search,
                 routing = routing,
                 updates = updates,
+                transitLive = if (allows(OnlineService.TIMETABLES_LIVE, tapped = true)) url(s.transitUrl) else null,
                 searchAsYouType = search != null && allows(OnlineService.SEARCH, tapped = false),
                 autoRouting = routing != null && allows(OnlineService.ROUTING, tapped = false),
                 autoUpdates = updates != null && allows(OnlineService.UPDATE_CHECK, tapped = false),

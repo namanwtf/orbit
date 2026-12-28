@@ -30,6 +30,9 @@ enum class OnlineService {
 
     /** A map report or a map answer sent as an OpenStreetMap note. */
     MAP_REPORT,
+
+    /** Live transit times (departures and journey delays), fetched when the user taps to check. */
+    TIMETABLES_LIVE,
 }
 
 /**
@@ -100,6 +103,8 @@ object OnlinePolicy {
             OnlineService.UPDATE_CHECK -> userTapped || switches.autoUpdateCheck
             OnlineService.MAP_UPDATE_CHECK -> userTapped || switches.autoMapUpdateCheck
             OnlineService.SHORT_LINK -> userTapped || switches.autoShortLinks
+            // Live times only ever go out on an explicit tap: never automatically, whatever the switches.
+            OnlineService.TIMETABLES_LIVE -> userTapped
             OnlineService.REGION_LIST, OnlineService.DOWNLOAD, OnlineService.MAP_REPORT -> userTapped
         }
     }
