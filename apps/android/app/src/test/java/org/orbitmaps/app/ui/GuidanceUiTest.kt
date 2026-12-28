@@ -93,8 +93,11 @@ class GuidanceUiTest {
         val turn = Maneuver("turn", "left")
         assertEquals(JunctionSchematic.Source.CORE, JunctionSchematic.source(fork, 300.0, false, hasCore = true))
         assertEquals(JunctionSchematic.Source.ROUTE, JunctionSchematic.source(fork, 300.0, false, hasCore = false))
-        // Same window as the route-only card: not 800 m out, not once past the junction.
-        assertNull(JunctionSchematic.source(fork, 700.0, false, hasCore = true))
+        // The schematic data is built across the whole build window (SHOW_WITHIN_M, now 1000 m, so a
+        // fast road's speed-scaled enlargement has data ready); still nothing beyond it, nor once past
+        // the junction. The panel's own display window (Enlargement.leadFor) gates when it actually shows.
+        assertEquals(JunctionSchematic.Source.CORE, JunctionSchematic.source(fork, 700.0, false, hasCore = true))
+        assertNull(JunctionSchematic.source(fork, 1_100.0, false, hasCore = true))
         assertNull(JunctionSchematic.source(fork, 2.0, false, hasCore = true))
         // Plain turns get no card unless another maneuver follows closely.
         assertNull(JunctionSchematic.source(turn, 150.0, false, hasCore = false))

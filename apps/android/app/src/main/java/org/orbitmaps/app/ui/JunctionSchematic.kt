@@ -58,8 +58,13 @@ object JunctionSchematic {
     fun beforeFor(bendBeforeM: Double?): Double =
         if (bendBeforeM == null || bendBeforeM > BEND_WINDOW_M) BEFORE_M else maxOf(BEFORE_M, bendBeforeM + BEND_LEAD_M)
 
-    /** The card shows this close to the maneuver. */
-    const val SHOW_WITHIN_M = 400.0
+    /**
+     * The schematic data is built this close to the maneuver. Matches the enlargement's maximum
+     * lead ([Enlargement.ENLARGE_MAX_M]) so that on a fast road the picture has data ready by the
+     * time its speed-scaled window opens; the panel itself still only shows within that window
+     * ([Enlargement.leadFor]), so slow roads are unchanged.
+     */
+    const val SHOW_WITHIN_M = 1000.0
 
     /** Maneuvers where a picture helps more than the arrow alone. */
     fun isComplex(m: Maneuver, thenFollowsClosely: Boolean): Boolean {
@@ -207,14 +212,41 @@ object JunctionSchematic {
      * is unit-tested apart from Compose.
      */
     object Enlargement {
-        /** The enlargement appears from this far out, a little closer than the schematic's own window. */
+        /**
+         * The floor lead: how far out the enlargement appears on a slow road, or when the
+         * road's speed is unknown. On faster roads the lead grows with speed ([leadFor]) so
+         * the picture is always on screen well before the turn, never popping up right at it.
+         */
         const val ENLARGE_WITHIN_M = 350.0
+
+        /** The cap: the enlargement never appears earlier than this, however fast the road. */
+        const val ENLARGE_MAX_M = 1000.0
+
+        /**
+         * The lead time: the enlargement aims to be on screen this many seconds before the
+         * maneuver. At road speed that sets the lead distance ([leadFor]), clamped to
+         * [ENLARGE_WITHIN_M]..[ENLARGE_MAX_M]. ~18 s is roughly the voice "prepare" cue's lead.
+         */
+        const val LEAD_SECONDS = 18.0
 
         /** Gone once this close: the junction is passed, so the panel comes down. */
         const val PASSED_M = 12.0
 
-        /** Whether the enlargement should be on screen at [distanceToManeuverM] from the maneuver. */
-        fun visible(distanceToManeuverM: Double): Boolean = distanceToManeuverM in PASSED_M..ENLARGE_WITHIN_M
+        /**
+         * Lead distance for a road where the car is travelling at [speedMps] (metres per second):
+         * [LEAD_SECONDS] of travel, clamped to [ENLARGE_WITHIN_M]..[ENLARGE_MAX_M]. Null or
+         * non-positive speed (unknown) falls back to the floor so behaviour never regresses.
+         */
+        fun leadFor(speedMps: Double?): Double =
+            if (speedMps == null || speedMps <= 0.0) ENLARGE_WITHIN_M
+            else (speedMps * LEAD_SECONDS).coerceIn(ENLARGE_WITHIN_M, ENLARGE_MAX_M)
+
+        /**
+         * Whether the enlargement should be on screen at [distanceToManeuverM] from the maneuver,
+         * given a [leadM] lead distance (default the floor, [ENLARGE_WITHIN_M]).
+         */
+        fun visible(distanceToManeuverM: Double, leadM: Double = ENLARGE_WITHIN_M): Boolean =
+            distanceToManeuverM in PASSED_M..leadM
     }
 
     /** The part of the polyline between two distances, with interpolated ends. */

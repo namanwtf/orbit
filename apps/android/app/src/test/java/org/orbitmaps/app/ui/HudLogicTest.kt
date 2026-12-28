@@ -144,7 +144,7 @@ class HudLogicTest {
         assertTrue(JunctionSchematic.shouldShow(Maneuver("off ramp", "right"), 350.0, false))
         assertTrue(JunctionSchematic.shouldShow(Maneuver("turn", "left"), 120.0, thenFollowsClosely = true))
         assertFalse(JunctionSchematic.shouldShow(Maneuver("turn", "left"), 120.0, false))
-        assertFalse(JunctionSchematic.shouldShow(Maneuver("fork", "slight left"), 900.0, false))
+        assertFalse(JunctionSchematic.shouldShow(Maneuver("fork", "slight left"), 1_100.0, false))
         assertFalse(JunctionSchematic.shouldShow(Maneuver("arrive"), 100.0, true))
         assertNull(JunctionSchematic.from(listOf(LngLat(0.0, 0.0)), doubleArrayOf(0.0), 0.0))
     }
@@ -159,6 +159,25 @@ class HudLogicTest {
         assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.ENLARGE_WITHIN_M + 1))
         assertFalse(JunctionSchematic.Enlargement.visible(JunctionSchematic.Enlargement.PASSED_M - 1))
         assertFalse(JunctionSchematic.Enlargement.visible(0.0))
+    }
+
+    @Test
+    fun junctionEnlargementLeadGrowsWithRoadSpeed() {
+        val e = JunctionSchematic.Enlargement
+        // Unknown or stationary: the floor lead, so slow roads are unchanged.
+        assertEquals(e.ENLARGE_WITHIN_M, e.leadFor(null), 0.0)
+        assertEquals(e.ENLARGE_WITHIN_M, e.leadFor(0.0), 0.0)
+        // Slow road (e.g. 30 km/h ~ 8.3 m/s): 18 s is under the floor, so the floor holds.
+        assertEquals(e.ENLARGE_WITHIN_M, e.leadFor(30.0 / 3.6), 0.0)
+        // Fast road (100 km/h ~ 27.8 m/s): lead is 18 s of travel, well beyond the floor.
+        assertEquals(27.8 * e.LEAD_SECONDS, e.leadFor(100.0 / 3.6), 0.5)
+        // Very fast: clamped to the cap.
+        assertEquals(e.ENLARGE_MAX_M, e.leadFor(200.0 / 3.6), 0.0)
+
+        // The panel is up earlier on a fast road than the flat floor would allow.
+        val fastLead = e.leadFor(100.0 / 3.6)
+        assertTrue(e.visible(450.0, fastLead))
+        assertFalse(e.visible(450.0)) // default floor lead: not yet.
     }
 
     @Test
