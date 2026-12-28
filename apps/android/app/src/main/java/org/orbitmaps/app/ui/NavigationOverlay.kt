@@ -373,7 +373,15 @@ fun NavigationOverlay(
     }
 
     // The junction picture hangs under the turn card, in its window; not while rerouting (TurnCardJunction).
-    val junctionShown = TurnCardJunction.attached(junction, junctionM, rerouting)
+    // Its lead grows with road speed (the posted/inferred limit stands in for the car's speed) so on a fast
+    // road the picture is up well before the turn, not popping in right at it.
+    val junctionLeadM = JunctionSchematic.Enlargement.leadFor(
+        hud?.shownSpeedLimit?.let { l ->
+            val kmh = if (l.unit.equals("mph", ignoreCase = true)) l.value * 1.60934 else l.value.toDouble()
+            kmh / 3.6
+        }
+    )
+    val junctionShown = TurnCardJunction.attached(junction, junctionM, rerouting, junctionLeadM)
     // The speed pill slides when the panels above it change; it snaps with reduced motion or battery saver.
     val still = LocalReduceMotion.current || frost.saver
     val openSatellites = {
