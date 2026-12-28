@@ -489,7 +489,7 @@ fun CarSprite(rotation: State<Float>, pitch: State<Float>, sizeDp: Int, modifier
     val sprites = androidx.compose.runtime.remember {
         (0..60 step 5).mapNotNull { p ->
             runCatching {
-                context.assets.open("car/car-p%02d.png".format(p)).use { android.graphics.BitmapFactory.decodeStream(it) }
+                context.assets.open(org.orbitmaps.app.nav.CarSprite.focalSprite(p)).use { android.graphics.BitmapFactory.decodeStream(it) }
             }.getOrNull()?.let { p to it.asImageBitmap() }
         }.toMap()
     }

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class CarPuckLookTest {
@@ -161,6 +162,26 @@ class CarPuckLookTest {
             val look = CarPuckLook.of(cameraPitchDeg = 10.0, cameraBearingDeg = 0.0, carBearingDeg = bearing)
             assertFalse(look.chase)
             assertNull(look.sprite)
+        }
+    }
+
+    @Test
+    fun theFocalSpritePathStaysLatinDigitsUnderAnyDeviceLocale() {
+        // On a locale whose default digits are not 0-9 (Arabic-Indic here; Devanagari on many
+        // Indian phones) a default-locale "%02d" turns the pitch into non-ASCII digits, so the
+        // follow car's asset name (ui/NavHud.CarSprite) no longer matches a packaged file, every
+        // sprite fails to open, and the 3D car silently falls back to the flat arrow. focalSprite
+        // pins the number to Locale.ROOT, so the path is the same in every locale.
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("ar"))
+            for (p in CarSprite.pitches()) {
+                val path = CarSprite.focalSprite(p)
+                assertEquals(String.format(Locale.ROOT, "car/car-p%02d.png", p), path)
+                assertTrue(path, path.matches(Regex("""car/car-p[0-9]{2}\.png""")))
+            }
+        } finally {
+            Locale.setDefault(original)
         }
     }
 

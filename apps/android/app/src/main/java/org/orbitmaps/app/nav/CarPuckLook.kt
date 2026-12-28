@@ -67,6 +67,16 @@ object CarSprite {
     /** The asset/base name of the chase sprite for a (pitch, yaw) bucket: car-p{pp}-y{yyy}, e.g. car-p45-y090. */
     fun chaseSprite(pitchBucket: Int, yawBucket: Int): String =
         String.format(java.util.Locale.ROOT, "car-p%02d-y%03d", pitchBucket, yawBucket)
+
+    /**
+     * The full asset path of the follow-camera focal sprite for a [pitch] (0..60 in 5° steps):
+     * car/car-p{pp}.png. Locale-fixed to [java.util.Locale.ROOT] so the number is always Latin
+     * digits: on a device locale whose digits are not 0-9 (e.g. Devanagari, Arabic-Indic) a
+     * default-locale format would build a name like car-p०५.png that no asset matches, and the
+     * 3D car would silently fall back to the flat arrow.
+     */
+    fun focalSprite(pitch: Int): String =
+        String.format(java.util.Locale.ROOT, "car/car-p%02d.png", pitch)
 }
 
 /**
