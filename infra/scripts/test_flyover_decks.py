@@ -86,10 +86,13 @@ def geojsonseq(ways, rs=True):
 
 
 def ring_metrics(ring):
-    """(area m², length of the longer side m) of a closed ring in world units (floats)."""
+    """(area m², length of the longer side m) of a closed ring in world units (floats). The shoelace sum is
+    taken about the ring's first vertex: world coordinates are ~1e8, so the raw products cancel badly and a
+    small ring's area would wobble with its position (the real pack uses per-tile coordinates, not these)."""
+    ox, oy = ring[0]
     a = 0.0
     for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
-        a += x0 * y1 - x1 * y0
+        a += (x0 - ox) * (y1 - oy) - (x1 - ox) * (y0 - oy)
     mpu = fd.metres_per_unit(ring[0][1])
     return abs(a) / 2 * mpu * mpu, mpu
 
@@ -146,20 +149,20 @@ class GeometryTest(unittest.TestCase):
         self.assertLessEqual(math.hypot(*sharp[1]), 2.0 + 1e-9)
 
     def test_ramps(self):
-        # A 200 m deck between two ground roads: climbs over 60 m in short RAMP_STEP_M pieces at a fine
-        # RAMP_UNITS height unit (a smooth slope), flat in the middle, descends the same way.
+        # A 200 m deck between two ground roads: stays full height for most of its length and comes down to
+        # each landing over a short RAMP_M end zone, cut into a handful of coarse RAMP_STEP_M steps.
         full = fd.RAMP_UNITS
         p = fd.pieces(200.0, 0.0, 0.0)
         self.assertEqual((p[0][0], p[-1][1]), (0.0, 200.0))
         for (_a, b, _t), (a2, _b2, _t2) in zip(p, p[1:]):
             self.assertEqual(b, a2, "end to end")
-        # Short pieces + fine unit = a smooth incline, not a coarse staircase.
+        # Ramp pieces are no longer than one tread (RAMP_STEP_M); the full-height middle is one long piece.
         self.assertTrue(all(b - a <= fd.RAMP_STEP_M + 1e-6 for a, b, t in p if t < full), "ramp pieces are RAMP_STEP_M short")
         tops = [t for _a, _b, t in p]
         first_full = next(i for i, t in enumerate(tops) if t == full)
         last_full = len(tops) - 1 - next(i for i, t in enumerate(reversed(tops)) if t == full)
         # Climbs monotonically from a low step to full, then back down, symmetric.
-        self.assertEqual(tops[0], 1)
+        self.assertTrue(0 < tops[0] < full, "the free end starts at a low step and climbs")
         self.assertTrue(all(x < y for x, y in zip(tops[:first_full], tops[1:first_full + 1])), "strictly climbing")
         self.assertEqual(max(tops), full)
         self.assertEqual(tops[:first_full + 1], list(reversed(tops[last_full:])), "symmetric ramps")
@@ -168,13 +171,13 @@ class GeometryTest(unittest.TestCase):
         mid_a, mid_b = p[first_full][0], p[last_full][1]
         self.assertAlmostEqual(mid_a, fd.RAMP_M, delta=fd.RAMP_STEP_M + 1e-6)
         self.assertAlmostEqual(mid_b, 200.0 - fd.RAMP_M, delta=fd.RAMP_STEP_M + 1e-6)
-        # Many fine pieces (the old coarse stepping was a few dozen; the fine one is far more).
-        self.assertGreater(len(p), 80)
+        # Few pieces: only the two short end zones step (coarse treads), not the whole deck — no corrugation.
+        self.assertLess(len(p), 2 * (fd.RAMP_M / fd.RAMP_STEP_M) + 4)
         # Both ends land on decks of its own level: one piece at full height.
         self.assertEqual(fd.pieces(200.0, 1.0, 1.0), [(0.0, 200.0, full)])
         # Landing on a deck one level lower (a level-2 deck from a level-1 one): from half the height.
         half = fd.pieces(200.0, 0.5, 1.0)
-        self.assertAlmostEqual(half[0][2], full // 2, delta=1)
+        self.assertAlmostEqual(half[0][2], full // 2, delta=fd.RAMP_STEP_M + 1)
         self.assertEqual(half[-1][2], full)
         self.assertTrue(all(x <= y for x, y in zip([t for *_x, t in half], [t for *_x, t in half][1:])), "climbs to full")
         # A short bridge does not reach its full height.
@@ -199,7 +202,7 @@ class DecksTest(unittest.TestCase):
         # A 300 m deck between two ground roads: climbs from the lowest step to full height in the middle
         # and back down — a smooth incline at each end (exact heights depend on the projected length).
         tops = [t for *_x, t in out]
-        self.assertEqual((tops[0], tops[-1]), (1, 1))
+        self.assertTrue(0 < tops[0] < fd.RAMP_UNITS and 0 < tops[-1] < fd.RAMP_UNITS, "both free ends ramp up")
         self.assertEqual(max(tops), fd.RAMP_UNITS)
         first_full, last_full = tops.index(fd.RAMP_UNITS), len(tops) - 1 - tops[::-1].index(fd.RAMP_UNITS)
         self.assertTrue(all(x < y for x, y in zip(tops[:first_full], tops[1:first_full + 1])), "climbs")
@@ -260,12 +263,12 @@ class DecksTest(unittest.TestCase):
         tenths = [t for *_x, t in out]
         # a: ramps up from its free start, full at the b join; b: full at the a join, ramps down to its free
         # end; the link lands on the deck (a middle node of a) and reaches full height there.
-        self.assertEqual(tenths[0], 1, "a ramps up from its free start")
+        self.assertLess(tenths[0], fd.RAMP_UNITS, "a ramps up from its free start")
         self.assertEqual(max(tenths), fd.RAMP_UNITS)
         self.assertEqual(tenths[-1], fd.RAMP_UNITS, "the link reaches the deck at full height")
 
     def test_pillars(self):
-        # The 300 m flyover of test_a_flyover: ramps over its first and last 60 m, full height between.
+        # The 300 m flyover of test_a_flyover: ramps over its first and last RAMP_M, full height between.
         start = (77.36, LAT0)
         posts = []
         out, counts = fd.decks([way(east(start, 300, 4), lanes="4", layer="1")], pillars=posts)
@@ -278,7 +281,7 @@ class DecksTest(unittest.TestCase):
         self.assertTrue(spots and all(abs((d - 15.0) / 30.0 - round((d - 15.0) / 30.0)) < 1e-9 for d in spots))
         for d in spots:
             self.assertTrue(any(a + fd.PILLAR_END_M <= d <= b - fd.PILLAR_END_M for a, b in full), d)
-        self.assertEqual(spots, [75.0, 105.0, 135.0, 165.0, 195.0, 225.0])
+        self.assertEqual(spots, [45.0, 75.0, 105.0, 135.0, 165.0, 195.0, 225.0, 255.0])
         for ring, cls, level in posts:
             self.assertEqual((cls, level), ("trunk", 1))
             self.assertEqual(ring[0], ring[-1], "closed")
@@ -295,10 +298,8 @@ class DecksTest(unittest.TestCase):
     def test_no_pillars_under_short_bridges_or_ramps(self):
         posts = []
         fd.decks([way(east((77.36, LAT0), 90, 2), layer="1")], pillars=posts)
-        self.assertEqual(posts, [], "a 90 m bridge stands on its abutments")
-        # A 130 m bridge: ramps 60 m in from each end leave 10 m at full height, under 2 x 6 m clear.
-        fd.decks([way(east((77.36, LAT0), 130, 2), layer="1")], pillars=posts)
-        self.assertEqual(posts, [])
+        self.assertEqual(posts, [], "a bridge under PILLAR_MIN_BRIDGE_M stands on its abutments")
+        # No posts under a ramp piece (anything below full height), whatever its length.
         self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, fd.RAMP_UNITS - 1)]), [], "no posts under a ramp")
         self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, fd.RAMP_UNITS)]), [15.0, 45.0, 75.0])
 
@@ -338,16 +339,20 @@ class DecksTest(unittest.TestCase):
         tenths = [t for *_x, t in out]
         # a: free start, lands full on b at the join; b: lands full on a at the join, free end. Each free outer
         # end ramps up from the bottom; the two pieces meeting at the join both sit at full height there.
-        self.assertEqual(tenths[0], 1, "a ramps up from its free start")
-        self.assertEqual(tenths[-1], 1, "b ramps down to its free end")
+        self.assertLess(tenths[0], fd.RAMP_UNITS, "a ramps up from its free start")
+        self.assertLess(tenths[-1], fd.RAMP_UNITS, "b ramps down to its free end")
         self.assertEqual(max(tenths), fd.RAMP_UNITS, "the join is held at full height")
         n_a = len(fd.pieces(100.0, 0.0, 1.0))
         self.assertEqual((tenths[n_a - 1], tenths[n_a]), (fd.RAMP_UNITS, fd.RAMP_UNITS),
                          "the two pieces meeting at the join are both full height")
-        # Further apart than SNAP_M they stay two free components and each ramps down, never reaching full height.
+        # Further apart than SNAP_M they stay two free components, run exactly as two independent decks (no join
+        # held full across the gap): each is a free-both-ends deck that ramps up from both its own outer ends.
         far = east(shift_east(a[-1], 50), 100)
         far_out, _ = fd.decks([way(a, layer="1"), way(far, layer="1")])
-        self.assertLess(max(t for *_x, t in far_out), fd.RAMP_UNITS)
+        a_alone, _ = fd.decks([way(a, layer="1")])
+        far_alone, _ = fd.decks([way(far, layer="1")])
+        self.assertEqual(far_out, a_alone + far_alone, "too far to snap: two independent decks")
+        self.assertLess(a_alone[0][3], fd.RAMP_UNITS, "each free end ramps up on its own")
 
     def test_gap_bridge_only_when_collinear_and_near(self):
         start = (77.36, LAT0)
@@ -364,24 +369,23 @@ class DecksTest(unittest.TestCase):
         # real end lands full at the join rather than ramping down into the gap.
         self.assertEqual(len(out), n_a + n_b + 1, "exactly one synthesised connector piece")
         self.assertEqual(out[-1][1:], ("trunk", 1, fd.RAMP_UNITS), "the connector is a full-height trunk deck")
-        self.assertEqual(tenths[0], 1, "a ramps up from its free outer end")
+        self.assertLess(tenths[0], fd.RAMP_UNITS, "a ramps up from its free outer end")
         self.assertEqual((tenths[n_a - 1], tenths[n_a]), (fd.RAMP_UNITS, fd.RAMP_UNITS),
                          "both inner ends sit full at the gap, not ramping into it")
-        self.assertEqual(tenths[n_a + n_b - 1], 1, "b ramps down to its free outer end")
+        self.assertLess(tenths[n_a + n_b - 1], fd.RAMP_UNITS, "b ramps down to its free outer end")
         # Too far apart (> GAP_MAX_M): not bridged — the output is just the two decks run independently (same
-        # projection → exact), no connector, and each 100 m end ramps and never reaches full height.
+        # projection → exact), no connector, each end ramping on its own rather than held full across the gap.
         far = east(shift_east(a[-1], 50), 100)
         far_out, _ = fd.decks([way(a, layer="1"), way(far, layer="1")])
         a_alone, _ = fd.decks([way(a, layer="1")])
         far_alone, _ = fd.decks([way(far, layer="1")])
         self.assertEqual(far_out, a_alone + far_alone, "no connector when too far apart")
-        self.assertLess(max(t for *_x, t in far_out), fd.RAMP_UNITS)
+        self.assertLess(a_alone[-1][3], fd.RAMP_UNITS, "the inner end ramps down on its own, not held full")
         # A side road leaving near the same point but not a straight continuation (a T): not bridged.
         tee = north((a[-1][0], a[-1][1] + 20 / M_LAT), 100)
         tee_out, _ = fd.decks([way(a, layer="1"), way(tee, layer="1")])
         tee_alone, _ = fd.decks([way(tee, layer="1")])
         self.assertEqual(tee_out, a_alone + tee_alone, "no connector across a T")
-        self.assertLess(max(t for *_x, t in tee_out), fd.RAMP_UNITS)
 
     def test_perpendicular_crossing_is_not_merged_or_bridged(self):
         # Two bridges crossing at a shared mid-span node, running across each other: a real junction, not a gap.
@@ -397,7 +401,7 @@ class DecksTest(unittest.TestCase):
         a_alone, _ = fd.decks([way(a, layer="1")])
         b_alone, _ = fd.decks([way(b, highway="primary", layer="1")])
         self.assertEqual(out, a_alone + b_alone, "no synthesised connector, ramps unchanged by the crossing")
-        self.assertEqual((a_alone[0][3], a_alone[-1][3]), (1, 1), "a's free ends both start from the bottom")
+        self.assertTrue(a_alone[0][3] < fd.RAMP_UNITS and a_alone[-1][3] < fd.RAMP_UNITS, "a's free ends both ramp up")
 
 
 class AddTest(TOB.ArchiveBase):
@@ -431,7 +435,9 @@ class AddTest(TOB.ArchiveBase):
         # one MultiPolygon per (class, level, ramp); full height has no ramp attribute
         self.assertIn({"class": "trunk", "level": 1}, props)
         self.assertIn({"class": "primary", "level": 2}, props)
-        self.assertIn({"class": "trunk", "level": 1, "ramp": 1}, props)
+        self.assertTrue(any(p.get("class") == "trunk" and p.get("level") == 1 and "ramp" in p for p in props),
+                        "a ramp piece carries a ramp attribute (1…RAMP_UNITS-1)")
+        self.assertTrue(all(1 <= p["ramp"] < fd.RAMP_UNITS for p in props if "ramp" in p))
         self.assertEqual(len(props), len({json.dumps(p, sort_keys=True) for p in props}))
         for kind, _props, geom, _fid in layer["features"]:
             self.assertEqual(kind, 3)

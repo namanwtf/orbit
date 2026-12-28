@@ -14,6 +14,7 @@ Dates are UTC.
 - Refreshed the project README: a more visual layout with the screenshots near the top, a short highlights section, the current feature set (3D map and car, smooth flyovers, power-saving mode, smaller region updates), and up-to-date worldwide coverage (571 regions across 186 countries and all seven continents).
 
 ### Fixed
+- Elevated expressways in the 3D map now read as a smooth, continuous raised deck instead of a stack of thin plates stepping along the carriageway. A raised road now stays level for most of its length and comes down to the ground over a short slope at each end, rather than stepping the whole way. Downloaded regions get this when their map is rebuilt.
 - The junction close-up under the turn card now appears with real lead time before a turn instead of popping up right at it: how early it opens scales with the road's speed, so on a fast road or expressway you see the junction well ahead, while in slow town traffic it still opens at the usual distance.
 - The car on the map now looks three-dimensional from any angle, not just from behind: when you turn the camera round to look at it from the side or head-on, you see a real car front — windscreen, bonnet, grille and headlights — instead of the car flattening into a top-down shape.
 - Smoother, more natural camera motion while driving: the map no longer zooms in and out on its own ("hunting") when your speed hovers around a threshold, such as in stop-start town traffic or a steady cruise — the zoom now holds until your speed really changes.
