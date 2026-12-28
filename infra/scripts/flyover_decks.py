@@ -92,7 +92,14 @@ PILLAR_LAYER = "flyover_pillar"
 #    incline reads as a smooth slope at drive zoom instead of a coarse staircase of blocks.
 # 6: finer centreline simplification (SIMPLIFY_M), so a curved elevated carriageway follows its bend as a
 #    smooth ribbon instead of a few long straight chords that read as "block, block, block".
-VERSION = 6
+# 7: shorter landings (RAMP_M 30 m) and coarser ramp treads (RAMP_STEP_M 2 m). A fill-extrusion cannot
+#    slope, so a long ramp cut into dozens of thin slabs rendered as a corrugated staircase ("stack of
+#    paper") along the carriageway — worst where short bridge ways, free at both ends, were *all* ramp.
+#    A shorter landing keeps the deck flat at full height for most of its length (a smooth ribbon) with the
+#    step only in a short end zone, and fewer, longer treads read as a clean transition, not corrugation —
+#    at a third to a quarter of the ramp geometry (lighter pack). Height resolution (RAMP_UNITS) is
+#    unchanged, so the route ribbon and lifted car still sit on the deck top (DeckHeight stays in sync).
+VERSION = 7
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
@@ -118,15 +125,20 @@ MIN_LENGTH_M = 30.0
 # ribbon, while a straight run still collapses to its two ends (no extra vertices, no battery cost); the
 # finer geometry is baked into the pack at build time, not computed per frame.
 SIMPLIFY_M = 0.25
-RAMP_M = 60.0
-# A ramp comes down to its landing in RAMP_STEP_M pieces, each a flat-topped slab at a quantized
-# share of the full height in RAMP_UNITS (hundredths; 1…RAMP_UNITS-1 near a landing, absent for full
-# height). Short pieces and a fine height unit make the steps small (a ~1 m tread, a ~0.1–0.2 m riser),
-# so the incline reads as a smooth slope at drive zoom rather than a coarse staircase. The style turns
-# class, level and ramp into metres (DECK_TOP: × ramp / RAMP_UNITS), so the heights tune without a rebuild.
-# RAMP_UNITS is mirrored in the style (apps/web/src/map/style.ts DECK_RAMP_UNITS) and the app
+# A deck stays at full height and comes down to its landing over RAMP_M metres: short, so the deck is flat
+# (a smooth ribbon) for most of its length and only the short end zone steps. A fill-extrusion has a flat
+# top and cannot slope, so a long landing cut into many thin slabs rendered as a corrugated staircase; a
+# short landing confines the unavoidable stepping to a small end transition and leaves short bridge ways
+# (free at both ends) mostly at full height instead of all-ramp.
+RAMP_M = 30.0
+# The landing is cut into RAMP_STEP_M pieces, each a flat-topped slab at a quantized share of the full
+# height in RAMP_UNITS (hundredths; 1…RAMP_UNITS-1 near a landing, absent for full height). The tread is a
+# few metres so the short landing reads as a handful of clean steps (a deliberate transition) rather than
+# fine corrugation, and the piece count stays low. The style turns class, level and ramp into metres
+# (DECK_TOP: × ramp / RAMP_UNITS), so the heights tune without a rebuild. RAMP_UNITS (the height
+# resolution, unchanged) is mirrored in the style (apps/web/src/map/style.ts DECK_RAMP_UNITS) and the app
 # (DeckHeight.RAMP_UNITS); change the three together.
-RAMP_STEP_M = 1.0
+RAMP_STEP_M = 2.0
 RAMP_UNITS = 100
 # Join bridge ways that should be one raised road but were digitised apart. Ends within SNAP_M share a
 # node (for connectivity and landing). Across a longer gap, two free, collinear ends of one class and
