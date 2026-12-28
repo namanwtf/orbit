@@ -1,0 +1,7 @@
+Drive-screen fixes and polish:
+- The 3D car now shows in full 3D while navigating on every phone language, instead of a flat shape on some.
+- Elevated expressways read as a smooth, continuous raised deck.
+- The junction close-up opens with lead time before a turn, scaled to the road's speed.
+- The car reads as 3D from any angle, front included.
+- Steadier camera zoom while driving, with no hunting in and out.
+- Tap a transit ride to see live departures and delays.

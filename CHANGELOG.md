@@ -7,6 +7,16 @@ Dates are UTC.
 
 ## Unreleased
 
+### In progress
+- Replacing the README's older "web prototype" screenshots so every picture shows the real Android app.
+- Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
+- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
+- Building and publishing the worldwide packs, continent by continent.
+- Checking on a phone that the bundled world map draws from inside the APK.
+- Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+
+## 1.1.76 — 2026-12-28
+
 ### Added
 - See live transit departures and delays when you tap to check, on top of the offline schedules: each ride on a planned journey shows whether it's on time, running late or early, or cancelled. It only goes online for the one trip you ask about, never in the background, and the offline timetable stays in place when you're offline.
 
@@ -25,13 +35,6 @@ Dates are UTC.
 - Curved elevated roads in the 3D map now follow their bends as a smooth ribbon instead of looking faceted — a "block, block, block" along the curve. The raised carriageway is traced more finely in the map data, with no extra detail on straight stretches. Downloaded regions get this when their map is rebuilt.
 - While driving, the part of the route you have already passed now trails behind your car as a quiet, faded line instead of a heavy grey band, so the bright line ahead stands out and the driven tail no longer looks like a leftover slab.
 - The compass ring around your car on the drive screen now hugs the car instead of reaching out well past it on both sides; the red north marker, the left/right side marks, the ticks and the letters are all kept, just resized to sit closer in.
-
-### In progress
-- Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
-- A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
-- Building and publishing the worldwide packs, continent by continent.
-- Checking on a phone that the bundled world map draws from inside the APK.
-- Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
 
 ## 1.1.75 — 2026-12-23
 
