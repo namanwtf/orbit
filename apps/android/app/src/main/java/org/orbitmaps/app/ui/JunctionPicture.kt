@@ -29,8 +29,13 @@ object TurnCardJunction {
      * be drawn), the car is in its window ([JunctionSchematic.Enlargement], [distanceM] from the
      * maneuver), and the card is not rerouting (that junction is on the route the car has left).
      */
-    fun attached(schematic: Schematic?, distanceM: Double?, rerouting: Boolean): Boolean =
-        !rerouting && schematic != null && distanceM != null && JunctionSchematic.Enlargement.visible(distanceM)
+    fun attached(
+        schematic: Schematic?,
+        distanceM: Double?,
+        rerouting: Boolean,
+        leadM: Double = JunctionSchematic.Enlargement.ENLARGE_WITHIN_M,
+    ): Boolean =
+        !rerouting && schematic != null && distanceM != null && JunctionSchematic.Enlargement.visible(distanceM, leadM)
 
     /** Height of the picture under the card. */
     const val HEIGHT_DP = 104
