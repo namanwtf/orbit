@@ -29,7 +29,11 @@ measures what an emulator can, and fails the run when a limit is broken:
 
 Still manual: everything on this page that needs a real battery — drain in
 %/h and mAh, the comparison with Organic Maps, screen-off guidance, GPS
-instead of simulation, and Perfetto power rails.
+instead of simulation, and Perfetto power rails. The harness in
+[apps/android/tools/battery](../apps/android/tools/battery/README.md) runs this
+manual method on a connected device and leaves only the real-phone steps (the
+unplugged drive) to the operator; on an emulator it falls back to the same
+proxies, because there is no battery to measure.
 
 ## Targets
 
@@ -135,6 +139,12 @@ adb shell dumpsys batterystats --checkin > batterystats-checkin.txt
 adb bugreport bugreport.zip    # for Battery Historian
 ```
 
+To run all of this as one command, use
+[`apps/android/tools/battery/run-battery.sh`](../apps/android/tools/battery/README.md):
+it resets batterystats, reads the counter before and after, waits out the
+scenario (`--minutes` or `--manual`), computes the drain, dumps these same
+files, and appends a median-ready results row.
+
 From these:
 
 - **Drain** = charge counter before − after (µAh), converted to mAh per hour
@@ -143,6 +153,8 @@ From these:
 - **Per-app share** from `batterystats.txt`: the app's UID line under
   *Estimated power use*, plus CPU time, GPS time, wake locks and wakeup alarms
   for that UID.
+  [`parse-batterystats.py`](../apps/android/tools/battery/parse-batterystats.py)
+  reads these straight from the `--checkin` output for one package.
 - **Battery Historian** (open source, runs in Docker) on `bugreport.zip` for a
   timeline of screen, GPS, CPU and wake-ups — useful to explain differences.
 
@@ -153,7 +165,8 @@ shows *where* the energy goes: CPU frequency and idle states, GPU frequency,
 power rails (screen, CPU clusters, GPU, GNSS, modem) on phones that expose
 them, and composited frames per second.
 
-`orbit-battery.pbtx`:
+`orbit-battery.pbtx` (committed at
+[`apps/android/tools/battery/orbit-battery.pbtx`](../apps/android/tools/battery/orbit-battery.pbtx)):
 
 ```
 buffers { size_kb: 131072 fill_policy: RING_BUFFER }

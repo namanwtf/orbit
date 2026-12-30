@@ -14,6 +14,7 @@ Dates are UTC.
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
 - Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+- Tooling: a battery-benchmark harness that runs the published battery-measurement method on a connected phone — it records how much charge a drive uses and the app's CPU, GPS and wake-up time — so the battery claim can be backed with reproducible numbers.
 
 ## 1.1.76 — 2026-12-28
 
