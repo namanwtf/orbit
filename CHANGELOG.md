@@ -8,6 +8,7 @@ Dates are UTC.
 ## Unreleased
 
 ### In progress
+- A plan for a richer 3D map (sculpted buildings, smoother drive motion) that keeps battery first; the drive camera's turn lean-in was tidied into one tested place with no change to how it looks or what it costs.
 - Removed the README's older "web prototype" screenshots so every picture shows the real Android app.
 - Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
