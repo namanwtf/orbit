@@ -1,0 +1,4 @@
+- Map names no longer run across your car and its compass ring, or under the drive screen's buttons and panels.
+- Parking near your destination is now a small suggestion bottom-left, like fuel; tap +N for the list, tap one to add it as a stop.
+- Suggestion names and distances stay readable beside the car.
+- A stop's number shows in the destination pin; the trip overview fits between the panels.

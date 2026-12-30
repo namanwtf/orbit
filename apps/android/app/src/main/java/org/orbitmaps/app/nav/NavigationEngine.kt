@@ -156,6 +156,15 @@ class NavigationEngine(
 
     private val provider = SwitchingLocationProvider(bridged)
     val simulator = SimulatedLocationProvider(warpFactor = 1u)
+
+    /**
+     * The trip's current ETA slowdown factor ([EtaCorrection]): the view model computes it from the
+     * car's pace each fix and stores it here, so the notification's arrival time eases toward reality
+     * exactly as the on-screen trip bar does. Display only; 1.0 means no change. Reset for each new trip.
+     */
+    @Volatile
+    var etaFactor: Double = 1.0
+
     // The guidance for the route being driven, for the notice's estimated lanes (none until it is built).
     private val serviceManager = NavigationServiceManager(
         context.applicationContext,
@@ -163,7 +172,9 @@ class NavigationEngine(
         bends = { currentRoute.value?.takeIf { tripMode.motorised }?.let(RouteBends::of) },
         // "Rerouting…" in place of the old route's turn, as on the turn card.
         reroute = { trip -> RerouteShown.line(reroutingShown(trip), rerouteFailedFlow.value) },
-    ) { voiceGuidance?.takeIf { it.route === currentRoute.value } }
+        guidance = { voiceGuidance?.takeIf { it.route === currentRoute.value } },
+        etaFactor = { etaFactor },
+    )
 
     private var config: RoutingConfig? = null
     /** Settings that changed during a session; applied when it ends. */
@@ -697,6 +708,8 @@ class NavigationEngine(
             org.orbitmaps.app.car.CarTrips.end()
         }
         prepareVoice()
+        // A new trip starts with no ETA correction; a next leg keeps what the trip has eased to.
+        if (!nextLeg) etaFactor = 1.0
         NavigationServiceManager.destinationName = destinationName
         // The trip (or leg) this one replaces ends first, before its route, its position source or
         // the core change under it: a fix or a reroute of its own in progress is let finish, and none

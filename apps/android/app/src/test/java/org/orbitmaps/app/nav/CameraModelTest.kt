@@ -192,4 +192,31 @@ class CameraModelTest {
         // Not measured yet: the default.
         assertEquals(CameraModel.DEFAULT_FOCAL_Y, CameraModel.headingUpFocalY(0.0, 0.0, 0.0, 80.0), 1e-9)
     }
+
+    @Test
+    fun `battery saver lays the follow camera flat, leaving everything else`() {
+        val tilted = CameraModel.target(info, travelled = 500.0, speedMps = 10.0, distanceToManeuver = 1_000.0)
+        assertTrue("the default drive camera is tilted", tilted.pitch > 0.0)
+
+        // Saver off: the pose is returned untouched (same instance, the rich view).
+        assertEquals(tilted, CameraModel.flat(tilted, on = false))
+
+        // Saver on: pitch drops to 0, centre, bearing, zoom and along-route position all kept.
+        val flat = CameraModel.flat(tilted, on = true)
+        assertEquals(0.0, flat.pitch, 1e-9)
+        assertEquals(tilted.center, flat.center)
+        assertEquals(tilted.bearing, flat.bearing, 1e-9)
+        assertEquals(tilted.zoom, flat.zoom, 1e-9)
+        assertEquals(tilted.along, flat.along, 1e-9)
+
+        // The tilt-up approaching a maneuver is flattened too.
+        val nearTurn = CameraModel.target(info, travelled = 500.0, speedMps = 10.0, distanceToManeuver = 0.0)
+        assertTrue(nearTurn.pitch >= 60.0 - 1e-9)
+        assertEquals(0.0, CameraModel.flat(nearTurn, on = true).pitch, 1e-9)
+
+        // Already flat (on foot's pose): unchanged whether saver is on or off.
+        val walk = nearTurn.copy(pitch = 0.0)
+        assertEquals(walk, CameraModel.flat(walk, on = true))
+        assertEquals(walk, CameraModel.flat(walk, on = false))
+    }
 }

@@ -147,6 +147,9 @@ object MapWorldPaint {
                 paint.put("fill-extrusion-height", 0)
                 paint.put("fill-extrusion-base", 0)
                 paint.put("fill-extrusion-vertical-gradient", false)
+                // Flat blocks are not raised, so drop the corner rounding: it would only pay its several-times
+                // geometry-memory cost for no visible gain in the battery-saving/2D look.
+                layout().remove("fill-extrusion-rounded-corner-distance")
             } else if (b.heightScale != 1.0) {
                 for (p in listOf("fill-extrusion-height", "fill-extrusion-base")) if (paint.has(p)) paint.put(p, scaled(paint.get(p), b.heightScale))
             }
@@ -169,9 +172,9 @@ object MapWorldPaint {
     /** The bundled bold face (assets/glyphs): every glyph server Orbit uses serves it too. */
     const val BOLD = "Noto Sans Bold"
 
-    /** A colour by building height: render_height (10 m when unknown) stepped through [stops]. */
+    /** A colour by building height ([Buildings.HEIGHT]: low where unknown) stepped through [stops]. */
     fun byHeight(stops: List<Pair<Double, Int>>): JSONArray {
-        val a = JSONArray().put("step").put(JSONArray("""["coalesce",["get","render_height"],10]""")).put(LookPalette.hex(stops.first().second))
+        val a = JSONArray().put("step").put(JSONArray(Buildings.HEIGHT)).put(LookPalette.hex(stops.first().second))
         for ((h, c) in stops.drop(1)) a.put(h).put(LookPalette.hex(c))
         return a
     }

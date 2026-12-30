@@ -51,6 +51,9 @@ class MapFrames private constructor(val view: MapView) {
     private val lastStartAt = AtomicLong(0)
     @Volatile private var startedSinceDone = false
 
+    /** When the latest finished frame began ([SystemClock.uptimeMillis]), 0 before the first. */
+    private val lastDoneStartAt = AtomicLong(0)
+
     /** [frames] when MapLibre last said it was idle (-1 before that). */
     private val idleAtFrame = AtomicInteger(-1)
 
@@ -85,6 +88,7 @@ class MapFrames private constructor(val view: MapView) {
                     while (frameTimes.size > 200) frameTimes.removeFirst()
                 }
                 startedSinceDone = false
+                lastDoneStartAt.set(lastStartAt.get())
                 event(String.format(Locale.ROOT, "frame done%s (encoding %.1f, rendering %.1f)", if (fully) "" else ", partial", encoding, rendering))
             },
         )
@@ -151,6 +155,13 @@ class MapFrames private constructor(val view: MapView) {
 
     /** A frame has begun and not finished yet ([MapRest.underWay]); read on the main thread, with [frames], for one moment. */
     fun frameUnderWay(): Boolean = MapRest.underWay(startedSinceDone, lastStartAt.get(), SystemClock.uptimeMillis())
+
+    /**
+     * When the latest finished frame began ([SystemClock.uptimeMillis], will-start-rendering-frame), 0
+     * before the first. MapLibre lays out and fades its symbols at the start of a frame, so a frame
+     * that began some time after a moment has every name placed by then faded in further.
+     */
+    fun lastDoneFrameStart(): Long = lastDoneStartAt.get()
 
     /** Uptime of the latest rendered frame ([SystemClock.uptimeMillis]), 0 before the first. */
     fun lastFrameUptime(): Long = synchronized(frameTimes) { frameTimes.lastOrNull() ?: 0L }

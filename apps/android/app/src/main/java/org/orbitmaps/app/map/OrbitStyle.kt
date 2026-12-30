@@ -74,7 +74,7 @@ enum class MapTheme(val id: String) { NIGHT("night"), DAY("day") }
  * what passes over what: a flyover the route goes under draws its deck (its
  * raised slab where the pack has one, its lines and its shadow) over the route; the route's own bridges are drawn over every
  * deck, with a soft shadow of their own ([ROUTE_RAISED_SHADOW]); a tunnel
- * (an underpass tagged as one) is a dashed, see-through line under the roads
+ * (an underpass tagged as one) is a continuous, dimmed line under the roads
  * that cross over it. The ground level sits under the 3D buildings (a block
  * in front of the road hides it, as it hides the road), the raised level
  * over them, as before. So that neither a block nor a flyover's deck ever
@@ -105,7 +105,7 @@ object OrbitStyle {
     /** The route's ground stretches in coloured pieces: only on a route with a tunnel (no whole line, [RouteLevels]). */
     const val ROUTE_PIECES = "orbit-route-pieces"
 
-    /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, dashed and see-through. */
+    /** The route's tunnel level ([RouteLevel.TUNNEL]): under the ground roads, continuous and dimmed ([TUNNEL_OPACITY]). */
     const val ROUTE_TUNNEL = "orbit-route-tunnel"
     const val ROUTE_TUNNEL_CASING = "orbit-route-tunnel-casing"
 
@@ -121,6 +121,17 @@ object OrbitStyle {
 
     /** A soft shadow under the route where it really is on a bridge: it reads as lifted off the ground. */
     const val ROUTE_RAISED_SHADOW = "orbit-route-raised-shadow"
+
+    /**
+     * The route in a tunnel or underpass: one continuous line, dimmed to this, under the roads
+     * that cross over it, so it reads as passing beneath them. (It was dashed: on the tilted map
+     * the dashes of its stacked lines drew a ladder of stripes that read as a zebra crossing.)
+     */
+    const val TUNNEL_OPACITY = 0.55
+
+    /** The route gloss's opacity by night and by day. */
+    const val SHEEN_NIGHT = 0.12
+    const val SHEEN_DAY = 0.16
     const val ALTERNATES_RAISED = "orbit-alternates-raised"
     const val ALTERNATES_BRIDGE_CASING = "orbit-alternates-bridge-casing"
 
@@ -162,6 +173,55 @@ object OrbitStyle {
     const val PUCK_ARROW = "orbit-puck-arrow"
     const val PUCK_DOT = "orbit-puck-dot"
 
+    /** The grey dot of an old browse position (location/PositionAge): the feature's [STALE] is true. */
+    const val PUCK_DOT_STALE = "orbit-puck-dot-stale"
+
+    /** Puck feature property: true while the browse position is old (drawn as [PUCK_DOT_STALE]). */
+    const val STALE = "stale"
+
+    /** The browse dot's accuracy circle (map/MapPuck.accuracyM), drawn under the dot on the ground. */
+    const val PUCK_ACCURACY = "orbit-puck-accuracy"
+
+    /** Puck feature property: the accuracy circle's radius in screen units (dp) at zoom 0 ([accuracyPxAtZoom0]). */
+    const val ACCURACY_PX0 = "acc0"
+
+    /** Metres per screen unit at zoom 0 on the equator (512-unit world). */
+    private const val METRES_PER_UNIT_Z0 = 40_075_016.686 / 512.0
+
+    /**
+     * A circle of [accuracyM] metres at latitude [lat] in screen units at zoom 0, or null for none: the
+     * [PUCK_ACCURACY] layer doubles it with each zoom level, so it keeps its size on the ground.
+     */
+    fun accuracyPxAtZoom0(accuracyM: Double?, lat: Double): Double? {
+        if (accuracyM == null || !accuracyM.isFinite() || accuracyM <= 0.0) return null
+        val cos = kotlin.math.cos(Math.toRadians(lat.coerceIn(-85.0, 85.0)))
+        return accuracyM / (METRES_PER_UNIT_Z0 * cos)
+    }
+
+    /**
+     * The accuracy circle: a faint fill and a thin rim in the dot's colour (blue, grey while the position
+     * is old), lying on the ground and as wide there as the position's accuracy at every zoom (exponential
+     * base 2 from zoom 0 to 24 is exactly the map's doubling per level). Only puck features with an
+     * [ACCURACY_PX0].
+     */
+    private fun accuracyLayer(): JSONObject {
+        val colour = """["case",["==",["get","$STALE"],true],"#6B7280","#3B82F6"]"""
+        return JSONObject().put("id", PUCK_ACCURACY).put("type", "circle").put("source", PUCK)
+            .put("filter", JSONArray("""["has","$ACCURACY_PX0"]"""))
+            .put(
+                "paint",
+                JSONObject()
+                    .put("circle-radius", JSONArray("""["interpolate",["exponential",2],["zoom"],0,["get","$ACCURACY_PX0"],24,["*",["get","$ACCURACY_PX0"],16777216]]"""))
+                    .put("circle-color", JSONArray(colour))
+                    .put("circle-opacity", 0.14)
+                    .put("circle-stroke-color", JSONArray(colour))
+                    .put("circle-stroke-width", 1.5)
+                    .put("circle-stroke-opacity", 0.6)
+                    .put("circle-pitch-alignment", "map")
+                    .put("circle-pitch-scale", "map"),
+            )
+    }
+
     /** The top-down car the drive puck shows while the user looks around (the feature's [PUCK_KIND] is [PUCK_KIND_CAR]). */
     const val PUCK_CAR = "orbit-puck-car"
 
@@ -169,11 +229,62 @@ object OrbitStyle {
     const val PUCK_KIND = "kind"
     const val PUCK_KIND_CAR = "car"
 
+    /**
+     * The puck feature property that picks the car's look while looking around a tilted map
+     * (nav/CarPuckLook): set to [PUCK_CAR_LOOK_CHASE] for the standing-up 3D chase sprite, absent
+     * for the flat top-down car. [PUCK_CAR_SPRITE] then names the chase sprite image id for the
+     * chosen pitch×relative-yaw frame ([carSpriteImage], e.g. orbit-puck-car-p45-y090).
+     */
+    const val PUCK_CAR_LOOK = "carLook"
+    const val PUCK_CAR_LOOK_CHASE = "chase"
+    const val PUCK_CAR_SPRITE = "carSprite"
+
     /** The layer drawing the car puck flat on the road; the [PUCK] layer draws the arrow and the dot. */
     const val PUCK_CAR_LAYER = "orbit-puck-car-layer"
 
+    /** The layer drawing the car puck as a standing-up 3D chase sprite, billboarded like the arrow. */
+    const val PUCK_CAR_CHASE_LAYER = "orbit-puck-car-chase-layer"
+
+    /**
+     * The style image id of a chase-view car sprite (nav/CarSprite.chaseSprite) from its base name:
+     * "car-p45-y090" → "orbit-puck-car-p45-y090". The same id is used to register the bitmap
+     * (map/MapController) and to name it in the chase feature's [PUCK_CAR_SPRITE] property.
+     */
+    fun carSpriteImage(sprite: String): String = "orbit-puck-$sprite"
+
     /** Matches the puck feature that is the car: it has a bearing and its [PUCK_KIND] is [PUCK_KIND_CAR]. */
     internal const val CAR_FILTER = """["all",["has","bearing"],["==",["get","$PUCK_KIND"],"$PUCK_KIND_CAR"]]"""
+
+    /** The car feature drawn flat (top-down): a car whose [PUCK_CAR_LOOK] is not [PUCK_CAR_LOOK_CHASE] (the default). */
+    internal const val FLAT_CAR_FILTER = """["all",$CAR_FILTER,["!=",["get","$PUCK_CAR_LOOK"],"$PUCK_CAR_LOOK_CHASE"]]"""
+
+    /** The car feature drawn as the standing 3D chase sprite: a car whose [PUCK_CAR_LOOK] is [PUCK_CAR_LOOK_CHASE]. */
+    internal const val CHASE_CAR_FILTER = """["all",$CAR_FILTER,["==",["get","$PUCK_CAR_LOOK"],"$PUCK_CAR_LOOK_CHASE"]]"""
+
+    /** Matches the arrow or dot puck feature: neither the car ([CAR_FILTER]) nor a keep-out box (map/LabelKeepOut). */
+    internal const val ARROW_FILTER = """["all",["!",$CAR_FILTER],["!=",["get","$PUCK_KIND"],"${LabelKeepOut.KIND}"]]"""
+
+    /**
+     * The keep-out boxes (map/LabelKeepOut): transparent images, each scaled ([LabelKeepOut.SIZE_PROP]) and
+     * moved on screen ([LabelKeepOut.OFFSET_PROP]) onto its area, upright and unturned in the viewport.
+     * Always placed, never drawing anything, and taking part in collisions (no padding): the label layers
+     * below place their names off them.
+     */
+    private fun keepOutLayer(): JSONObject =
+        JSONObject().put("id", LabelKeepOut.LAYER).put("type", "symbol").put("source", PUCK)
+            .put("filter", JSONArray("""["==",["get","$PUCK_KIND"],"${LabelKeepOut.KIND}"]"""))
+            .put(
+                "layout",
+                JSONObject()
+                    .put("icon-image", JSONArray("""["get","${LabelKeepOut.IMAGE_PROP}"]"""))
+                    .put("icon-size", JSONArray("""["get","${LabelKeepOut.SIZE_PROP}"]"""))
+                    .put("icon-offset", JSONArray("""["get","${LabelKeepOut.OFFSET_PROP}"]"""))
+                    .put("icon-rotation-alignment", "viewport")
+                    .put("icon-pitch-alignment", "viewport")
+                    .put("icon-padding", 0)
+                    .put("icon-allow-overlap", true)
+                    .put("icon-ignore-placement", false),
+            )
 
     /** As the navigation HUD's puck: dimmed while the position is estimated (GPS lost). */
     private fun puckPaint(): JSONObject =
@@ -363,6 +474,10 @@ object OrbitStyle {
         Buildings.applyTo(style, buildings3d)
         Flyovers.applyTo(style, flyoverShadows)
         Borders.applyTo(style, borders)
+        // The raised flyover decks draw only from the primary source; divide its `ramp` share by that
+        // pack's declared scale (an older pack that declares none reads at DeckHeight.V4_RAMP_UNITS), so
+        // its ramps render at the right height. The exported divisor would under-draw an older pack's ramps.
+        DeckHeight.applyRampUnits(style, DeckHeight.rampUnits(stack.primary?.deckRampUnits))
         MapWorldPaint.overlay(style, look)
         return Composed(stack, style, pois)
     }
@@ -502,7 +617,7 @@ object OrbitStyle {
         fun sheen(id: String, filter: JSONArray, layout: JSONObject = round) = line(
             id, ROUTE, filter,
             JSONObject().put("line-color", "#ffffff").put("line-width", w(1.2, 3.4, 9.0))
-                .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) 0.12 else 0.16),
+                .put("line-blur", w(0.8, 1.6, 3.0)).put("line-opacity", if (night) SHEEN_NIGHT else SHEEN_DAY),
             layout,
         )
         fun altCasing(id: String, filter: JSONArray, layout: JSONObject = round) =
@@ -511,7 +626,7 @@ object OrbitStyle {
             line(id, ALTERNATES, filter, JSONObject().put("line-color", altColor).put("line-width", w(3.0, 8.0, 24.0)))
 
         // Under the ground roads, so a road crossing over the tunnel is drawn over it. A dim
-        // rim and a dashed line in the route's colour: the route is still there, below.
+        // rim and a continuous, dimmed line in the route's colour: the route goes on, below.
         val tunnel = listOf(
             line(
                 ROUTE_TUNNEL_CASING, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
@@ -519,8 +634,7 @@ object OrbitStyle {
             ),
             line(
                 ROUTE_TUNNEL, ROUTE, on(RouteLevel.TUNNEL, RouteLevels.STRETCH),
-                JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", if (night) 0.85 else 0.9)
-                    .put("line-dasharray", JSONArray(listOf(1.6, 1.1))),
+                JSONObject().put("line-color", pieceColor()).put("line-width", routeWidth()).put("line-opacity", TUNNEL_OPACITY),
                 flat,
             ),
         )
@@ -582,13 +696,18 @@ object OrbitStyle {
                 .put("paint", JSONObject().put("circle-radius", 13).put("circle-color", "#ef4444").put("circle-opacity", 0.25)),
             JSONObject().put("id", DESTINATION).put("type", "circle").put("source", DESTINATION)
                 .put("paint", JSONObject().put("circle-radius", 7).put("circle-color", "#ef4444").put("circle-stroke-color", "#ffffff").put("circle-stroke-width", 2.5)),
+            // A rough browse position's accuracy circle, under the dot (map/MapPuck.accuracyM).
+            accuracyLayer(),
+            // Invisible boxes over the follow car's compass ring and the drive screen's panels, placed
+            // before every label layer below so that names keep off them (map/LabelKeepOut).
+            keepOutLayer(),
             JSONObject().put("id", PUCK).put("type", "symbol").put("source", PUCK)
-                .put("filter", JSONArray("""["!",$CAR_FILTER]"""))
+                .put("filter", JSONArray(ARROW_FILTER))
                 .put(
                     "layout",
                     JSONObject()
-                        // The arrow (a bearing) or the dot (none); the car has its own layer below.
-                        .put("icon-image", JSONArray("""["case",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""))
+                        // The arrow (a bearing) or the dot (none), the grey dot for an old position; the car has its own layer below.
+                        .put("icon-image", JSONArray("""["case",["==",["get","$STALE"],true],"$PUCK_DOT_STALE",["has","bearing"],"$PUCK_ARROW","$PUCK_DOT"]"""))
                         .put("icon-rotate", JSONArray("""["coalesce",["get","bearing"],0]"""))
                         // Rotation stays map-aligned, so the arrow turns with the map and keeps
                         // pointing along the road through a full hand-rotation. Pitch alignment is
@@ -599,16 +718,19 @@ object OrbitStyle {
                         // building-3d extrusions).
                         .put("icon-rotation-alignment", "map")
                         .put("icon-pitch-alignment", "viewport")
+                        // Always drawn, and names keep off it (they are placed after it).
                         .put("icon-allow-overlap", true)
-                        .put("icon-ignore-placement", true),
+                        .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
             // The top-down car lies flat on the road (pitch alignment = map), like the compass ring
             // drawn around it. Stood up to the screen it was a flat picture on a tilted map, so a car
             // turned off the screen's up looked as if it were parked on a slope. A drawing seen from
             // straight above only looks right when the ground plane foreshortens it with the roads.
+            // It is the default: a car feature with no [PUCK_CAR_LOOK] (flat), and the one shown
+            // when the map is near flat or the car faces across or toward the viewer (nav/CarPuckLook).
             JSONObject().put("id", PUCK_CAR_LAYER).put("type", "symbol").put("source", PUCK)
-                .put("filter", JSONArray(CAR_FILTER))
+                .put("filter", JSONArray(FLAT_CAR_FILTER))
                 .put(
                     "layout",
                     JSONObject()
@@ -617,7 +739,25 @@ object OrbitStyle {
                         .put("icon-rotation-alignment", "map")
                         .put("icon-pitch-alignment", "map")
                         .put("icon-allow-overlap", true)
-                        .put("icon-ignore-placement", true),
+                        .put("icon-ignore-placement", false),
+                )
+                .put("paint", puckPaint()),
+            // The 3D chase car: shown on any tilted map (nav/CarPuckLook). The car's facing is baked
+            // into the chosen frame of the pitch×relative-yaw grid ([PUCK_CAR_SPRITE]), so the car is a
+            // real vehicle at every map rotation. The sprite is an upright screen billboard (pitch and
+            // rotation alignment both = viewport) drawn unrotated (icon-rotate 0): the facing comes from
+            // the frame, not from turning a single sprite, so nothing is foreshortened or spun flat.
+            JSONObject().put("id", PUCK_CAR_CHASE_LAYER).put("type", "symbol").put("source", PUCK)
+                .put("filter", JSONArray(CHASE_CAR_FILTER))
+                .put(
+                    "layout",
+                    JSONObject()
+                        .put("icon-image", JSONArray("""["get","$PUCK_CAR_SPRITE"]"""))
+                        .put("icon-rotate", 0)
+                        .put("icon-rotation-alignment", "viewport")
+                        .put("icon-pitch-alignment", "viewport")
+                        .put("icon-allow-overlap", true)
+                        .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
         )

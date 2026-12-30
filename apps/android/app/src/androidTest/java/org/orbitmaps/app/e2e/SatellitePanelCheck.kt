@@ -42,8 +42,10 @@ object SatellitePanelCheck {
         if (chip == null) return
         report.metric("satellite_chip_${key(what)}", chip.desc)
         ui.click(chip.center.x, chip.center.y)
-        val close = read(By.desc(CLOSE), 5_000) { it.visibleBounds }
-        val title = read(By.text(TITLE), 1_000) { Title(it.visibleBounds, it.parent?.parent?.visibleBounds) }
+        // Generous finds: on the emulator's slowest frames the panel can take several seconds to draw after the
+        // tap. A longer wait changes nothing that is judged — the panel must still appear — it only gives it time.
+        val close = read(By.desc(CLOSE), 15_000) { it.visibleBounds }
+        val title = read(By.text(TITLE), 5_000) { Title(it.visibleBounds, it.parent?.parent?.visibleBounds) }
         val h = ui.displayHeight
         fun Rect.onScreen() = height() > 0 && top >= 0 && bottom <= h
         report.metric("satellite_panel_${key(what)}_bounds", title?.panel?.toShortString())
@@ -60,10 +62,10 @@ object SatellitePanelCheck {
         // Closed by its pill straight away: the panel closes itself after
         // [CloseCountdown.SECONDS] untouched, and on a slow software renderer
         // the screenshot alone can take most of that.
-        val closeAt = read(By.desc(CLOSE), 2_000) { it.visibleCenter }
+        val closeAt = read(By.desc(CLOSE), 8_000) { it.visibleCenter }
         val gone = closeAt != null && run {
             ui.click(closeAt.x, closeAt.y)
-            ui.wait(Until.gone(By.desc(CLOSE)), 5_000) == true
+            ui.wait(Until.gone(By.desc(CLOSE)), 10_000) == true
         }
         report.check("ui", "satellite panel closes by its Close pill ($what)", gone,
             if (closeAt == null) "Close gone before the tap" else if (gone) "closed" else "still open", "closed")

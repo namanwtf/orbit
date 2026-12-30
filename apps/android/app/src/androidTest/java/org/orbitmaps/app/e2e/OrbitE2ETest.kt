@@ -41,7 +41,8 @@ import java.util.regex.Pattern
  *
  *  first start → Offline regions → download the test region from the pack
  *  server → map (day, night) → offline search → route options → simulated
- *  drive with the turn card (night, day) → arrival → leave navigation → home.
+ *  drive with the turn card (night, day) → parking callout on the final
+ *  approach → arrival → leave navigation → home.
  *
  * Along the way:
  *  - battery: map frames (MapLibre's own counter) and UI frames (dumpsys
@@ -325,26 +326,28 @@ class OrbitE2ETest {
             // Early in the trip, still at 1×, the satellite chip on the turn card opens the satellite panel.
             // Not after the day theme: with ANGLE's slow frames the car can reach the destination by then.
             SatellitePanelCheck.run(report, "simulated drive", ::screenshot)
-            var speed = 1
-            while (speed < args.simSpeed) {
-                // Matched by prefix: the accessibility description can lag one tap behind the label.
-                val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
-                if (pill == null) {
-                    // Not fatal: the drive still runs at the current speed (and the view
-                    // tree goes into the report so the layout can be checked).
-                    report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
-                    runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
-                    break
-                }
-                pill.click()
-                speed *= 2
-                Device.find(By.text("${speed}×"), 5_000)
-            }
-            report.metric("sim_speed", speed)
+            // The map's names keep off the following car and its compass ring (map/LabelKeepOut). Here too, still
+            // at 1× with most of the trip ahead: after the day theme's checks, with ANGLE's slow frames, the car
+            // reached the destination between finding the following car and reading MapLibre's placement (and
+            // arrived, the app rightly takes the car and its boxes away), so the check read nothing to judge.
+            frames?.let { CarLabels.check(report, it, "navigating_night") }
+            // The red Emergency button on the drive screen: the card over the drive, closed again, the trip going on (still at 1×).
+            val tripVm = viewModel()
+            EmergencyButtonCheck.run(report, "simulated drive", {
+                val n = tripVm.nav.value
+                EmergencyButtonCheck.Trip(n.active, n.arrived, n.hud?.remainingM)
+            }, ::screenshot)
+            // The drive's theme, label and frame rate checks run at 1×: on the emulator's slow frames they can
+            // take over 4 minutes, at 4× longer than the whole trip. The drive speeds up once they are done.
             Thread.sleep(4_000)
             checkThemeApplied(night = true, "navigating_night", searchBar = false)
-            screenshot("navigating-night", "Navigating, night theme, simulated at ${args.simSpeed}×")
+            screenshot("navigating-night", "Navigating, night theme, simulated at 1×")
             checkGreyAtCar("navigating_night")
+            // The day checks read the street names round the car. The trip's first kilometre has too few of them
+            // (water, house numbers), so they wait until the car is well into the city, still at 1×.
+            val drive = viewModel()
+            Device.waitFor(600_000, 500) { drive.nav.value.hud?.remainingM?.let { it <= DAY_CHECKS_AT_M } == true }
+            report.metric("day_checks_at_remaining_m", drive.nav.value.hud?.remainingM?.toInt())
             app.settings.update { it.copy(theme = ThemeMode.DAY) }
             val switchedToDay = SystemClock.elapsedRealtime()
             // The app: its map style is the day style within the usual 19 s (read from MapLibre, not the screen).
@@ -368,6 +371,33 @@ class OrbitE2ETest {
                 report.metric("drive_map_fps", n / 10.0)
                 report.check("battery", "map frame rate while driving", n <= 31 * 10, String.format(Locale.ROOT, "%.1f fps", n / 10.0), "≤ 30 fps cap")
             }
+            val remainBeforeSpeedUp = drive.nav.value.hud?.remainingM
+            report.metric("sim_speed_up_at_remaining_m", remainBeforeSpeedUp?.toInt())
+            var speed = 1
+            // Speed up to cover the dull middle of the trip fast — but only while the 1× checks above have left
+            // enough road ([SPEED_UP_MIN_REMAINING_M], safely clear of the parking approach). On the emulator's
+            // slowest frames those checks can drag the car near the approach already; speeding up then would race
+            // it past the callout before [ParkingCalloutCheck.run] can slow it, so the test stays at 1× instead.
+            if (remainBeforeSpeedUp == null || remainBeforeSpeedUp > SPEED_UP_MIN_REMAINING_M) {
+                while (speed < args.simSpeed) {
+                    // Matched by prefix: the accessibility description can lag one tap behind the label.
+                    val pill = Device.find(By.descStartsWith("Simulation speed"), 10_000)
+                    if (pill == null) {
+                        // Not fatal: the drive still runs at the current speed (and the view
+                        // tree goes into the report so the layout can be checked).
+                        report.check("ui", "simulation speed pill shown", false, "not found at ${speed}×", "found")
+                        runCatching { Device.dumpUi(args.outDir, "nav-ui", fresh = false) }
+                        break
+                    }
+                    pill.click()
+                    speed *= 2
+                    Device.find(By.text("${speed}×"), 5_000)
+                }
+            }
+            report.metric("sim_speed", speed)
+            // The final approach: the car parks near the destination as the small callout bottom-left, opened into its list.
+            // Nothing else between the speed-up and these: they slow the drive to 1× again before the approach.
+            ParkingCalloutCheck.run(report, 900_000, { drive.nav.value.hud?.remainingM }, ::simWarp, ::screenshot)
         }
 
         report.step("arrive") {
@@ -419,6 +449,13 @@ class OrbitE2ETest {
             report.metric("location_lines_background", loc.size)
             if (loc.isNotEmpty()) report.note("dumpsys location lines naming the app in the background (check by hand): " + loc.take(5).joinToString(" | "))
         }
+    }
+
+    /** The speed the simulated drive really runs at (the trip bar's button can lag behind it). */
+    private fun simWarp(): Int {
+        var warp = 0
+        Device.instrumentation.runOnMainSync { warp = app.navigation.simulator.warpFactor.toInt() }
+        return warp
     }
 
     // ---- Measurements ----------------------------------------------------------
@@ -680,5 +717,20 @@ class OrbitE2ETest {
          * times the slowest seen, so only a read that really got slower (or never finishes) fails.
          */
         const val SEARCH_INDEX_READ_LIMIT_MS = 60_000L
+
+        /**
+         * The drive's day theme and label checks start once this much of the 5.6 km trip is left: about
+         * 1.7 km in, among named streets, with room for the checks to take 4 minutes at 1× (10 m/s) and
+         * still leave the car over 1 km out, where the parking checks begin.
+         */
+        const val DAY_CHECKS_AT_M = 3_900.0
+
+        /**
+         * The drive speeds up to cover the dull middle only while at least this much of the trip is left — safely
+         * clear of the parking approach ([ParkingCalloutCheck.SLOW_AT_M], ~2 km). On the emulator's slowest frames
+         * the 1× checks can drag the car below this; the test then skips the speed-up and approaches at 1×, with
+         * road to spare, so a slow runner can never race the car past the parking callout.
+         */
+        const val SPEED_UP_MIN_REMAINING_M = 2_600.0
     }
 }

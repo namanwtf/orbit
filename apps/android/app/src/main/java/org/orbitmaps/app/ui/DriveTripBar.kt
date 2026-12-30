@@ -42,15 +42,18 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
  * once the map is panned, where it points the map north for the re-center);
  * re-center once the map has been panned, the one time it has something to do.
  * [northUp] no longer changes which buttons show, only the compass's words.
+ * Emergency (the red button at the top, ui/DriveEmergency) shows for the whole trip, in every
+ * camera state, so help is one tap away whatever the map is doing.
  */
 object DriveButtons {
-    data class Shown(val locate: Boolean, val compass: Boolean, val search: Boolean)
+    data class Shown(val locate: Boolean, val compass: Boolean, val search: Boolean, val emergency: Boolean = true)
 
     @Suppress("UNUSED_PARAMETER")
     fun of(following: Boolean, overview: Boolean, northUp: Boolean): Shown = Shown(
         locate = !following && !overview,
         compass = !overview,
         search = true,
+        emergency = true,
     )
 
     /** While following north-up the compass goes back to heading-up; otherwise it points the map north. */
@@ -94,8 +97,8 @@ fun DriveTripBar(
             ) {
                 if (hud != null) {
                     val d = units.distance(hud.remainingM)
-                    val left = units.duration(hud.remainingS)
-                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingS * 1000).toLong())
+                    val left = units.duration(hud.remainingSShown)
+                    val eta = units.clock(System.currentTimeMillis() + (hud.remainingSShown * 1000).toLong())
                     // One TalkBack item; with large text the arrival and distance wrap under the minutes instead of being cut.
                     Column(
                         Modifier.weight(1f).semantics(mergeDescendants = true) {

@@ -1,5 +1,6 @@
 package org.orbitmaps.app.map
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,7 +43,9 @@ class OrbitStyleTest {
         assertTrue(order.indexOf(OrbitStyle.ROUTE) < order.indexOf("road-label"))
         assertTrue(order.indexOf(OrbitStyle.ROUTE_RAISED) < order.indexOf("road-label"))
         assertTrue(order.indexOf("${OrbitStyle.ALTERNATES}-casing") < order.indexOf(OrbitStyle.ROUTE))
-        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), order.takeLast(2))
+        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER), order.takeLast(3))
+        // The accuracy circle sits under the dot (and under the keep-out boxes the names keep off).
+        assertTrue(order.indexOf(OrbitStyle.PUCK_ACCURACY) in 0 until order.indexOf(OrbitStyle.PUCK))
         // The whole line's speed colours are a line gradient (RouteLevels.WHOLE): line metrics, as before levels.
         assertTrue(style.getJSONObject("sources").getJSONObject(OrbitStyle.ROUTE).getBoolean("lineMetrics"))
         // Written out so it can be checked with the MapLibre style validator.
@@ -82,11 +85,18 @@ class OrbitStyleTest {
             // Heights from OpenMapTiles' render_height / render_min_height, rising from flat at zoom 15 to full at 16.
             val height = paint.getJSONArray("fill-extrusion-height").toString()
             assertTrue(height, height.startsWith("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0,16,"))
-            // OpenMapTiles' 5 m default (no height or levels tags) and a missing height both draw 10 m.
-            assertTrue(height, height.contains("[\"case\",[\"==\",[\"get\",\"render_height\"],5],10,[\"coalesce\",[\"get\",\"render_height\"],10]]"))
+            // OpenMapTiles' 5 m default (no height or levels tags) and a missing height both draw a low 4 m
+            // block, never a 10 m cube: unknown-height blocks stay low; every building still draws.
+            assertEquals("${Buildings.DEFAULT_HEIGHT_M}", "4")
+            assertTrue(height, height.contains(Buildings.HEIGHT))
             assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("[\"get\",\"render_min_height\"]"))
             assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
-            assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.85..0.95)
+            // Nearly solid: solid massing, the streets behind show only faintly.
+            assertTrue(paint.getDouble("fill-extrusion-opacity") in 0.7..0.9)
+            // Coloured by height: low blocks a shade darker, tall ones lighter, the theme's colour between.
+            val colour = paint.getJSONArray("fill-extrusion-color")
+            assertEquals("[\"interpolate\",[\"linear\"],${Buildings.HEIGHT},4", colour.toString().substringBefore(",\"#"))
+            assertEquals(listOf(4, 15, 40), listOf(3, 5, 7).map { colour.getInt(it) })
             assertEquals("[\"!=\",[\"get\",\"hide_3d\"],true]", b.getJSONArray("filter").toString())
             // Exported with 3D on: the flat footprints hidden, and a light (it shades the extrusions only).
             assertEquals("visible", visibility(b))
@@ -103,7 +113,7 @@ class OrbitStyleTest {
         val inputs = MapInputs(listOf(ams), onlineTiles = OrbitSettings.DEFAULT_TILES_URL, worldBaseUrl = world)
         // On the region's edge: the region (full set), the online map (edge set), the world base (underlay).
         val c = OrbitStyle.compose(asset("orbit-day.json"), MapTheme.DAY, stack(LngLat(4.71, 52.35), inputs), OrbitStyle.BUNDLED_GLYPHS, navigating = false)
-        val buildings = c.layers.filter { it.optString("source-layer") in setOf("building", "flyover_deck") }
+        val buildings = c.layers.filter { it.optString("source-layer") in setOf("building", "flyover_deck", "flyover_pillar") }
         assertEquals(Buildings.IDS, buildings.map { it.getString("id") }.toSet())
         assertTrue(buildings.all { it.getString("source") == MapStacking.regionSourceId(ams) })
         assertFalse(Buildings.IDS.any { it in OrbitStyle.LIGHT_IDS || it in OrbitStyle.UNDER_IDS })
@@ -131,25 +141,62 @@ class OrbitStyleTest {
             val d = layer(style, Buildings.DECK)!!
             assertEquals("fill-extrusion", d.getString("type"))
             assertEquals("flyover_deck", d.getString("source-layer"))
-            assertEquals(15.0, d.getDouble("minzoom"), 0.0)
+            assertEquals(DeckHeight.MIN_ZOOM, d.getDouble("minzoom"), 0.0)
             assertEquals("visible", visibility(d))
             val paint = d.getJSONObject("paint")
-            // level x 5.5 m (x ramp / 10 near a landing), rising from flat at zoom 15 to full at 16; a 1.5 m slab.
-            val height = paint.getJSONArray("fill-extrusion-height").toString()
-            assertTrue(height, height.startsWith("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0,16,"))
-            assertTrue(height, height.contains("[\"*\",5.5,[\"coalesce\",[\"get\",\"level\"],1],[\"/\",[\"coalesce\",[\"get\",\"ramp\"],10],10]]"))
-            val base = paint.getJSONArray("fill-extrusion-base").toString()
-            assertTrue(base, base.contains("[\"max\",0,[\"-\",[\"*\",5.5,"))
-            assertTrue(base, base.contains("1.5]]"))
+            // Its heights are DeckHeight's (DeckHeightTest checks the very expressions); a 2.5 m slab.
+            assertTrue(paint.getJSONArray("fill-extrusion-height").toString().contains("[\"*\",5,[\"-\",[\"coalesce\",[\"get\",\"level\"],1],1]]"))
+            assertTrue(paint.getJSONArray("fill-extrusion-base").toString().contains("2.5]]"))
             assertTrue(paint.getBoolean("fill-extrusion-vertical-gradient"))
+            // Its sides stand out from the bridge lines: never the bridge casing's colour.
+            val casing = layer(style, "bridge-highway-case")!!.getJSONObject("paint").get("line-color").toString()
+            assertFalse(paint.get("fill-extrusion-color").toString().contains(casing))
             // Every value reads, so the layer can be re-created in place (StylePlan).
             assertTrue(LayerValues.all(d) != null)
-            // After every bridge line, right before the 3D buildings.
+            // Its shadow on the ground (a fill, shifted down the screen) and its pillars (up to its underside).
+            val shadow = layer(style, Buildings.DECK_SHADOW)!!
+            assertEquals("fill", shadow.getString("type"))
+            assertEquals("flyover_deck", shadow.getString("source-layer"))
+            assertEquals("viewport", shadow.getJSONObject("paint").getString("fill-translate-anchor"))
+            assertTrue(LayerValues.all(shadow) != null)
+            val pillar = layer(style, Buildings.PILLAR)!!
+            assertEquals("fill-extrusion", pillar.getString("type"))
+            assertEquals("flyover_pillar", pillar.getString("source-layer"))
+            assertEquals(paint.get("fill-extrusion-base").toString(), pillar.getJSONObject("paint").get("fill-extrusion-height").toString())
+            assertEquals(0, pillar.getJSONObject("paint").getInt("fill-extrusion-base"))
+            assertTrue(LayerValues.all(pillar) != null)
+            // After every bridge line: the shadow, the pillars, the decks, then the 3D buildings.
             val order = ids(style)
-            assertEquals(order.indexOf(Buildings.EXTRUDED) - 1, order.indexOf(Buildings.DECK))
-            assertTrue(order.filter { it.startsWith("bridge-") }.all { order.indexOf(it) < order.indexOf(Buildings.DECK) })
+            val e = order.indexOf(Buildings.EXTRUDED)
+            assertEquals(listOf(Buildings.DECK_SHADOW, Buildings.PILLAR, Buildings.DECK), order.subList(e - 3, e))
+            assertTrue(order.filter { it.startsWith("bridge-") }.all { order.indexOf(it) < order.indexOf(Buildings.DECK_SHADOW) })
         }
         assertFalse(Buildings.DECK in ids(asset("orbit-day-nobasemap.json")))
+    }
+
+    @Test
+    fun flyoverDecksRenderAtThePrimaryPacksScale() {
+        // The drawn deck layer divides a ramp share by the primary pack's scale: an older pack that
+        // declares none (null) reads at the twentieths scale, a pack that declares the hundredths scale
+        // reads at it. So today's live packs (no declared scale) render correctly the moment this ships.
+        val box = Box.of(AMSTERDAM_BBOX)!!
+        val cases = mapOf(
+            null to DeckHeight.V4_RAMP_UNITS, // an older, currently-published pack
+            100 to 100, // a pack built on the hundredths scale
+            20 to 20,
+        )
+        for ((declared, scale) in cases) {
+            val region = RegionTiles("amsterdam", box, "pmtiles://file:///data/packs/amsterdam/amsterdam.pmtiles", "k", deckRampUnits = declared)
+            val c = OrbitStyle.compose(asset("orbit-night.json"), MapTheme.NIGHT, stack(CENTRAAL, MapInputs(listOf(region))), OrbitStyle.BUNDLED_GLYPHS, navigating = true)
+            val deck = c.layers.single { it.getString("id") == Buildings.DECK }.getJSONObject("paint")
+            val top = DeckHeight.topExpression(scale)
+            assertEquals(JSONArray(DeckHeight.byZoom(top)).toString(), deck.getJSONArray("fill-extrusion-height").toString())
+            assertEquals(JSONArray(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M)).toString(), deck.getJSONArray("fill-extrusion-base").toString())
+            // The divisor is the pack's scale, nothing else.
+            assertTrue("scale $scale", deck.getJSONArray("fill-extrusion-height").toString().contains("[\"get\",\"ramp\"],$scale],$scale]"))
+            val pillar = c.layers.single { it.getString("id") == Buildings.PILLAR }.getJSONObject("paint")
+            assertEquals(JSONArray(DeckHeight.byZoom(top, DeckHeight.THICKNESS_M)).toString(), pillar.getJSONArray("fill-extrusion-height").toString())
+        }
     }
 
     @Test
@@ -178,8 +225,10 @@ class OrbitStyleTest {
         for (on in listOf(true, false)) {
             for (theme in MapTheme.entries) {
                 val c = OrbitStyle.compose(asset("orbit-${theme.id}.json"), theme, s, OrbitStyle.BUNDLED_GLYPHS, navigating = false, buildings3d = on)
-                assertEquals(if (on) "visible" else "none", visibility(layer(c.style, Buildings.DECK)!!))
-                assertEquals(visibility(layer(c.style, Buildings.EXTRUDED)!!), visibility(layer(c.style, Buildings.DECK)!!))
+                for (id in Buildings.WITH_3D) {
+                    assertEquals(if (on) "visible" else "none", visibility(layer(c.style, id)!!))
+                    assertEquals(visibility(layer(c.style, Buildings.EXTRUDED)!!), visibility(layer(c.style, id)!!))
+                }
             }
         }
         val all = setOf(Buildings.FLAT, Buildings.EXTRUDED, Buildings.DECK)
@@ -187,6 +236,10 @@ class OrbitStyleTest {
         assertEquals(mapOf(Buildings.DECK to "none", Buildings.EXTRUDED to "none", Buildings.FLAT to "visible"), Buildings.visibility(false, all))
         // Battery saver (Buildings.shown false) hides them with the 3D buildings.
         assertEquals("none", Buildings.visibility(Buildings.shown(setting = true, batterySaver = true), all)[Buildings.DECK])
+        val withShadow = Buildings.IDS
+        val off = Buildings.visibility(Buildings.shown(setting = true, batterySaver = true), withShadow)
+        assertEquals(listOf("none", "none", "none"), Buildings.WITH_3D.map { off[it] })
+        assertEquals("visible", off[Buildings.FLAT])
     }
 
     @Test
@@ -207,5 +260,25 @@ class OrbitStyleTest {
         assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(false, setOf(Buildings.FLAT)))
         assertEquals(mapOf(Buildings.FLAT to "visible"), Buildings.visibility(true, setOf(Buildings.FLAT)))
         assertEquals(emptyMap<String, String>(), Buildings.visibility(true, emptySet()))
+    }
+
+    @Test
+    fun theAccuracyCircleGrowsWithTheMapAndLiesOnTheGround() {
+        val json = OrbitStyle.build(asset("orbit-night.json"), MapTheme.NIGHT, "pmtiles://file:///x.pmtiles", OrbitStyle.BUNDLED_GLYPHS)
+        val layers = JSONObject(json).getJSONArray("layers")
+        val ring = (0 until layers.length()).map { layers.getJSONObject(it) }.single { it.getString("id") == OrbitStyle.PUCK_ACCURACY }
+        assertEquals("circle", ring.getString("type"))
+        assertEquals(OrbitStyle.PUCK, ring.getString("source"))
+        assertEquals("""["has","${OrbitStyle.ACCURACY_PX0}"]""", ring.getJSONArray("filter").toString())
+        val paint = ring.getJSONObject("paint")
+        // Doubling per zoom level from the zoom-0 radius: exponential base 2 from 0 to 24.
+        val radius = paint.getJSONArray("circle-radius").toString()
+        assertTrue(radius, radius.startsWith("""["interpolate",["exponential",2],["zoom"],0,["get","acc0"],24,["*",["get","acc0"],16777216]"""))
+        assertEquals("map", paint.getString("circle-pitch-alignment"))
+        // Blue like the live dot, grey like the old one.
+        assertTrue(paint.getJSONArray("circle-color").toString().contains("#3B82F6"))
+        assertTrue(paint.getJSONArray("circle-color").toString().contains("#6B7280"))
+        assertEquals(null, OrbitStyle.accuracyPxAtZoom0(null, 52.0))
+        assertEquals(null, OrbitStyle.accuracyPxAtZoom0(0.0, 52.0))
     }
 }

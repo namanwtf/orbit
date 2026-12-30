@@ -75,6 +75,39 @@ class DriveLabelsTest {
         assertTrue(settled(earlier, same, startMs = 1_000 + DriveLabels.FADE_MS))
     }
 
+    @Test
+    fun aFrameWhoseNamesAreStillArrivingIsNotJudged() {
+        // Job 150790734713 (PR #300): after the drag 1, then 18, then 53 street names a frame. The frame with 53
+        // kept the 18 of the frame before and was judged; 35 of its names were placed in it for the first time,
+        // and its screen had the ink of next to none (3 cells).
+        fun names(n: Int) = (1..n).map { "Street $it" }.toSet()
+        val pairs = FramePairs()
+        assertEquals(FramePairs.Outcome(null, false), pairs.read(0, 1, names(1), 600, 1))
+        assertEquals(FramePairs.Outcome(1, false), pairs.read(1_200, 2, names(18), 2_100, 2))
+        assertEquals(FramePairs.Outcome(18, false), pairs.read(3_800, 3, names(53), 4_900, 3))
+        // The next frame, its names no longer arriving: judged.
+        assertEquals(FramePairs.Outcome(53, true), pairs.read(5_400, 4, names(54), 6_300, 4))
+        // Main's run on the same code: 17, then 16 of them; judged at once.
+        val main = FramePairs()
+        main.read(200, 1, names(17), 600, 1)
+        assertEquals(FramePairs.Outcome(16, true), main.read(1_100, 2, names(16), 1_600, 2))
+        // A quarter new at most: 3 of 4 kept is judged (the earlier test), 22 of 44 is not.
+        assertFalse(DriveLabels.settled(names(22), 1_000, 1, names(44), 2_000, 2))
+        assertTrue(DriveLabels.settled(names(33), 1_000, 1, names(44), 2_000, 2))
+        assertFalse(DriveLabels.settled(names(32), 1_000, 1, names(44), 2_000, 2))
+    }
+
+    @Test
+    fun theInkIsReadOnAFrameBegunAfterTheNamesFadedIn() {
+        // The judged read ended at 4 900 ms. The frame on screen then began before it: names placed in it are not drawn yet.
+        assertFalse(DriveLabels.fadedIn(4_200, 4_900))
+        // Begun right after the read, within MapLibre's fade: a name the read found placed can still be fading in.
+        assertFalse(DriveLabels.fadedIn(4_900 + DriveLabels.FADE_MS - 1, 4_900))
+        assertTrue(DriveLabels.fadedIn(4_900 + DriveLabels.FADE_MS, 4_900))
+        // No frame drawn yet at all.
+        assertFalse(DriveLabels.fadedIn(0, 4_900))
+    }
+
     private data class Run(val reads: Int, val kept: Int?, val judgedMs: Long?)
 
     /**
@@ -119,6 +152,15 @@ class DriveLabelsTest {
         assertEquals(4, run.kept)
         assertEquals(54_000L, run.judgedMs)
         assertTrue(run.judgedMs!! <= DriveLabels.LIMIT_MS)
+    }
+
+    @Test
+    fun namesArrivingOverSeveralFramesAreJudgedOnceTheyStop() {
+        // The emulator after the drag (PR #300's run): tiles and their names arriving over three frames.
+        val arriving = listOf(1, 18, 53, 54)
+        val run = simulate(1_500, { f -> (1..arriving[minOf(f, arriving.size - 1)]).map { "Street $it" }.toSet() })
+        assertEquals(53, run.kept)
+        assertEquals(4_500L, run.judgedMs)
     }
 
     @Test

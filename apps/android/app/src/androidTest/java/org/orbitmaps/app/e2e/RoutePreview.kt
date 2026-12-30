@@ -78,7 +78,7 @@ class RoutePreview(private val report: E2eReport, private val frames: MapFrames,
     }
 
     /** The top (screen px) of what covers the map at the bottom: the "Search along route" chip, else the destination's title in the sheet. */
-    private fun sheetTop(destination: String): Int {
+    fun sheetTop(destination: String): Int {
         val chip = Device.find(By.text("Search along route"), 0)?.visibleBounds?.top
         if (chip != null) return chip
         return Device.find(By.text(destination), 0)?.visibleBounds?.top ?: Device.ui.displayHeight

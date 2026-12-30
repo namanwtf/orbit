@@ -11,15 +11,169 @@ Dates are UTC.
 - Navigation: an arrow on the route at the next turn shows which way to go, following the road through the turn, round a roundabout or back through a U-turn. It is a lit-up piece of the route: wider than the route so it covers it, with a near-white core tinted with the route's colour, a thin edge and a soft glow in the route's colour (stronger at night, subtle by day, off in battery saver) over a faint shadow, rounded everywhere, with a big rounded head like the turn card's and a tail that fades in from nothing. It starts before the corner even where the junction is mapped a little past it, and shows through a building in front of the turn. It sits on a flyover or under it as the route does, grows in once when a new turn comes up, a soft light runs along it once then and once more about 60 m before the turn, and otherwise it stays still (no motion with animations off or battery saver). The part you have driven over goes grey with the route. Also on the car screen, drawn still. (2026-12-12)
 
 ### In progress
+- Removed the README's older "web prototype" screenshots so every picture shows the real Android app.
+- Groundwork for an iPhone app: the turn-by-turn guidance logic is now a shared cross-platform module, so the phone app and a future iPhone app can give identical directions from one set of code. (2026-12-20)
 - A roadmap (`docs/ROADMAP.md`) and UX research (`docs/competitor-ux-research.md`): compete with the leading offline-map apps and win on design, battery and privacy. (2026-11-29)
 - Building and publishing the worldwide packs, continent by continent.
 - Checking on a phone that the bundled world map draws from inside the APK.
+- Tooling: emulator test screenshots can be pulled out of CI for review, so map and drive-screen changes can be checked as images before a release.
+
+## 1.1.76 — 2026-12-28
+
+### Added
+- See live transit departures and delays when you tap to check, on top of the offline schedules: each ride on a planned journey shows whether it's on time, running late or early, or cancelled. It only goes online for the one trip you ask about, never in the background, and the offline timetable stays in place when you're offline.
 
 ### Changed
-- Navigation: the turn card at the top is less see-through at night. The route and roads behind it had been running right behind the arrow and the road name; now they show only faintly. The junction picture sits on nearly solid glass, so map roads no longer look like part of the drawing. By day and in battery saver the card is unchanged apart from the junction picture's backing. (2026-12-12)
-- Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
+- Refreshed the project README: a more visual layout with the screenshots near the top, a short highlights section, the current feature set (3D map and car, smooth flyovers, power-saving mode, smaller region updates), and up-to-date worldwide coverage (571 regions across 186 countries and all seven continents).
 
 ### Fixed
+- The 3D car on the drive screen no longer shows as a flat top-down shape on phones set to a language whose number digits aren't 0-9 (such as many South Asian locales): the car now draws in full 3D while navigating regardless of the phone's language and digit settings.
+- Elevated expressways in the 3D map now read as a smooth, continuous raised deck instead of a stack of thin plates stepping along the carriageway. A raised road now stays level for most of its length and comes down to the ground over a short slope at each end, rather than stepping the whole way. Downloaded regions get this when their map is rebuilt.
+- The junction close-up under the turn card now appears with real lead time before a turn instead of popping up right at it: how early it opens scales with the road's speed, so on a fast road or expressway you see the junction well ahead, while in slow town traffic it still opens at the usual distance.
+- The car on the map now looks three-dimensional from any angle, not just from behind: when you turn the camera round to look at it from the side or head-on, you see a real car front — windscreen, bonnet, grille and headlights — instead of the car flattening into a top-down shape.
+- Smoother, more natural camera motion while driving: the map no longer zooms in and out on its own ("hunting") when your speed hovers around a threshold, such as in stop-start town traffic or a steady cruise — the zoom now holds until your speed really changes.
+- Parking suggestions near your destination now appear earlier and stay put on the final approach, instead of popping in late when you're almost there — the speed pill and hazard notes no longer crowd them out of their spot.
+- The moving car now stays on the road you're actually on instead of hopping to a road running alongside it — a service road, or a surface road beneath a flyover — when the GPS signal is noisy in dense, built-up areas.
+- 3D buildings now stand at varied, plausible heights instead of all appearing as uniform low blocks: where a building's height isn't recorded in the map data — most buildings — the map fills in an estimate from its footprint rather than drawing it at a flat one storey. Downloaded regions get this when their map is rebuilt.
+- Curved elevated roads in the 3D map now follow their bends as a smooth ribbon instead of looking faceted — a "block, block, block" along the curve. The raised carriageway is traced more finely in the map data, with no extra detail on straight stretches. Downloaded regions get this when their map is rebuilt.
+- While driving, the part of the route you have already passed now trails behind your car as a quiet, faded line instead of a heavy grey band, so the bright line ahead stands out and the driven tail no longer looks like a leftover slab.
+- The compass ring around your car on the drive screen now hugs the car instead of reaching out well past it on both sides; the red north marker, the left/right side marks, the ticks and the letters are all kept, just resized to sit closer in.
+
+## 1.1.75 — 2026-12-23
+
+### Fixed
+- Elevated flyover ramps no longer show a gap between the ground and the raised road on your installed maps: the app now reads each map's own ramp-height scale, so ramps render at the right height on both existing maps and newer ones.
+
+### Changed
+- Your car now dims as it passes beneath a flyover or overpass it isn't driving on, so the bridge clearly reads as overhead instead of the car appearing to sit on top of it.
+- 3D buildings, flyover decks and their support pillars now have gently rounded corners instead of hard square edges, so the raised world reads as a soft, modern city rather than a stack of cubes. The rounding is dropped in the flat, battery-saving map mode, where nothing is raised, so it costs nothing there.
+- Elevated flyover ramps now climb as smooth inclines in the map data itself, not just the styling: the on- and off-ramps are built from fine one-metre steps at a hundred height levels, so a raised road rises and falls gently into the ground instead of looking like a stack of chunky blocks. The map data is rebuilt to take advantage of this.
+
+## 1.1.74 — 2026-12-21
+
+### Changed
+- Elevated flyovers look smoother and lighter — raised roads rather than heavy blocks: the decks sit a little lower, their sides are softly shaded instead of hard walls, and the supports beneath read as slim posts.
+- The driving car now sits on the road with a soft shadow, and stays a clear 3D car instead of a flat cutout when you look around — after tapping the compass or turning the map so the car faces across or toward you.
+- Battery saver now also lays the map flat in 2D and uses a flat car while navigating and free-driving, on top of the lower frame rate and flat buildings it already applied, so the phone does less work. Turn-by-turn guidance stays fully functional.
+- Updating a downloaded region now fetches only the parts of the map that changed when it was rebuilt, so a routine refresh is much smaller; the full map is still downloaded whenever that is not possible. Rebuilt region packs now include the small map-update file this uses.
+
+## 1.1.73 — 2026-12-20
+
+### Changed
+- 3D map: stronger lighting and more solid buildings give the map real depth — buildings now look sculpted, with lit and shaded sides, instead of flat.
+- Raised flyovers now float higher above the road below, and their on- and off-ramps climb as a smooth incline instead of a staircase of blocks. (Rebuild a downloaded region to pick up the smoother ramps.)
+- Raised flyovers now read as one continuous raised road across joins and short gaps, instead of a section breaking off in mid-air before an interchange. (Rebuild a downloaded region to pick up the change.)
+- The driving car now stays a 3D vehicle from every angle as you rotate the map.
+
+## 1.1.72 — 2026-12-20
+
+### Changed
+- Drive: when you look around a tilted map while driving, your car now stands up as a real 3D vehicle instead of a flat drawing, and lies flat again when you turn the map so it would face sideways or toward you.
+- 3D map: buildings now rise to varied heights even where their exact height isn't mapped, estimated from the building's type and footprint, so streets of low houses and tall blocks look different instead of one flat level. (Rebuild a downloaded region to pick up the new heights.)
+
+## 1.1.71 — 2026-12-19
+
+### Changed
+- Battery: the map checks your position less often while you're parked and not navigating, and goes back to the usual rate the moment you move. (2026-12-18)
+- Arrival time: while you're moving slower than the road normally allows, the estimated arrival now eases toward what you're actually doing instead of staying optimistic. (2026-12-18)
+- On-the-way: each suggestion in the full list now shows a small “+ Add” hint, making it clear a tap adds that place as a stop.
+
+## 1.1.70 — 2026-12-16
+
+### Added
+- Drive: a red Emergency button on the drive screen opens the emergency card (call, share your location, nearest hospital, police and fuel) without ending the trip; "Go" there makes it the new destination straight away. (2026-12-16)
+
+### Changed
+- Drive: "+N" on the on-the-way card opens all suggestions in their own panel (tap one to add it as a stop) instead of a cramped list in the corner. (2026-12-16)
+
+### Fixed
+- Region downloads for places with a car-free island just off the coast (Xiamen, in Fujian) or with no roads between their towns (Kivalliq and Kitikmeot, in Nunavut) get their updates again: the pack checks no longer mistake these for missing roads or missing map data. (2026-12-16)
+
+## 1.1.69 — 2026-12-15
+
+### Added
+- The No GPS bar's (i), or a tap on "Rough position", now shows what the GPS is doing, ready to screenshot: "GPS: searching 3 min · no GPS fix since Orbit opened · 9 satellites seen, 0 used · strongest 22 dB-Hz", or that location is switched off on the phone. (2026-12-15)
+
+### Fixed
+- The GPS keeps searching without starting over when the position turns old or a rough position from another app or the network comes in, so after a long journey (a flight, a train) it can get its first fix; Orbit also checks the location far less often. (2026-12-15)
+
+## 1.1.68 — 2026-12-15
+
+### Changed
+- No GPS (indoors, on a train): instead of the big waiting-for-GPS message, a slim bar beside "Show my position" says "No GPS yet" with Once (one rough position from Wi-Fi and the mobile network) and Always (Orbit asks by itself, at most once a minute, only while the map is open and GPS has no fix); while a rough position is shown the bar says "Rough position ±150 m · network". The (i) on the bar says what it does, and Settings › Privacy has the switch for it. Never in Private mode. (2026-12-15)
+
+## 1.1.67 — 2026-12-15
+
+### Fixed
+- A map link from another app that opens Orbit from cold now shows the region that holds the shared place at once, instead of keeping the last region until the next GPS fix. (2026-12-15)
+
+## 1.1.66 — 2026-12-15
+
+### Added
+- Indoors, while the map waits for GPS, "Show my position" now offers "Use Wi-Fi & mobile network": one tap asks the phone's network location for a rough position, shown as the blue dot with a circle as wide as it may be off ("About here (±150 m) from the network"); GPS takes over as soon as it has a fix. It never happens on its own, and the note under the button says the phone's location service may look up Wi-Fi and cell towers online. (2026-12-15)
+
+## 1.1.65 — 2026-12-14
+
+### Fixed
+- With Delhi NCR and a state such as Haryana both downloaded, in Noida and East Delhi (inside the state's box but outside the state) the category chips, the first offline search results, speed limits and cameras, free drive and public transport used the state's map, which has nothing there; Delhi NCR's is now used wherever it covers you, and the state's again once you leave it. (2026-12-14)
+
+## 1.1.64 — 2026-12-14
+
+### Fixed
+- Map: with Delhi NCR and a state or country region both downloaded, parts of Delhi NCR outside that state (such as Noida) could lose their buildings, street names and places and show only roads; Delhi NCR is now drawn in full wherever it covers the map. (2026-12-14)
+- Tests: two emulator checks that failed now and then are steady again. The grey "old position" dot check now reads the screen once the map has drawn the change (a slow test phone took seconds per frame, so it read the frame before), with the same colour limits. The parking "+2" check taps "+2" again only when the box had moved off that spot at the moment of the tap (the box makes way for the speed sign and its notes), and still fails if the list does not open on a tap that landed. (2026-12-14)
+- Indoors, where GPS can't see the sky, the blue dot no longer pretends an old position is current: it greys out, says how old it is when you tap "Show my position", and moves as soon as the phone knows a newer position. (2026-12-14)
+
+## 1.1.63 — 2026-12-13
+
+### Fixed
+- Route options: the time label on the other routes ("+3 min") is a clean rounded pill again instead of a squashed, blurry oval, by day and by night. (2026-12-13)
+
+## 1.1.62 — 2026-12-13
+
+### Fixed
+- Navigation: the small blue "P" parking sign in the suggestion box, its list and the arrival sheet no longer shows its letter pushed down and cut off at the bottom (it looked like a small "p"): the "P" now sits in the middle of the sign at every size and every font size setting. A stop's number in the trip's stop list also stays inside its circle with large font sizes, and grows a little with them like the other signs. (2026-12-13)
+
+## 1.1.61 — 2026-12-13
+
+### Fixed
+- Navigation: tapping "+2" on the suggestion box bottom-left could open an empty list when the screen was crowded near the destination (the junction picture and the full speed panel showing): the list now opens as a sheet over the map whenever the box has no room for at least two places, with the same places, the same tap to add a stop or show it on the map, and Close or Back to close it. Nothing else on screen is shrunk or hidden for it. (2026-12-13)
+
+## 1.1.60 — 2026-12-13
+
+### Changed
+- Navigation: parking near your destination is now one of the suggestions on the way, in the same small box bottom-left above the trip bar as fuel and service areas, instead of a large card under the turn instruction. Near the destination the nearest car park takes that box, with its distance to your destination and "+2" when there are more; tap the car park to see the detour and add it as a stop or show it on the map, or tap "+2" to see every car park, with the highway places that were showing there before. Elsewhere on a motorway the box can also show "+N" now, opening the other places ahead right there. (2026-12-13)
+- Navigation: the suggestion box bottom-left (parking, fuel, service areas, tolls) is easier to read when it is squeezed beside your car: the name gets its own line (two if needed), the distance always stays on one line with its unit, and "+2" sits next to the sign instead of cutting the name short. A car park's tags (paid, underground…) are now in the list that "+2" opens, and that list's heading has its own line under the sign and Close, shortened to "Parking" when the list is narrow (TalkBack still says "Parking near destination"). The Back button closes that list too. (2026-12-13)
+
+### Fixed
+- Navigation and free drive: street, place and shop names on the map no longer run across your car and the compass ring around it, or under the buttons, speed sign and panels on the drive screen. A name that would be covered is shown further along its road, or left out while it would be covered. (2026-12-13)
+- Trips with stops: the destination pin no longer hides a stop's number. When the pin marks the next stop it now shows that stop's number in its head, stop markers are drawn above the destination dot, and a stop right at the destination sits just beside it. The route overview now fits the route into the map you can actually see between the turn card and the trip sheet, however tall they are, and refits when they change size. (2026-12-13)
+- The app's own drive test now checks that map names stay off your car only once the map has actually placed the clear zone around it, so the check runs on every test drive instead of passing or failing by timing. (2026-12-13)
+- The app's own drive test checks that map names stay off your car early in the test drive, while the car is still on its way: run near the end, the car could reach the destination mid-check, when the app rightly stops keeping names off it, and the check failed for that. (2026-12-13)
+
+## 1.1.59 — 2026-12-12
+
+### Added
+- Navigation: tap a service area, petrol, CNG or charging station in "Details of the highway ahead", or on the card bottom-left, to see how far ahead it is, which side of the road it is on and what the detour costs ("+3 min, +1.2 km", worked out on your phone), then add it as a stop without leaving guidance, with Undo for a few seconds (longer if you set a longer "Time to take action" in Accessibility settings); the sheet is now solid, so the turn card and map no longer show through it. (2026-12-12)
+
+### Changed
+- 3D map: flyovers now stand up at a believable height (about three floors on a main road) with a soft shadow below, and pillars once your map is updated. While you drive over one, the route and the car ride up on the deck. A route under a bridge or through an underpass stays one continuous, dimmed line instead of zebra-like stripes, with the deck drawn over it. Buildings look calmer: those without a known height are lower, all are slightly see-through, and taller ones are lighter in colour. All of it stays off with 3D buildings off and in battery saver. (2026-12-12)
+
+### Fixed
+- Map packs: when Geofabrik's region index cannot be reached, a pack rebuild now plans with the region list an earlier build kept (at most a week old) instead of stopping, and the index download retries on refused connections too. When no list is at hand, it says that the region list is missing instead of calling the regions unknown. (2026-12-12)
+- Tests: the automated drive check that street names are drawn on the day map no longer judges a moment when the names are still appearing. It now waits until nearly all names on screen were already there a moment before, and looks at the screen once they have faded in; the names must still be placed and drawn as before. (2026-12-12)
+
+## 1.1.58 — 2026-12-12
+
+### Changed
+- Driving: the speed, limit sign and speed notes now sit top-left, just under the turn card and anything below it, and slide along when a junction picture or panel comes or goes. The bottom-left above the trip bar now holds what is coming up along the road (services, fuel, tolls), which narrows or moves up so it never covers your car or its compass ring. Free drive is laid out the same way. (2026-12-12)
+- Navigation by day: the turn card at the top is now light frosted glass with dark text, like the trip bar and the buttons, instead of a dark block over the bright map. The lanes, the junction picture, the satellite panel and the status bar icons follow it. At night it looks as before. (2026-12-12)
+- Navigation: the turn card at the top is less see-through at night. The route and roads behind it had been running right behind the arrow and the road name; now they show only faintly. The junction picture sits on nearly solid glass, so map roads no longer look like part of the drawing. By day and in battery saver the card is unchanged apart from the junction picture's backing. (2026-12-12)
+- Navigation: the car sits lower on the screen while you drive heading-up, just above the road name over the trip bar, so more of the road ahead shows and less of the road behind you. The compass ring around it still stays clear of the road name and the trip bar. (2026-12-12)
+- Navigation: the direction signboard on the map at a junction now looks like a real road sign: crisp at every screen size, softly rounded corners, a thin border line set in from the edge as on highway signs, a soft shadow, and the place names fully inside with even margins. Before, its border was thick and blurry and long names ran into it. (2026-12-12)
+
+### Fixed
+- Map packs: Nauru's pack builds again. A data check measured the island against its whole sea area and turned away its complete map data; a country's own download now only has to hold data inside the country, and data cut out of a bigger download is still checked for how much of the area it covers. (2026-12-12)
 - Navigation and free drive: after you look around the map and tap Re-center (or the overview closes), only one car shows. The car stays at your real position while the map glides back to it, and the car with the compass ring takes over once the map is there, instead of a second car appearing behind you on the road. (2026-12-12)
 - After tapping the compass while driving, the car now lies flat on the road with the compass ring around it. Before, it stood up to the screen, so on a tilted, turned map it looked parked on a slope. (2026-12-12)
 - Tests: the automated drive check that street names are shown on the day map no longer fails now and then on a slow test phone. It checks the same thing as before: the names must be placed, drawn and still there from one frame of the map to the next. (2026-12-12)

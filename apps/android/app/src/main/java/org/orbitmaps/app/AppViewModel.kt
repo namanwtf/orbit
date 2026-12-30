@@ -51,6 +51,7 @@ import org.orbitmaps.app.location.toFix
 import org.orbitmaps.app.map.Basemap
 import org.orbitmaps.app.map.BasemapChoice
 import org.orbitmaps.app.map.Buildings
+import org.orbitmaps.app.map.Car3d
 import org.orbitmaps.app.map.MapTheme
 import org.orbitmaps.app.nav.HudState
 import org.orbitmaps.app.nav.NavigationEngine
@@ -250,6 +251,12 @@ data class NavUi(
     val progressBeforeM: Double = 0.0,
     /** Trip time (s); in simulation the simulated time, at the chosen speed-up. */
     val tripTimeS: Double = 0.0,
+    /**
+     * Display-only ETA slowdown factor, eased across fixes ([org.orbitmaps.app.nav.EtaCorrection]):
+     * 1.0 when the car keeps the route's planned pace, higher when it is moving slower. Resets to 1.0
+     * for a new trip (carried across a "go there instead"). Only the shown arrival time uses it.
+     */
+    val etaFactor: Double = 1.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
     val mode: TravelMode = TravelMode.DEFAULT,
     /** Over-speed warning, limit-change cue, camera / limit callout, average-speed zone (nav/SpeedWatch). */
@@ -348,6 +355,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The browse stream has delivered a live fix since it last started (location/FixDistance.recent). */
     private var browseTracking = false
+
+    /**
+     * The "No GPS yet" bar on the browse map and Always (location/NetworkAutoWatch): one check scheduled
+     * at a time (the GPS's grace on the map, the next request by itself at most once a minute).
+     */
+    val networkAuto: org.orbitmaps.app.location.NetworkAutoWatch = org.orbitmaps.app.location.NetworkAutoWatch(
+        now = SystemClock::elapsedRealtime,
+        schedule = { ms, action -> viewModelScope.launch { delay(ms); action() }.let { job -> { job.cancel() } } },
+        offered = { org.orbitmaps.app.location.NetworkFix.offers(true, gps.hasPermission(), gps.isGpsEnabled(), networkAsk.availability()) },
+        ready = { networkAsk.availability() == org.orbitmaps.app.location.NetworkFix.Availability.READY },
+        ask = { networkAsk.ask(auto = true) },
+        cancel = { networkAsk.cancel() },
+    )
+
+    /**
+     * How old the shown position is (location/StaleWatch): one check at the moment it would turn old,
+     * which first reads the fixes the phone already has ([offerKnownFix]); no timer that ticks.
+     */
+    private val shownFix = org.orbitmaps.app.location.StaleWatch(
+        now = System::currentTimeMillis,
+        schedule = { ms, action -> viewModelScope.launch { delay(ms); action() }.let { job -> { job.cancel() } } },
+        onDue = { gps.lastKnown()?.let(::offerKnownFix) },
+        onChange = { newest, old -> networkAuto.position(newest, old) },
+    )
+
+    /** The browse map's position is old (no fix for a minute or more, as indoors): the dot is drawn grey. */
+    val positionStale: StateFlow<Boolean> = shownFix.stale
+
+    /** Whether the phone's location (GPS) is on, as last seen ([refreshGpsEnabled] reads it now): the No GPS bar's status line. */
+    val gpsEnabled: StateFlow<Boolean> get() = gps.enabled
+
+    fun refreshGpsEnabled() {
+        gps.refreshEnabled()
+    }
     val location: StateFlow<Location?> = _location.asStateFlow()
 
     private val _hasPermission = MutableStateFlow(gps.hasPermission())
@@ -413,6 +454,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** How long the message chip shows a message about a tap on the "No GPS yet" bar (location/NetworkFix.Note); only while that message shows. */
+    private val _messageNote = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Note?>(null)
+    val messageNote: StateFlow<org.orbitmaps.app.location.NetworkFix.Note?> = _messageNote.asStateFlow()
 
     private val _systemDark = MutableStateFlow(false)
     private val _now = MutableStateFlow(System.currentTimeMillis())
@@ -541,6 +586,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val buildings3d: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Buildings.shown(s.buildings3d, saver) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Buildings.shown(store.value.buildings3d, store.value.batterySaver))
 
+    /** The raised 3D car: the "3D car" setting, off while battery saver is on (map/Car3d). */
+    val car3dEffective: StateFlow<Boolean> = combine(settings, batterySaver) { s, saver -> Car3d.shown(s.car3d, saver) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Car3d.shown(store.value.car3d, store.value.batterySaver))
+
     val units: StateFlow<Units> = settings.map { orbit.units() }.stateIn(viewModelScope, SharingStarted.Eagerly, orbit.units())
 
     /** Offline public transport (ui/transit): timetable pack per region, journeys planned on the phone. */
@@ -550,6 +599,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         gates = { org.orbitmaps.app.features.StationGates.parse(roadFeatures().all) },
         // The journeys' walks on the offline street data; never while a trip is guided.
         walks = org.orbitmaps.app.transit.StreetWalkRouter(engine.offlineRouter, { _packs.value.installed }, { travel.value }, enabled = { !_nav.value.active }),
+        // Live transit times, only on an explicit tap; closed in Private mode (online.transitLive is null then).
+        liveSource = org.orbitmaps.app.transit.MotisLiveTransit(orbit.http),
+        liveServer = { online.value.transitLive },
     )
 
     /** Saved places, recent destinations and the place card (places/): one file on the phone, never sent. */
@@ -684,7 +736,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Ferrostar completed a leg at a stop and stopped guiding: the trip as counted from there, until a route on starts (stops/LegEnd). */
     private var legEndTrip: TripStops? = null
     private var browseJob: Job? = null
-    private var browseInterval = 0L
+    /** The browse GPS request's interval; a change is applied to the running request in place (location/BrowseRequest). */
+    private val browseIntervals = MutableStateFlow(GpsLocationProvider.BROWSE_INTERVAL_MS)
+    /** Browse fixes within a few metres of the last, skipped while a current GPS fix is shown (location/SameSpot). */
+    private val browseSameSpot = org.orbitmaps.app.location.SameSpot()
+    /** The position the browse still-detector measures movement from; a fix farther than BrowseStill.STILL_RADIUS_M resets it and the clock (location/BrowseStill). */
+    private var browseStillAnchor: LngLat? = null
+    /** Elapsed-realtime of the last browse move (so, since when the user has been still); null until the first browse fix, so the interval never widens before a fix. */
+    private var browseStillSinceMs: Long? = null
     private var searchJob: Job? = null
     /** A query opened from a link or shared text: offline only, online search offered (search/LinkQuery). */
     private val linkQuery = org.orbitmaps.app.search.LinkQuery()
@@ -889,6 +948,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (failing) _message.value = "Could not save your tracks: the phone's storage may be full. Orbit keeps trying."
             }
         }
+        // Always and Private mode for the "No GPS yet" bar (location/NetworkAutoWatch): Private mode on stops it at once.
+        viewModelScope.launch {
+            store.settings.collect { networkAuto.settings(it.networkWhenNoGps, it.privateMode) }
+        }
+        // Every shown position, from any source, dates the position the map shows (location/StaleWatch).
+        viewModelScope.launch {
+            _location.collect { loc ->
+                if (loc != null) shownFix.note(stampOf(loc, live = loc.provider != org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER))
+            }
+        }
         // Feed every shown position into the track recorder; a no-op unless recording, so it
         // wakes no GPS and does no work otherwise (it only thins the stream the map already uses).
         // A simulated drive is never recorded (tracks/RecordFeed); the altitude is the real fix's.
@@ -1006,9 +1075,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         org.orbitmaps.app.location.LocationAccessText.answered(gps.access())?.let { _message.value = it }
     }
 
+    /**
+     * "Show my position" was tapped, before the map goes to [location]: an old position is replaced by
+     * a newer fix the phone already has, if any ([offerKnownFix]); one still old is said so, with its age
+     * (location/LocateFeedback.stale). The map still goes there.
+     */
+    fun locateTapped() {
+        if (browseJob?.isActive != true) return
+        if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
+        // With the network on offer the "No GPS yet" bar says it (and the age); else the message, as before.
+        networkAuto.locateTapped(oldOrMissing = _location.value == null || shownFix.stale.value)
+        if (shownFix.stale.value && networkAuto.bar.value == org.orbitmaps.app.location.NoGpsBar.Hidden) {
+            shownFix.ageMs()?.let { _message.value = org.orbitmaps.app.location.LocateFeedback.stale(it, gps.isGpsEnabled()) }
+        }
+    }
+
+    /** One position from the phone's network location: Once, Always, or Always by itself (location/NetworkAsk). */
+    private val networkAsk: org.orbitmaps.app.location.NetworkAsk by lazy {
+        org.orbitmaps.app.location.NetworkAsk(
+            viewModelScope,
+            org.orbitmaps.app.location.NetworkLocation(getApplication()),
+            say = { note -> _messageNote.value = note; _message.value = note.message },
+            browsing = { browseJob?.isActive == true && !_nav.value.active && !freeDrive.active },
+            show = ::showNetworkFix,
+            focus = { loc, outcome, auto ->
+                if (networkAuto.mayFocus(outcome, byUser = !auto)) {
+                    val acc = loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble()
+                    _networkFocus.value = org.orbitmaps.app.location.NetworkFix.Focus((_networkFocus.value?.serial ?: 0) + 1, LngLat(loc.longitude, loc.latitude), org.orbitmaps.app.location.NetworkFix.zoomFor(acc))
+                }
+            },
+            asking = networkAuto::asking,
+        )
+    }
+
+    /** Where the map goes once the network's position the user asked for is shown (location/NetworkFix.Focus). */
+    private val _networkFocus = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Focus?>(null)
+    val networkFocus: StateFlow<org.orbitmaps.app.location.NetworkFix.Focus?> = _networkFocus.asStateFlow()
+
+    /** **Once** on the "No GPS yet" bar: one request to the phone's network location (location/NetworkFix). */
+    fun useNetworkFix() {
+        networkAuto.userAsked()
+        networkAsk.ask()
+    }
+
+    /** **Always** on the bar: one request now, and the setting on, so Orbit asks by itself while there is no GPS (location/NetworkAuto). */
+    fun useNetworkAlways() {
+        networkAuto.userAsked()
+        networkAsk.ask()
+        updateSettings { it.copy(networkWhenNoGps = true) }
+    }
+
     /** "Show my position" with location allowed but no position yet: say why instead of doing nothing (location/LocateFeedback). */
     fun noPositionToShow() {
-        org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let { _message.value = it }
+        org.orbitmaps.app.location.LocateFeedback.message(gps.hasPermission(), canAsk = true, gpsOn = gps.isGpsEnabled())?.let {
+            // Still searching with the network on offer: the "No GPS yet" bar says it.
+            if (it == org.orbitmaps.app.location.LocateFeedback.SEARCHING && networkAuto.bar.value != org.orbitmaps.app.location.NoGpsBar.Hidden) return
+            _message.value = it
+        }
     }
 
     /** The user asked for location, it was refused and the system no longer shows the question: say where to turn it on. */
@@ -1055,34 +1178,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!want) {
             browseJob?.cancel()
             browseJob = null
+            shownFix.watch(false)
+            networkAuto.watch(false)
             return
         }
+        networkAuto.watch(_screen.value == Screen.MAP)
         val saver = store.value.batterySaver || _powerSave.value
-        val interval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
-        if (browseJob?.isActive == true && browseInterval == interval) return
+        val normalInterval = if (saver) GpsLocationProvider.BROWSE_SAVER_INTERVAL_MS else GpsLocationProvider.BROWSE_INTERVAL_MS
+        // Battery: standing still (and only once a fix is in hand, so a cold first fix is never delayed),
+        // the browse GPS is asked less often; any move snaps it back (location/BrowseStill). Movement is
+        // tracked per fix in the stream below; this reads the state it keeps.
+        val interval = org.orbitmaps.app.location.BrowseStill.interval(
+            hasPosition = _location.value != null,
+            lastMoveMs = browseStillSinceMs,
+            nowMs = SystemClock.elapsedRealtime(),
+            normalMs = normalInterval,
+            stillMs = GpsLocationProvider.BROWSE_STILL_INTERVAL_MS,
+        )
+        // One GPS request while browsing: kept as it is when the position turns old or current, a new
+        // interval changed in place, never dropped and asked for again (location/BrowseRequest).
+        when (org.orbitmaps.app.location.BrowseRequest.change(browseJob?.isActive == true, browseIntervals.value, interval)) {
+            org.orbitmaps.app.location.BrowseRequest.Change.KEEP -> return
+            org.orbitmaps.app.location.BrowseRequest.Change.RETUNE -> {
+                browseIntervals.value = interval
+                return
+            }
+            org.orbitmaps.app.location.BrowseRequest.Change.START -> Unit
+        }
         browseJob?.cancel()
-        browseInterval = interval
+        browseIntervals.value = interval
         browsePositioner.reset()
+        browseSameSpot.reset()
+        // A real start of browsing: forget the old anchor so stillness is re-earned from the first fix.
+        browseStillAnchor = null
+        browseStillSinceMs = null
         browseTracking = false
         browseJob = viewModelScope.launch {
             // Instant first position: a cached last-known fix (read-only, no scan, nothing sent) the
             // moment browsing starts, so the first-run region guess appears within a second wherever a
             // recent fix exists instead of waiting tens of seconds for a cold GPS fix. The live stream
-            // below refines it. Only when nothing is shown yet, so it never overrides a real position.
-            if (_location.value == null) {
-                gps.lastKnown()?.let { seed ->
-                    noteRealFix(seed.latitude, seed.longitude, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
-                    if (_location.value == null) {
-                        val p = browsePositioner.update(seed.toFix())
-                        _location.value = shownLocation(p, seed.time, seed.takeIf { it.hasAccuracy() }?.accuracy)
-                        maybeSwitchRegion(p.position)
-                    }
-                }
-            }
-            gps.locationUpdates(interval).collect { loc ->
+            // below refines it. Only when nothing is shown yet, or what is shown is old and the cache
+            // has a newer fix (location/PositionAge.prefer): it never overrides a current position.
+            if (_location.value == null || shownFix.isOld()) gps.lastKnown()?.let(::offerKnownFix)
+            shownFix.watch(true)
+            // Fixes other apps or the system obtain anyway (passive: it only listens, nothing is started
+            // or sent), for indoors where the GPS sees no sky; they never replace a current GPS fix.
+            launch { gps.passiveUpdates(browseIntervals).collect(::offerKnownFix) }
+            gps.browseUpdates(browseIntervals).collect { loc ->
                 // A live fix (not the cached seed above), also while standing still: "Navigate home" waits for one.
                 _liveFixAt.value = SystemClock.elapsedRealtime()
+                // Battery: track movement against an anchor (before the same-spot filter, so every arriving
+                // fix counts) so the interval can widen while parked and snap back on the first move. A move
+                // resets the anchor and the still clock; then re-evaluate the interval (idempotent: a KEEP
+                // when nothing changed, a RETUNE in place otherwise) (location/BrowseStill).
+                val stillNow = SystemClock.elapsedRealtime()
+                val stillHere = LngLat(loc.longitude, loc.latitude)
+                val stillAnchor = browseStillAnchor
+                if (stillAnchor == null || org.orbitmaps.app.location.BrowseStill.moved(stillAnchor, stillHere)) {
+                    browseStillAnchor = stillHere
+                    browseStillSinceMs = stillNow
+                }
+                updateBrowseLocation()
+                // Within a few metres of the last while a current GPS fix is shown: it only says the position is
+                // still current (the dot stays live), with no positioning work (location/SameSpot).
+                val shownIsCurrentGps = _location.value != null && shownFix.newest?.live == true && !shownFix.isOld()
+                if (!browseSameSpot.pass(LngLat(loc.longitude, loc.latitude), shownIsCurrentGps)) {
+                    shownFix.note(stampOf(loc, live = true))
+                    return@collect
+                }
+                // The first fix a kilometre or more from an old position (off a flight) starts the positioning
+                // afresh there, as a passive or cached one does (PositionAge.restartsPositioning); the GPS request stays.
+                if (shownFix.isOld()) {
+                    val shown = _location.value?.let { LngLat(it.longitude, it.latitude) }
+                    if (org.orbitmaps.app.location.PositionAge.restartsPositioning(shown?.let { org.orbitmaps.app.geo.haversine(it, LngLat(loc.longitude, loc.latitude)) })) browsePositioner.reset()
+                }
                 noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+                shownFix.note(stampOf(loc, live = true))
                 browseTracking = true
                 // Standing still: keep the puck (and the map) exactly as they are.
                 val p = browsePositioner.update(loc.toFix())
@@ -1095,17 +1266,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The active region follows the position: it stays while it holds [p],
-     * unless a region that replaces it (a part of a split region,
-     * packs/Supersession) holds [p] too; else the best installed region
-     * holding [p] becomes active (a part before the old region, then the
-     * smallest).
+     * unless a region that replaces it (a part of a split region) or a region
+     * cut to its box (Delhi NCR inside Haryana's box) holds [p] too; else the
+     * best installed region holding [p] becomes active (packs/Supersession.switchActive).
+     * Box tests only: nothing is read from disk per fix but for the regions whose box holds [p].
      */
     private fun maybeSwitchRegion(p: LngLat) {
+        if (!regionsFirstRead.ask(p)) return
         val current = activeRegion.value
-        val holding = _packs.value.installed.filter { it.file(PackKind.MAP) != null && inBbox(it.pack.bbox, p) }
-        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }) ?: return
+        val holding = _packs.value.installed.filter { inBbox(it.pack.bbox, p) && it.file(PackKind.MAP) != null }
+        val chosen = current != null && current.pack.id == chosenRegion
+        val next = org.orbitmaps.app.packs.Supersession.switchActive(current?.pack, holding.map { it.pack }, p, chosen) ?: return
         store.update { it.copy(activeRegion = next.id) }
     }
+
+    /** A link's place or a fix that came before the regions on disk were first read (packs/FirstRead). */
+    private val regionsFirstRead = org.orbitmaps.app.packs.FirstRead()
+
+    /** The region the user made active with "Show on map" ([activate]); in memory only (packs/Supersession.switchActive). */
+    private var chosenRegion: String? = null
 
     fun onMapCenter(p: LngLat) {
         _mapCenter.value = p
@@ -1286,6 +1465,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() {
         _message.value = null
+        _messageNote.value = null
     }
 
     // ---- Packs ---------------------------------------------------------------
@@ -1425,6 +1605,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun readRegions(): List<InstalledRegion> {
         val (installed, incomplete) = downloads.regionsOnDisk()
         _packs.update { it.copy(installed = installed, incomplete = incomplete) }
+        // On a cold start a shared place (or the first fix) can come before this first read: its region becomes active now.
+        regionsFirstRead.done()?.let(::maybeSwitchRegion)
         return installed
     }
 
@@ -1490,6 +1672,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun activate(id: String) {
+        chosenRegion = id
         store.update { it.copy(activeRegion = id) }
         _screen.value = Screen.MAP
     }
@@ -1701,8 +1884,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * never stops if no route is found. It stays the same trip: the distance
      * driven, the trip time and the mute switch carry over, and the user is
      * told (on screen, and by voice unless muted) that the destination changed.
+     * [keepStops] false (the emergency card's "Go") drops the stops still ahead: straight there.
      */
-    fun goThereInstead(place: Place) {
+    fun goThereInstead(place: Place, keepStops: Boolean = true) {
         categories.close()
         val n = _nav.value
         if (!n.active || n.arrived) {
@@ -1712,7 +1896,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val from = origin() ?: return
         savedPlaces.remember(place)
         // The stops still ahead stay on the trip: only the destination changes.
-        val keptStops = (legEndTrip ?: n.trip).remaining.filterNot { StopPlan.sameAs(it, place) }
+        val keptStops = if (keepStops) (legEndTrip ?: n.trip).remaining.filterNot { StopPlan.sameAs(it, place) } else emptyList()
         detourJob?.cancel()
         _message.value = DestinationChange.searching(place.name)
         detourJob = viewModelScope.launch {
@@ -1894,10 +2078,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         spoken: String?,
         failed: String?,
         reachedMore: Int = 0,
+        onDone: (() -> Unit)? = null,
+        onFailed: (() -> Unit)? = null,
     ) {
         val n = _nav.value
-        if (!n.active || n.arrived) return
-        val from = origin() ?: return
+        if (!n.active || n.arrived) {
+            onFailed?.invoke()
+            return
+        }
+        val from = origin() ?: run {
+            onFailed?.invoke()
+            return
+        }
         detourJob?.cancel()
         searching?.let { _message.value = it }
         // The same destination keeps the station entrance it was walked to.
@@ -1921,6 +2113,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!asked.active || asked.arrived) return@launch
             if (route == null) {
                 if (legEndTrip != null) endAfterLegEnd(stops, stops.firstOrNull()?.name ?: destination.name) else failed?.let { _message.value = it }
+                onFailed?.invoke()
                 return@launch
             }
             val info = withContext(Dispatchers.Default) { RoutePrep.single(route, 0, asked.mode, stops.map { it.position }) }
@@ -1938,7 +2131,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (now.simulating) setSimulationSpeed(warp)
             changed?.let { _message.value = it }
             spoken?.let { engine.say(it, org.orbitmaps.app.nav.SoundSource.STOP_CHANGED) }
+            onDone?.invoke()
         }
+    }
+
+    /**
+     * "Add as stop" for the places in the highway sheet and on its card (stops/AheadStops): the
+     * detour is worked out on the phone only when one is tapped, and nothing is kept past the trip.
+     */
+    val aheadStops = org.orbitmaps.app.stops.AheadStops(
+        scope = viewModelScope,
+        now = { SystemClock.elapsedRealtime() },
+        trip = { aheadTrip() },
+        onDevice = { engine.mode == org.orbitmaps.app.routing.RoutingMode.ON_DEVICE },
+        route = { stops -> aheadRoute(stops) },
+        replan = { stops, searching, changed, spoken, failed, onDone, onFailed ->
+            val dest = _routing.value.destination
+            val n = _nav.value
+            if (dest == null) {
+                onFailed()
+            } else {
+                replanTrip(
+                    stops = stops,
+                    destination = dest,
+                    searching = searching,
+                    changed = changed,
+                    spoken = spoken,
+                    failed = failed,
+                    reachedMore = (legEndTrip ?: n.trip).done - n.trip.done,
+                    // The "Adding stop" line gives way to the confirmation with Undo.
+                    onDone = {
+                        if (changed == null && _message.value == searching) _message.value = null
+                        onDone()
+                    },
+                    onFailed = onFailed,
+                )
+            }
+        },
+        message = { _message.value = it },
+    )
+
+    /** The trip as it stands, for a place tapped on the road ahead; null when not guiding. */
+    private fun aheadTrip(): org.orbitmaps.app.stops.AheadTrip? {
+        val n = _nav.value
+        if (!n.active || n.arrived) return null
+        val info = n.route ?: return null
+        val hud = n.hud ?: return null
+        val trip = legEndTrip ?: n.trip
+        val at = org.orbitmaps.app.stops.AheadStop.stopsAlong(info.legs.endsM, trip.nextLeg, trip.remaining.size, info::toLineMetres) { i ->
+            org.orbitmaps.app.geo.projectOnLine(info.line, info.cum, trip.remaining[i].position).second
+        }
+        return org.orbitmaps.app.stops.AheadTrip(trip.remaining, at, _routing.value.destination, hud.travelled, hud.remainingS, hud.remainingM, info.line, info.cum)
+    }
+
+    /** Seconds and metres of the route from the car through [stops] to the destination, on the phone; null when there is none. */
+    private suspend fun aheadRoute(stops: List<Place>): Pair<Double, Double>? {
+        val r = _routing.value
+        val dest = r.destination ?: return null
+        val from = origin() ?: return null
+        val course = _location.value?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2 }?.bearing?.toDouble()
+        val route = engine.routes(from, course, r.entrance ?: dest.position, stops.map { it.position }).firstOrNull() ?: return null
+        return route.steps.sumOf { it.duration } to route.distance
     }
 
     /** "Continue" on the arrival moment at a stop. */
@@ -2514,6 +2767,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             endTripForParking()
             endRouteOnline()
             detourJob?.cancel()
+            aheadStops.reset()
             categories.closeAlongRoute()
             engine.stop()
             _confirmEnd.value = false
@@ -2698,7 +2952,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Go" in the emergency card: directions to the nearest hospital, police station or fuel. */
     fun goToHelp(hit: org.orbitmaps.app.search.categories.NearbyPlace) {
         tripSafety.closeEmergency()
-        routeTo(Place(hit.place.name, hit.place.category.placeLabel, hit.place.position))
+        val place = Place(hit.place.name, hit.place.category.placeLabel, hit.place.position)
+        val n = _nav.value
+        // Mid-trip the help replaces the destination straight away (trip/EmergencyGo).
+        when (org.orbitmaps.app.trip.EmergencyGo.way(n.active, n.arrived, freeDrive.active)) {
+            org.orbitmaps.app.trip.EmergencyGo.Way.NEW_DESTINATION -> goThereInstead(place, keepStops = false)
+            org.orbitmaps.app.trip.EmergencyGo.Way.END_FREE_DRIVE -> {
+                stopFreeDrive()
+                routeTo(place)
+            }
+            org.orbitmaps.app.trip.EmergencyGo.Way.FINISH_ARRIVAL -> {
+                finishArrival()
+                routeTo(place)
+            }
+            org.orbitmaps.app.trip.EmergencyGo.Way.PREVIEW -> routeTo(place)
+        }
     }
 
     /** The one-shot "Share ETA" text for the trip on screen, or null with no trip. */
@@ -2769,7 +3037,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (ui.arrived) return // arrived within the mode's radius; Ferrostar may still send a fix
                 val routeInfo = currentRouteInfo(ui.route) ?: return
                 val fresh = org.orbitmaps.app.nav.RerouteShown.hud(
-                    ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route })),
+                    ui.mode.hud(HudState.from(trip, routeInfo, ui.trip.next?.name ?: _routing.value.destination?.name, guidance?.takeIf { it.route === routeInfo.route }, ui.etaFactor)),
                 ) { engine.judgesOffRoute(trip) }
                 val now = SystemClock.elapsedRealtime()
                 val dt = if (lastFixAt == 0L) 1000L else (now - lastFixAt).coerceIn(100L, 3000L)
@@ -2793,6 +3061,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
                 val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
                 val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - tripStartedAt) / 1000.0
+                // Display-only ETA correction, eased from the kept factor (EtaCorrection): compared each fix
+                // against the route's planned pace, applied next fix to the shown arrival time and the notification.
+                val etaFactor = org.orbitmaps.app.nav.EtaCorrection.smoothed(ui.etaFactor, routeInfo.length, routeInfo.duration, ui.drivenM + step, tripTime)
+                engine.etaFactor = etaFactor
                 // Held still: the same Location object, so nothing keyed on it reruns.
                 val shown = lastShown
                 if (_location.value == null || shown == null || shown.position != p.position || shown.heading != p.heading) {
@@ -2838,6 +3110,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // A reroute replaced the route: what was driven on the old one stays on the trip rail.
                     progressBeforeM = if (routeInfo === ui.route) ui.progressBeforeM else org.orbitmaps.app.nav.TripProgress.carried(ui.progressBeforeM, ui.route?.length ?: 0.0, ui.hud?.remainingM),
                     tripTimeS = tripTime,
+                    etaFactor = etaFactor,
                     gpsLost = estimatedFix,
                     estimating = estimatedFix,
                 )
@@ -2937,6 +3210,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The HUD for [p] (nav/ShownHud): Ferrostar's HUD with the shown position, the same object while held. */
     private fun shownHud(fresh: HudState, previous: HudState?, p: Positioned): HudState = ShownHud.of(fresh, previous, p)
+
+    /** [loc] as the old-position check weighs it (location/PositionAge.Stamp), timed on the monotonic clock when it can be. */
+    private fun stampOf(loc: Location, live: Boolean) = org.orbitmaps.app.location.PositionAge.Stamp(
+        org.orbitmaps.app.location.PositionAge.fixTimeMs(loc.time, loc.elapsedRealtimeNanos, System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()),
+        loc.takeIf { it.hasAccuracy() }?.accuracy,
+        live,
+    )
+
+    /**
+     * A fix the phone already had (the last-known cache, or another app's heard passively), shown on
+     * the browse map when it is better than what is shown (location/PositionAge.prefer: newer, and never
+     * over a current GPS fix). A jump of a kilometre or more starts the positioner afresh there
+     * (PositionAge.restartsPositioning), so it is never held as standing still, and the region follows. A
+     * cached GPS fix near the shown one only renews its age (standing still the browse stream skips
+     * fixes; the deadband keeps the dot and the map as they are). Never
+     * recorded in a track (tracks/RecordFeed.CACHED_PROVIDER).
+     */
+    private fun offerKnownFix(loc: Location) {
+        if (_nav.value.active || freeDrive.active) return
+        val live = loc.provider == android.location.LocationManager.GPS_PROVIDER
+        val stamp = stampOf(loc, live)
+        if (!org.orbitmaps.app.location.PositionAge.prefer(shownFix.newest, stamp, System.currentTimeMillis())) return
+        noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+        val shown = _location.value?.let { LngLat(it.longitude, it.latitude) }
+        if (org.orbitmaps.app.location.PositionAge.restartsPositioning(shown?.let { org.orbitmaps.app.geo.haversine(it, LngLat(loc.longitude, loc.latitude)) })) browsePositioner.reset()
+        val p = browsePositioner.update(loc.toFix())
+        shownFix.note(stamp)
+        if (p.held && _location.value != null) return
+        _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy).apply {
+            if (!live) provider = org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER
+        }
+        maybeSwitchRegion(p.position)
+    }
+
+    /**
+     * The network's position the user asked for (location/NetworkAsk), shown on the browse map by the rule
+     * for every fix the phone already had (location/NetworkFix.outcome: never over a GPS fix less than a
+     * minute old, always over an old one). Shown, the positioning starts afresh there, so it is never held
+     * as standing still at the old spot; it is marked as not the GPS's (never recorded in a track) and drawn
+     * with its accuracy circle (map/MapPuck). The GPS stream goes on and its first fix replaces it.
+     */
+    private fun showNetworkFix(loc: Location): org.orbitmaps.app.location.NetworkFix.Outcome {
+        val stamp = stampOf(loc, live = false)
+        val outcome = org.orbitmaps.app.location.NetworkFix.outcome(shownFix.newest, stamp, System.currentTimeMillis())
+        if (outcome != org.orbitmaps.app.location.NetworkFix.Outcome.SHOW) return outcome
+        noteRealFix(loc.latitude, loc.longitude, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy?.toDouble())
+        browsePositioner.reset()
+        val p = browsePositioner.update(loc.toFix())
+        shownFix.note(stamp)
+        _location.value = shownLocation(p, loc.time, loc.takeIf { it.hasAccuracy() }?.accuracy).apply {
+            provider = org.orbitmaps.app.tracks.RecordFeed.CACHED_PROVIDER
+        }
+        maybeSwitchRegion(p.position)
+        return outcome
+    }
 
     /**
      * A platform location for the puck and route requests: the shown position, with a bearing only when there

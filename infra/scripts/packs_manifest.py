@@ -4,7 +4,8 @@
     entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--search-index]
              [--gzip KIND]… [--xz KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
-             [--built-at ISO] [--keep-published KIND --published packs.json] --packs-dir DIR --out FILE
+             [--built-at ISO] [--keep-published KIND --published packs.json] [--delta-base MAP.pmtiles]
+             --packs-dir DIR --out FILE
              Describe one region's pack files (bytes, sha256) as a manifest entry.
              "built_at" is the time the entry is written (the files were just
              built), or --built-at.
@@ -20,6 +21,13 @@
              (a smaller download; apps that know it fetch it and decompress it).
              --xz KIND also describes <file>.xz, an xz copy of that kind's file
              (smaller still; only for the kinds in XZ_KINDS, see "xz" below).
+             --delta-base MAP.pmtiles (the PREVIOUS published map on local disk)
+             adds a map "delta": a byte-exact diff from that map to the one built
+             now (pmtiles_delta.py), written as <map name>.pmd, so a phone that
+             already holds that map rebuilds the new one from a tiny download.
+             A delta is added only when it is worthwhile (under 70% of the new map)
+             and never fails the build: a missing base, a diff error or a
+             not-worthwhile delta prints a note to stderr and adds nothing.
              --base-url gives every file (and copy) an absolute "url": URL + name.
              --keep-published KIND (only kinds in CARRY_KINDS: transit) copies the region's
              KIND entry from --published (the live packs.json) as it is, with its url and
@@ -144,6 +152,13 @@ update is a rebuild of the same data and when it was built, instead of
 showing the installed data date as "newer". Regions merged from an older
 manifest keep theirs, or have none; apps accept manifests without it.
 
+"deck_ramp_units" (optional, a positive integer) is the scale a flyover deck's "ramp" tile
+attribute is a share of the full height in, read from the map's "orbit_flyover_decks" metadata
+(flyover_decks.py). It is left out for a map with no decks, and for packs built before the scale was
+recorded. The apps divide a deck's drawn height by this scale; a pack that declares none is read on
+the scale packs used before the field, so every pack renders its ramps at the right height. Ids,
+file names and URLs never depend on it; apps that do not know it ignore it.
+
 "source" (optional) says where the region's OpenStreetMap data came from:
 {"provider": "geofabrik" | "openstreetmap.fr" | <host>, "urls": [the
 extract URL(s) downloaded], "clip": "none" (the extract is the region) |
@@ -181,6 +196,22 @@ gzip tiles, features as gzip). Measured on Amsterdam, less to download than
 the gzip copy: binary search index 18 %, features 24 %, routing 32 %. Android
 1.1.52 takes it for the binary search index only; older apps ignore it. Both
 download the gzip copy, which stays published next to it.
+
+"delta" (optional, ONLY on the "map" file) names a content-addressed delta that
+rebuilds THIS map (the entry's own bytes/sha256) from ONE specific previous
+published map (pmtiles_delta.py). Its "name" is the map's name plus ".pmd", its
+"bytes" and "sha256" are the delta blob's own (apps verify them on download),
+and "base" is the full 64-hex SHA-256 of the previous map the delta applies to.
+A store uses the delta only when the map already on the phone has exactly that
+sha256; it downloads the small .pmd, applies it to the stored map to rebuild the
+new one byte for byte (checked against the map's own sha256) and, on any
+mismatch, falls back to the full map or its "xz"/"gzip" copy. There is at most
+one delta, against the immediately previous published map (no chains), and it is
+published only when it is worthwhile (its size below DELTA_MAX_FRACTION of the
+new map; a schema change makes it ~= the whole map, so none is emitted). The
+assets content-name step uploads it as <id>-<sha12>.pmtiles.pmd and fills its
+"url", exactly as for the "gzip"/"xz" copies. Older apps ignore the unknown
+"delta" key and download the full map (always published) as today.
 """
 import argparse
 import datetime as dt
@@ -237,6 +268,13 @@ GZIP_SUFFIX = ".gz"
 # features and routing in the form they make from the gzip copy, whichever copy they download).
 XZ_SUFFIX = ".xz"
 XZ_KINDS = ("search-index-v2", "features", "routing", "map", "transit", "terrain", "contours")
+# Suffix of a map's content-addressed delta ("delta" in its manifest entry): a byte-exact diff from
+# ONE previous published map (pmtiles_delta.py), so a phone that already holds that map rebuilds the
+# new map from a tiny download instead of fetching the whole map again. Only the "map" kind has one.
+PMD_SUFFIX = ".pmd"
+# A map delta is published only when it is worthwhile: its size must be below this fraction of the new
+# map's size. A schema/style change touches every tile, so its delta is ~= the whole map and none is emitted.
+DELTA_MAX_FRACTION = 0.70
 # Kinds a build may carry over unchanged from the published manifest ("carried_over", entry --keep-published).
 CARRY_KINDS = ("transit",)
 # Decoder memory an xz copy may need (the apps refuse more): an LZMA2 dictionary of up to 8 MiB.
@@ -260,6 +298,34 @@ SOURCE_CLIPS = ("none", "polygon", "bbox")
 RELEASE_URL_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+$")
 # Hex digits of a file's sha256 in its release asset name (content_name).
 CONTENT_TAG_LEN = 12
+
+
+def map_deck_ramp_units(path):
+    """The deck ramp-unit scale a map's flyover tiles were built on: "ramp_units" of the
+    "orbit_flyover_decks" object in the map's PMTiles metadata (flyover_decks.py). None when the map
+    has no decks or records no scale — a pack built before the scale was recorded, whose ramps the
+    apps read on the scale of their day (a pack-correctness default in the apps, not here). Best-effort:
+    a read error warns to stderr and returns None, so it never fails the build (the map's bytes, sha256
+    and PMTiles format are checked by "validate --files-dir"/"assets --verify")."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import slim_tiles
+        with open(path, "rb") as f:
+            h = slim_tiles.read_header(f)
+            if not h["meta_len"]:
+                return None
+            f.seek(h["meta_off"])
+            meta = json.loads(slim_tiles.decompress(f.read(h["meta_len"]), h["internal_comp"]) or b"{}")
+    except (OSError, ValueError, KeyError) as e:
+        print(f"warning: could not read deck metadata from {path}: {e}", file=sys.stderr)
+        return None
+    decks = meta.get("orbit_flyover_decks")
+    units = decks.get("ramp_units") if isinstance(decks, dict) else None
+    if isinstance(units, bool) or not isinstance(units, int) or not (1 <= units <= 10000):
+        return None
+    return units
 
 
 def content_name(name, sha):
@@ -347,6 +413,9 @@ def cmd_entry(a):
         if not os.path.isfile(path):
             sys.exit(f"missing {path}")
         files[kind]["xz"] = {"name": name, "bytes": os.path.getsize(path), "sha256": sha256(path)}
+    if a.delta_base and "map" in files:
+        note = add_delta(files["map"], a.delta_base, a.packs_dir, a.id)
+        print(note, file=sys.stderr)
     if a.base_url:
         base = a.base_url if a.base_url.endswith("/") else a.base_url + "/"
         for f in files.values():
@@ -360,6 +429,9 @@ def cmd_entry(a):
             carried.append(kind)
             print(f"{a.id}: {kind} kept as published: {f['name']}, {f['bytes']} B, sha256 {f['sha256'][:12]}…",
                   file=sys.stderr)
+    # The map's recorded deck ramp-unit scale, so the apps read this pack's flyover ramps at the scale
+    # its tiles were built on (absent → the apps' older-pack default). Read from the built map on disk.
+    deck_ramp_units = map_deck_ramp_units(os.path.join(a.packs_dir, files["map"]["name"]))
     path = [p.strip() for p in a.path.split("|") if p.strip()] if a.path else []
     countries = a.countries.split() if a.countries else []
     source = None
@@ -380,6 +452,7 @@ def cmd_entry(a):
         "center": [round((w + e) / 2, 5), round((s + n) / 2, 5)],
         "version": a.version,
         "built_at": a.built_at or utc_now(),
+        **({"deck_ramp_units": deck_ramp_units} if deck_ramp_units else {}),
         "files": files,
         **({"carried_over": carried} if carried else {}),
     }
@@ -420,9 +493,46 @@ def carried_files(published_path, rid, kinds, built):
     return out
 
 
+def add_delta(map_file, delta_base, packs_dir, rid):
+    """Best-effort: add a content-addressed map "delta" (pmtiles_delta.py) that rebuilds the built
+    map `map_file` from the previous published map at `delta_base`. Writes <map name>.pmd into
+    `packs_dir` and sets map_file["delta"] = {name, bytes, sha256, base} ONLY when the diff is
+    worthwhile (its size below DELTA_MAX_FRACTION of the new map). Never raises and never exits: a
+    missing base, a diff failure (e.g. a foreign archive or a schema change the diff cannot read) or
+    a not-worthwhile delta adds nothing. Returns a one-line note for stderr."""
+    # Only needed when a delta is asked for, and pulls in slim_tiles. The script's own directory is
+    # not on sys.path under "python3 -I", so add it, as pmtiles_delta.py does for slim_tiles.
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import pmtiles_delta
+    new_path = os.path.join(packs_dir, map_file["name"])
+    new_bytes = map_file["bytes"]
+    if not os.path.isfile(delta_base):
+        return f"{rid}: no map delta: --delta-base {delta_base} does not exist"
+    try:
+        delta = pmtiles_delta.diff(delta_base, new_path)
+    except Exception as e:  # noqa: BLE001 — a delta must never fail the build (contract)
+        return f"{rid}: no map delta: diff {delta_base} -> {map_file['name']} failed: {e}"
+    pct = 100 * len(delta) / max(new_bytes, 1)
+    if len(delta) >= DELTA_MAX_FRACTION * new_bytes:
+        return (f"{rid}: no map delta: {len(delta)} B is {pct:.0f}% of the {new_bytes}-byte map "
+                f"(>= {DELTA_MAX_FRACTION * 100:.0f}%), not worthwhile")
+    name = map_file["name"] + PMD_SUFFIX
+    with open(os.path.join(packs_dir, name), "wb") as f:
+        f.write(delta)
+    base_sha = sha256(delta_base)
+    map_file["delta"] = {"name": name, "bytes": len(delta),
+                         "sha256": hashlib.sha256(delta).hexdigest(), "base": base_sha}
+    return f"{rid}: map delta {len(delta)} B ({pct:.0f}% of the map) against base {base_sha[:12]}… → {name}"
+
+
 def file_and_copies(f):
-    """A file's manifest entry and those of its transport copies ("gzip", "xz") it has."""
-    return [d for d in (f, f.get("gzip"), f.get("xz")) if d]
+    """A file's manifest entry and those of its copies it has: the transport copies ("gzip", "xz")
+    and, on the map, the "delta". Each is uploaded as its own release asset under a content name and
+    carries its own url. (The "delta" is an alternative download that needs a base, not a transport
+    copy of the whole file, so "transfer" never returns it and it is not counted in a download size.)"""
+    return [d for d in (f, f.get("gzip"), f.get("xz"), f.get("delta")) if d]
 
 
 def transfer(f):
@@ -601,7 +711,7 @@ def cmd_validate(a):
                 checked += 1
                 errors += [f"{f['name']}: {e}" for e in check_file(kind, f, path, r["id"])]
             for f in r["files"].values():
-                for key, check in (("gzip", check_gzip), ("xz", check_xz)):
+                for key, check in (("gzip", check_gzip), ("xz", check_xz), ("delta", check_delta_variant)):
                     copy = f.get(key)
                     path = os.path.join(a.files_dir, copy["name"]) if copy else None
                     if path and os.path.isfile(path):
@@ -759,6 +869,11 @@ def check_region(r):
             errors.append(p + f"center {c} outside bbox")
     if not isinstance(r.get("version"), str) or not VERSION_RE.match(r["version"]):
         errors.append(p + "version must be YYYYMMDD")
+    # Optional: the deck ramp-unit scale of the region's flyover tiles; absent on packs built before it.
+    if "deck_ramp_units" in r:
+        dru = r["deck_ramp_units"]
+        if isinstance(dru, bool) or not isinstance(dru, int) or not (1 <= dru <= 10000):
+            errors.append(p + f"deck_ramp_units must be a positive integer (got {r['deck_ramp_units']!r})")
     # Optional: entries written before the field have none.
     if "built_at" in r and not (isinstance(r["built_at"], str) and BUILT_AT_RE.match(r["built_at"])
                                 and valid_time(r["built_at"])):
@@ -787,6 +902,10 @@ def check_region(r):
             if kind not in XZ_KINDS:
                 errors.append(p + f"files.{kind}.xz: only {', '.join(XZ_KINDS)} may have an xz copy")
             errors += check_variant(p + f"files.{kind}.xz", f["xz"], pattern.format(id=rid) + XZ_SUFFIX)
+        if "delta" in f:
+            if kind != "map":
+                errors.append(p + f"files.{kind}.delta: only the map may have a delta")
+            errors += check_delta(p + f"files.{kind}.delta", f["delta"], pattern.format(id=rid) + PMD_SUFFIX)
     if "carried_over" in r:
         co = r["carried_over"]
         if not (isinstance(co, list) and co and all(isinstance(k, str) and k in CARRY_KINDS and k in files for k in co)
@@ -825,6 +944,28 @@ def check_variant(p, g, name):
         errors.append(p + ".sha256 must be 64 lowercase hex digits")
     if "url" in g:
         errors += check_url(p + ".url", g["url"], name, g.get("sha256"))
+    return errors
+
+
+def check_delta(p, d, name):
+    """A map's content-addressed "delta": its own name, size, checksum and (if any) url, like a
+    transport copy, plus "base" — the 64-hex SHA-256 of the previous map it rebuilds from."""
+    errors = check_variant(p, d, name)
+    if isinstance(d, dict) and (not isinstance(d.get("base"), str) or not SHA_RE.match(d["base"])):
+        errors.append(p + ".base must be 64 lowercase hex digits (the previous map's sha256)")
+    return errors
+
+
+def check_delta_variant(f, path):
+    """The delta blob on disk matches its manifest entry (size and sha256). Applying it to its base
+    to verify the rebuild is too heavy for CI, so only the blob's own size and checksum are checked."""
+    d = f["delta"]
+    errors = []
+    size = os.path.getsize(path)
+    if size != d["bytes"]:
+        errors.append(f"size {size} != manifest {d['bytes']}")
+    if sha256(path) != d["sha256"]:
+        errors.append("sha256 differs from manifest")
     return errors
 
 
@@ -1016,6 +1157,9 @@ def verify_files(entry, files_dir, skip=()):
         if f.get("xz"):
             xz = f["xz"]
             errors += [f"{xz['name']}: {e}" for e in check_xz(f, os.path.join(files_dir, xz["name"]))]
+        if f.get("delta"):
+            dl = f["delta"]
+            errors += [f"{dl['name']}: {e}" for e in check_delta_variant(f, os.path.join(files_dir, dl["name"]))]
     return errors
 
 
@@ -1358,6 +1502,8 @@ def main():
     e.add_argument("--keep-published", action="append", default=[], choices=CARRY_KINDS, metavar="KIND",
                    help="copy the region's KIND entry from --published as it is (repeatable; transit)")
     e.add_argument("--published", default="", help="the published packs.json (for --keep-published)")
+    e.add_argument("--delta-base", default="",
+                   help="the PREVIOUS published map .pmtiles on disk; adds a map \"delta\" (pmtiles_delta.py)")
     e.add_argument("--packs-dir", required=True)
     e.add_argument("--out", required=True)
     m = sub.add_parser("merge")

@@ -1,0 +1,1 @@
+Fixed: a map link from another app that opens Orbit from cold now shows the region that holds the shared place at once, instead of keeping the last region until the next GPS fix.

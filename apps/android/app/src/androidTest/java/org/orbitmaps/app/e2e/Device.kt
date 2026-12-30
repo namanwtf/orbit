@@ -126,6 +126,32 @@ object Device {
         return found
     }
 
+    /**
+     * Waits until the resumed activity's window has finished drawing a frame that started after this
+     * call (one is asked for), at most [timeoutMs]. On the slow emulator the view tree can already hold
+     * new text while the screen still shows the frame before it (the choice's detour line was read
+     * from the tree, but the screenshot still had the spinner); a screenshot taken after this shows it.
+     */
+    fun windowDrawn(timeoutMs: Long = 20_000): Boolean {
+        val activity = resumedActivity() ?: return false
+        val since = System.nanoTime()
+        val drawn = java.util.concurrent.CountDownLatch(1)
+        val thread = android.os.HandlerThread("e2e-frame-metrics").apply { start() }
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            if (metrics.getMetric(android.view.FrameMetrics.INTENDED_VSYNC_TIMESTAMP) >= since) drawn.countDown()
+        }
+        return try {
+            instrumentation.runOnMainSync {
+                activity.window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(thread.looper))
+                activity.window.decorView.invalidate()
+            }
+            drawn.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } finally {
+            runCatching { instrumentation.runOnMainSync { activity.window.removeOnFrameMetricsAvailableListener(listener) } }
+            thread.quitSafely()
+        }
+    }
+
     /** The app's activity in any live stage (after Home it is stopped, not resumed). */
     fun anyActivity(): Activity? {
         var found: Activity? = null

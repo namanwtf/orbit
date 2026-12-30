@@ -77,15 +77,19 @@ class HighwayProfile(val stretches: List<RoadStretch>) {
 }
 
 /**
- * A service area, rest area, toll gate, petrol station or charging station on
- * the road ahead. [at] is its distance along the route (line metres), [offset]
- * how far it lies from the route line.
+ * A place suggested on the way: a service area, rest area, toll gate, petrol station or charging
+ * station on the road ahead, or (on the final approach) a car park near the destination. [at] is its
+ * distance along the route (line metres), [offset] how far it lies from the route line;
+ * [toDestinationM] is a car park's distance to the destination (what its suggestion shows).
  */
-data class HighwayStop(val feature: RoadFeature, val at: Double, val info: ServiceInfo, val offset: Double = 0.0) {
+data class HighwayStop(val feature: RoadFeature, val at: Double, val info: ServiceInfo, val offset: Double = 0.0, val toDestinationM: Double? = null) {
     val isService: Boolean get() = feature.kind == "services" || feature.kind == "rest_area"
     val isToll: Boolean get() = feature.kind == "toll"
     val isFuel: Boolean get() = feature.kind == "fuel"
     val isCharging: Boolean get() = feature.kind == "charging"
+
+    /** A car park near the destination (OSM amenity=parking). */
+    val isParking: Boolean get() = feature.kind == "parking"
 
     /** A stand-alone petrol or charging station (not one inside a service area). */
     val isPetrol: Boolean get() = isFuel || isCharging

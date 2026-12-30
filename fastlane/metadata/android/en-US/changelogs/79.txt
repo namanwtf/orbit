@@ -1,0 +1,1 @@
+Changed: with no GPS (indoors, on a train) a slim bar says "No GPS yet" with Once (one rough position from Wi-Fi & mobile network) and Always (asks by itself, at most once a minute, only while the map is open and GPS has no fix). Switch it off in Settings > Privacy. Never in Private mode.

@@ -25,7 +25,7 @@ import sys
 
 MAIN_TEST = "offlineDriveEndToEnd"
 # Shown in this order; scenarios found in OUT_DIR but not listed here follow, sorted.
-SCENARIOS = ["placeFromMapLink", "walkWithTurnCard", "rerouteOnDevice", "mapStylesAndBorders"]
+SCENARIOS = ["placeFromMapLink", "walkWithTurnCard", "rerouteOnDevice", "addStopAhead", "mapStylesAndBorders"]
 CRASH = ("INSTRUMENTATION_FAILED", "Process crashed", "INSTRUMENTATION_ABORTED")
 
 

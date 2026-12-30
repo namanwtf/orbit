@@ -5,7 +5,9 @@
 # app styles draw (slim_tiles.py, MAP_SLIM; see infra/README.md, "Pack size").
 # With MAP_OPEN_BUILDINGS=1, open building footprints are added to the slimmed
 # tiles (add-open-buildings.sh); with MAP_FLYOVER_DECKS=1 (the default), the
-# raised road bridges as deck polygons (add-flyover-decks.sh). The settings the
+# raised road bridges as deck polygons (add-flyover-decks.sh); with
+# MAP_ESTIMATE_BUILDING_HEIGHTS=1 (the default), buildings with no mapped height
+# get a plausible estimated one (open_buildings.py estimate). The settings the
 # tiles were built with go to <id>.pmtiles.options, so package-region.sh
 # rebuilds when they change.
 source "$(dirname "$0")/config.sh"
@@ -94,6 +96,14 @@ if [[ "$MAP_OPEN_BUILDINGS" == 1 ]]; then
 fi
 if [[ "$MAP_FLYOVER_DECKS" == 1 ]]; then
   "$(dirname "$0")/add-flyover-decks.sh"
+fi
+# Give the tiles' own OpenStreetMap buildings that carry no mapped height a
+# plausible one (open_buildings.py estimate, building_heights.py), so a city is
+# not a field of identical one-storey slabs. Stdlib only; runs for every region.
+if [[ "$MAP_ESTIMATE_BUILDING_HEIGHTS" == 1 ]]; then
+  log "estimating building heights where none is mapped"
+  python3 -I "$(dirname "$0")/open_buildings.py" estimate "$PMTILES_OUT" "$PMTILES_OUT.est"
+  mv -f "$PMTILES_OUT.est" "$PMTILES_OUT"
 fi
 printf '%s\n' "$options" > "$PMTILES_OUT.options"
 ls -lh "$PMTILES_OUT" >&2

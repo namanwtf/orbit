@@ -701,6 +701,11 @@ class PlanTest(unittest.TestCase):
         rc, err = run("plan", "--scope", "catalog:asia", "--profiles", self.profiles, "--out", out)
         self.assertEqual(rc, 1)
         self.assertIn("catalog is not available", err)
+        # A catalog id without the catalog (Geofabrik's index unreachable) says so, not "unknown region".
+        rc, err = run("plan", "--scope", "amsterdam nauru", "--profiles", self.profiles, "--out", out)
+        self.assertEqual(rc, 1)
+        self.assertIn("nauru: not a hand-made region, and the world catalog is not available", err)
+        self.assertNotIn("unknown region", err)
 
     def test_rotation(self):
         manifest = os.path.join(self.tmp.name, "packs.json")

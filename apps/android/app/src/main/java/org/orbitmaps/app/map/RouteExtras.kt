@@ -34,16 +34,18 @@ import java.util.Locale
  *    level (map/RouteLevels: along the whole line or a stretch, never a
  *    coloured piece), so a flyover the route passes under covers its
  *    chevrons too and a flyover it rides shows them on the deck;
- *  - the part already driven, in grey, over the route and its chevrons,
+ *  - the part already driven, in a faded grey ([TravelledTrail]), over the
+ *    route and its chevrons so the driven tail reads as a quiet trace and the
+ *    eye tracks the bright line ahead,
  *    ending right under the car ([TRAVELLED]: every cell of the route,
  *    sent once per route, map/RouteTrail; per level [TRAVELLED] on the
- *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dashed
+ *    ground, [TRAVELLED_RAISED] over the bridges, [TRAVELLED_TUNNEL] dimmed
  *    in the tunnels, each with the slots of map/TrailLayers that draw
  *    the car's cell and the cells beside it, and the see-through line's over its own);
  *  - while navigating, the expected-speed colours as a thin band down the
  *    middle of the route's one colour ([SPEED_BAND], [SPEED_BAND_PIECES] on the
  *    ground, [SPEED_BAND_RAISED], [SPEED_BAND_BRIDGE] over the bridges,
- *    [SPEED_BAND_TUNNEL] dashed like the tunnel line; hidden
+ *    [SPEED_BAND_TUNNEL] dimmed like the tunnel line; hidden
  *    on the route preview, where the whole line is in those colours; switched
  *    by MapController with the navigation map mode, never per frame); the
  *    driven part greys it with the route;
@@ -57,7 +59,9 @@ import java.util.Locale
  *    ahead starts ([ROUTE_LINK], nav/RouteLink: after a reroute from a car
  *    park, say), in the route's blue under the route, updated once per fix
  *    while it shows and faded out ([RouteLinkDrawer]) once the car is on it;
- *  - a destination pin while navigating ([PIN], over the destination dot);
+ *  - a destination pin while navigating ([PIN], over the destination dot and the
+ *    stop discs); on a stop (the next one, while a trip has stops) it carries
+ *    that stop's number in its head ([pinNumbered], map/StopMarkers.place);
  *  - in the route preview, a time badge on each other route option
  *    ([RouteBadges]: "+3 min" against the selected one), set with the routes.
  *
@@ -112,12 +116,17 @@ object RouteExtras {
     /** The speed band's opacity: the colours read, the route's own colour still frames them. */
     const val SPEED_BAND_OPACITY = 0.95f
 
+    /** The chevrons' opacity. */
+    const val CHEVRON_OPACITY = 0.9f
+
     /** The link's opacity while it shows; it fades to none over [LINK_FADE_MS]. */
     const val LINK_OPACITY = 0.9f
     const val LINK_FADE_MS = 450L
     private const val CHEVRON_IMAGE = "orbit-route-chevron"
     private const val PIN_IMAGE = "orbit-destination-pin-image"
-    private const val BADGE_IMAGE = "orbit-route-badge-image"
+    private const val PIN_NUMBERED = "orbit-destination-pin-image-"
+    /** The time badge's pill image ([badge]), added on each style load by [install]. */
+    const val BADGE_IMAGE = "orbit-route-badge-image"
 
     /** What each source holds in a fresh style (the controller sends nothing more for it after a load). */
     const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
@@ -136,19 +145,25 @@ object RouteExtras {
     /**
      * The chevron and the theme's pin, given to the style before it loads
      * ([Style.Builder.withImage]), like the puck's: added to the loaded style
-     * they would be one more change to it right after the load.
+     * they would be one more change to it right after the load. The time
+     * badge's stretchable pill goes in with [install] instead: MapLibre (13.8)
+     * keeps the stretch zones and content box given to the builder but adds
+     * its images to the loaded style without them, so the pill would be scaled
+     * whole round the text (a squashed, blurred oval; map/LaneLayers' panels too).
      */
     fun addImages(builder: Style.Builder, context: Context, theme: MapTheme) {
         builder.withImage(CHEVRON_IMAGE, chevron(context))
         builder.withImage(PIN_IMAGE, pin(context, destinationColor(theme)))
-        val b = badge(context, theme)
-        builder.withImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
+        for (n in 1..StopMarkers.MAX_NUMBER) builder.withImage(PIN_NUMBERED + n, pinNumbered(context, destinationColor(theme), n))
     }
 
     /**
      * Adds the sources and layers to a freshly loaded [style] (a no-op for
-     * those already there; the images too, normally given by [addImages]).
-     * Each source starts as [EMPTY], as the controller expects.
+     * those already there; the images too, normally given by [addImages]),
+     * and the time badge's pill with its stretch zones and content box
+     * ([Style.addImage] keeps them; each load, so a theme's style gets its own
+     * pill). The badge source is still empty then, so no badge is drawn before
+     * its pill is there. Each source starts as [EMPTY], as the controller expects.
      */
     fun install(style: Style, theme: MapTheme, context: Context) {
         val added = ArrayList<String>()
@@ -157,6 +172,9 @@ object RouteExtras {
         for (id in listOf(CROW_FLY, PIN, ROUTE_LINK, RouteBadges.SOURCE)) if (style.getSource(id) == null) style.addSource(GeoJsonSource(id, EMPTY)).also { added += "source $id" }
         if (style.getImage(CHEVRON_IMAGE) == null) style.addImage(CHEVRON_IMAGE, chevron(context)).also { added += "image $CHEVRON_IMAGE" }
         if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pin(context, destinationColor(theme))).also { added += "image $PIN_IMAGE" }
+        for (n in 1..StopMarkers.MAX_NUMBER) {
+            if (style.getImage(PIN_NUMBERED + n) == null) style.addImage(PIN_NUMBERED + n, pinNumbered(context, destinationColor(theme), n)).also { added += "image $PIN_NUMBERED$n" }
+        }
         if (style.getImage(BADGE_IMAGE) == null) {
             val b = badge(context, theme)
             style.addImage(BADGE_IMAGE, b.bitmap, b.stretchX, b.stretchY, b.content)
@@ -197,28 +215,24 @@ object RouteExtras {
             PropertyFactory.iconSize(
                 Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.32f), Expression.stop(15, 0.58f), Expression.stop(18, 1.05f)),
             ),
-            PropertyFactory.iconOpacity(0.9f),
+            PropertyFactory.iconOpacity(CHEVRON_OPACITY),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
         ).withFilter(Expression.Converter.convert(OrbitStyle.lineOn(level).toString())).apply { minZoom = 11f }
-        // Over the chevrons, so the driven part shows none. Nothing until the trip (map/TrailLayers sets the filters).
-        fun travelled(id: String, level: RouteLevel, slot: Boolean = false) = LineLayer(id, TRAVELLED).withProperties(
+        // Over the chevrons, covering the route's one colour whole, but faded ([TravelledTrail]) so the
+        // driven tail reads as a quiet trace, not a solid band: the live colour shows through faintly.
+        // Nothing until the trip (map/TrailLayers sets the filters).
+        fun travelled(id: String, level: RouteLevel) = LineLayer(id, TRAVELLED).withProperties(
             PropertyFactory.lineColor(travelledColor(theme)),
             PropertyFactory.lineWidth(routeWidth),
+            PropertyFactory.lineOpacity(TravelledTrail.opacity(level)),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         ).apply {
-            // In a tunnel: as see-through as the tunnel line it greys out, and dashed like it except
-            // in the car's cell, whose line gradient a dashed line would not draw (TrailLayers.dashed).
-            if (level == RouteLevel.TUNNEL) {
-                setProperties(
-                    PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
-                    PropertyFactory.lineOpacity(0.85f),
-                )
-            }
-            if (TrailLayers.dashed(level, slot)) setProperties(PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)))
+            // In a tunnel: flat ends, and as dimmed as the tunnel line it greys out ([TravelledTrail.opacity]).
+            if (level == RouteLevel.TUNNEL) setProperties(PropertyFactory.lineCap(Property.LINE_CAP_BUTT))
         }
         val none = TrailLayers.gradient(TrailGradient.grey(null, 0.0, 0))
         // The driven cells, then the slots over them (the car's cell grey up to the car, a line gradient; cells beside it).
@@ -229,7 +243,7 @@ object RouteExtras {
                 val id = TrailLayers.slot(level, s)
                 add(
                     style,
-                    travelled(id, level, slot = true).withProperties(PropertyFactory.lineGradient(none))
+                    travelled(id, level).withProperties(PropertyFactory.lineGradient(none))
                         .withFilter(Expression.Converter.convert(TrailLayers.slotFilter(level, -1).toString())),
                     above = under, added = added,
                 )
@@ -260,14 +274,13 @@ object RouteExtras {
         add(style, chevrons(CHEVRONS_RAISED, RouteLevel.RAISED), above = OrbitStyle.ROUTE_BRIDGE_SHEEN, added = added)
         driven(RouteLevel.RAISED, above = CHEVRONS_RAISED)
         driven(RouteLevel.TUNNEL, above = OrbitStyle.ROUTE_TUNNEL)
-        // In a tunnel: dashed and see-through like the tunnel line it sits on, flat ends; added after
-        // the tunnel's driven part, so it goes just over the tunnel line and under that grey.
+        // In a tunnel: dimmed like the tunnel line it sits on, flat ends; added after the tunnel's
+        // driven part, so it goes just over the tunnel line and under that grey.
         add(
             style,
             band(SPEED_BAND_TUNNEL, OrbitStyle.on(RouteLevel.TUNNEL, RouteLevels.STRETCH), pieces = true).withProperties(
                 PropertyFactory.lineCap(Property.LINE_CAP_BUTT),
-                PropertyFactory.lineOpacity(0.85f),
-                PropertyFactory.lineDasharray(arrayOf(1.6f, 1.1f)),
+                PropertyFactory.lineOpacity(OrbitStyle.TUNNEL_OPACITY.toFloat()),
             ),
             above = OrbitStyle.ROUTE_TUNNEL, added = added,
         )
@@ -287,8 +300,15 @@ object RouteExtras {
                 above = OrbitStyle.ROUTE_XRAY, added = added,
             )
         }
+        // The plain pin, or with the number of the stop it stands on (feature property "n", set with the data).
         add(style, SymbolLayer(PIN, PIN).withProperties(
-            PropertyFactory.iconImage(PIN_IMAGE),
+            PropertyFactory.iconImage(
+                Expression.switchCase(
+                    Expression.has(StopMarkers.NUMBER),
+                    Expression.concat(Expression.literal(PIN_NUMBERED), Expression.toString(Expression.get(StopMarkers.NUMBER))),
+                    Expression.literal(PIN_IMAGE),
+                ),
+            ),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
@@ -298,16 +318,19 @@ object RouteExtras {
         add(style, SymbolLayer(RouteBadges.SOURCE, RouteBadges.SOURCE).withProperties(
             PropertyFactory.textField(Expression.get(RouteBadges.TEXT)),
             PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
-            PropertyFactory.textSize(13f),
+            PropertyFactory.textSize(BadgePill.TEXT_SIZE),
             PropertyFactory.textColor(if (theme == MapTheme.NIGHT) "#e5e7eb" else "#111827"),
             PropertyFactory.iconImage(BADGE_IMAGE),
-            PropertyFactory.iconTextFit(Property.ICON_TEXT_FIT_BOTH),
-            PropertyFactory.iconTextFitPadding(arrayOf(3f, 8f, 3f, 8f)),
+            // The width only: the pill keeps its height, so its ends stay round (map/BadgePill).
+            PropertyFactory.iconTextFit(BadgePill.TEXT_FIT),
+            PropertyFactory.iconTextFitPadding(BadgePill.TEXT_PADDING_DP.toTypedArray()),
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.textIgnorePlacement(true),
         ), below = PIN, added = added)
+        // The route on a flyover's deck, at the deck's height (map/RouteRibbon), with the 3D buildings.
+        RouteRibbon.install(style, added)
         MapTrace.record("route-extras") { added.joinToString(", ").ifEmpty { "already there" } }
     }
 
@@ -338,6 +361,13 @@ object RouteExtras {
     fun point(p: LngLat?): String =
         if (p == null) EMPTY else """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
 
+    /** The pin's feature: a point, with the number of the stop it stands on ([stop], 1..9) when merged; empty for none. */
+    fun pinFeature(p: LngLat?, stop: Int?): String = when {
+        p == null -> EMPTY
+        stop == null || stop !in 1..StopMarkers.MAX_NUMBER -> point(p)
+        else -> """{"type":"Feature","properties":{"${StopMarkers.NUMBER}":$stop},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
+    }
+
     private fun hex(argb: Int) = String.format(Locale.ROOT, "#%06x", argb and 0xFFFFFF)
 
     // ---- Sprites (drawn here: no image files) -----------------------------------
@@ -362,23 +392,27 @@ object RouteExtras {
     /** A stretchable image: its bitmap, the parts that stretch and where the text goes. */
     class Stretchy(val bitmap: Bitmap, val stretchX: List<ImageStretches>, val stretchY: List<ImageStretches>, val content: ImageContent)
 
-    /** The time badge's pill (white by day, dark at night, a thin rim), stretched round its text. */
+    /**
+     * The time badge's pill (white by day, dark at night, a thin rim inside its edge), drawn from
+     * [BadgePill]: its flat middle stretches round the text, its round ends never do.
+     */
     fun badge(context: Context, theme: MapTheme): Stretchy {
-        val d = density(context)
-        val r = (10 * d).coerceAtLeast(4f)
-        val size = (r * 2 + 4 * d).toInt().coerceAtLeast(12)
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val g = BadgePill.of(density(context))
+        val bmp = Bitmap.createBitmap(g.size, g.size, Bitmap.Config.ARGB_8888)
+        // MapLibre reads the pixel ratio from the bitmap's density: one sprite pixel per screen pixel.
+        bmp.density = g.densityDpi
         val c = Canvas(bmp)
         val night = theme == MapTheme.NIGHT
-        val inset = d.coerceAtLeast(1f)
-        val rect = android.graphics.RectF(inset, inset, size - inset, size - inset)
-        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0xF21F2937.toInt() else 0xF7FFFFFF.toInt() })
+        fun rect(b: BadgePill.Box) = android.graphics.RectF(b.left, b.top, b.right, b.bottom)
+        c.drawRoundRect(rect(g.body), g.radius, g.radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (if (night) BadgePill.NIGHT_FILL else BadgePill.DAY_FILL).toInt() })
         c.drawRoundRect(
-            rect, r, r,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (night) 0x33FFFFFF else 0x26000000; style = Paint.Style.STROKE; strokeWidth = inset },
+            rect(g.rimLine), g.rimRadius, g.rimRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (if (night) BadgePill.NIGHT_RIM else BadgePill.DAY_RIM).toInt(); style = Paint.Style.STROKE; strokeWidth = g.rim },
         )
-        val mid = listOf(ImageStretches(r, size - r))
-        return Stretchy(bmp, mid, mid, ImageContent(r / 2, r / 2, size - r / 2, size - r / 2))
+        val (a, b) = g.stretch
+        val mid = listOf(ImageStretches(a, b))
+        val k = g.content
+        return Stretchy(bmp, mid, mid, ImageContent(k.left, k.top, k.right, k.bottom))
     }
 
     /** Orbit's destination pin: a drop in [color] with a white rim and centre, its tip on the destination. */
@@ -397,6 +431,25 @@ object RouteExtras {
         c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = android.graphics.Color.parseColor(color) })
         c.drawPath(drop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f })
         c.drawCircle(14f, 13f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        return bmp
+    }
+
+    /**
+     * The pin on a stop: the same drop, its white centre grown into a disc that holds the stop's
+     * number [n] in the stop markers' colour (map/StopMarkers), so one marker reads as both.
+     */
+    fun pinNumbered(context: Context, color: String, n: Int): Bitmap {
+        val bmp = pin(context, color)
+        val c = Canvas(bmp)
+        c.scale(bmp.width / 28f, bmp.height / 36f)
+        c.drawCircle(14f, 13f, 8.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.parseColor(StopMarkers.DISC)
+            textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textSize = 12f
+        }
+        c.drawText(n.toString(), 14f, 13f - (text.descent() + text.ascent()) / 2f, text)
         return bmp
     }
 }

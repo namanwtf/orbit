@@ -22,13 +22,15 @@ import kotlin.concurrent.thread
  *
  * One fix per second from a background thread: the queued fixes of [follow]
  * in order, then the last position again (speed 0) so the app never sees a
- * GPS outage while the test waits on the UI.
+ * GPS outage while the test waits on the UI, unless the test asks for one
+ * ([silence]: no fix at all, as indoors, until [resume]).
  */
 class MockGps(private val context: Context) : AutoCloseable {
     private val lm: LocationManager? = context.getSystemService(LocationManager::class.java)
     private val queue = ArrayDeque<TestFix>()
     @Volatile private var last: TestFix? = null
     @Volatile private var running = false
+    @Volatile private var silent = false
     private var worker: Thread? = null
     private var added = false
     val sent = AtomicInteger()
@@ -78,6 +80,7 @@ class MockGps(private val context: Context) : AutoCloseable {
                     break
                 }
                 if (!running) break
+                if (silent) continue
                 val next = synchronized(queue) { queue.removeFirstOrNull() } ?: last?.copy(speedMps = 0.0)
                 if (next != null) push(next)
             }
@@ -95,6 +98,16 @@ class MockGps(private val context: Context) : AutoCloseable {
 
     /** Stops the car where it is: drops what is queued, so the last fix sent is held (speed 0). */
     fun stop() = follow(emptyList())
+
+    /** No fix at all from now on (the GPS sees no sky), until [resume]. */
+    fun silence() {
+        silent = true
+    }
+
+    /** Fixes again, from the last position. */
+    fun resume() {
+        silent = false
+    }
 
     /** Fixes still queued. */
     fun remaining(): Int = synchronized(queue) { queue.size }

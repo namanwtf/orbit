@@ -2,7 +2,7 @@ package org.orbitmaps.app.location
 
 /**
  * What "Show my position" says when there is no position to show, instead of
- * doing nothing. Pure.
+ * doing nothing, or when the position it shows is old ([stale]). Pure.
  */
 object LocateFeedback {
     const val BLOCKED = "Location is off for Orbit. Turn it on in the phone's Settings, under Apps › Orbit › Permissions."
@@ -17,5 +17,18 @@ object LocateFeedback {
         !hasPermission -> if (canAsk) null else BLOCKED
         !gpsOn -> GPS_OFF
         else -> SEARCHING
+    }
+
+    /**
+     * The message for a tap while the shown position is old ([PositionAge.stale]), [ageMs] old: the map
+     * still goes there, and this says it is where the phone was, not where it is.
+     */
+    fun stale(ageMs: Long, gpsOn: Boolean): String {
+        val where = "Showing where you were ${PositionAge.ago(ageMs)}."
+        return if (gpsOn) {
+            "$where Waiting for GPS — indoors it may take a while; near a window or outside it is quicker."
+        } else {
+            "$where Location is turned off on this phone. Turn it on to see where you are now."
+        }
     }
 }

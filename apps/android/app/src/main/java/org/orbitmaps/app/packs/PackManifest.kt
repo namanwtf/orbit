@@ -38,6 +38,10 @@ import org.json.JSONObject
  * working; the app no longer offers it for download and offers its parts
  * instead ([Supersession]). Absent, empty or malformed: a normal region.
  *
+ * "deck_ramp_units" (optional) is the scale a flyover deck's "ramp" tile attribute is a share of
+ * the full height in (see [RegionPack.deckRampUnits]). Manifests from before the field have none,
+ * and the map reads those packs' ramps at the scale they were authored on then.
+ *
  * "built_at" (optional) is when the region's files were built, ISO 8601 in UTC
  * ("2026-12-06T09:14:00Z"). "version" is the date of the OpenStreetMap data,
  * and a region rebuilt from the same data (new search places, say) keeps it;
@@ -130,6 +134,13 @@ data class PackFile(
      * The manifest's xz copy ("xz"). Downloaded before [gzip] when both are listed.
      */
     val xz: PackFile? = null,
+    /**
+     * The manifest's delta ("delta"), on the MAP file only: a small file that rebuilds THIS map (this
+     * entry's own [bytes]/[sha256]) from one specific previous published map ([PackDelta.base]). The store
+     * uses it only on an update where the map already on the phone has exactly that base SHA-256; any
+     * problem falls back to the full download. Null for every other file and for manifests without one.
+     */
+    val delta: PackDelta? = null,
 ) {
     init {
         // File names come from the network: never let one escape the region folder.
@@ -158,6 +169,7 @@ data class PackFile(
         .also { o -> if (url != null) o.put("url", url) }
         .also { o -> if (stored != PackStorage.PLAIN) o.put("stored", stored.key) }
         .also { o -> if (xz != null) o.put("xz", xz.toJson()) }
+        .also { o -> if (delta != null) o.put("delta", delta.toJson()) }
 
     companion object {
         private val URL = Regex("https?://[^/\\s?#]+(/\\S*)?", RegexOption.IGNORE_CASE)
@@ -182,8 +194,51 @@ data class PackFile(
             }
             val gzip = copy("gzip")?.takeIf { (it.name != name || stored == PackStorage.GZIP) && it.bytes > 0 }
             val xz = if (kind != null) copy("xz")?.takeIf { it.name != name && it.bytes > 0 } else null
-            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz)
+            // A delta applies to the MAP only. A malformed one is ignored (the map still downloads full): never throw.
+            val delta = if (kind == PackKind.MAP) o.optJSONObject("delta")?.let { d ->
+                runCatching {
+                    PackDelta(d.getString("name"), d.getLong("bytes"), d.getString("sha256").lowercase(), d.getString("base").lowercase(), parseUrl(d.opt("url")))
+                }.getOrNull()?.takeIf { it.bytes > 0 && it.name != name }
+            } else null
+            return PackFile(name, o.getLong("bytes"), o.getString("sha256").lowercase(), gzip, parseUrl(o.opt("url")), stored, xz, delta)
         }
+    }
+}
+
+/**
+ * The MAP file's delta ("delta" in packs.json): a small file that rebuilds the map entry's own
+ * [sha256]/[bytes] from the one previous published map whose full SHA-256 is [base]. [name], [bytes] and
+ * [sha256] describe the delta BLOB itself (verified on download, like a gzip/xz copy); [base] is the
+ * 64-hex SHA-256 of the OLD map it applies to. [name] follows the copy convention (map name + ".pmd").
+ * Only ever one delta, against the immediately-previous map; no chains ([PmTilesDelta]).
+ */
+data class PackDelta(
+    val name: String,
+    val bytes: Long,
+    val sha256: String,
+    /** The 64-hex SHA-256 of the OLD published map this delta rebuilds the new map from. */
+    val base: String,
+    /** Absolute http(s) URL to download the delta from; null: next to the manifest (see [downloadUrl]). */
+    val url: String? = null,
+) {
+    init {
+        require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') && name != "." && name != "..") {
+            "Invalid delta name: $name"
+        }
+        require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid delta sha256 for $name" }
+        require(base.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid delta base for $name" }
+        require(url == null || PackFile.parseUrl(url) == url) { "Invalid delta URL for $name" }
+    }
+
+    /** Where to download the delta from: its own [url] when the manifest gives one, else [baseUrl] + "/" + [name]. */
+    fun downloadUrl(baseUrl: String): String = url ?: PackStore.join(baseUrl, name)
+
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("bytes", bytes).put("sha256", sha256).put("base", base)
+        .also { o -> if (url != null) o.put("url", url) }
+
+    companion object {
+        /** The delta file name suffix: the map file name + this ("delhi-ncr.pmtiles.pmd"). */
+        const val PMD_SUFFIX = ".pmd"
     }
 }
 
@@ -210,6 +265,21 @@ data class RegionPack(
     val supersededBy: List<String> = emptyList(),
     /** When the files were built ("2026-12-06T09:14:00Z", UTC; "built_at"); null in older manifests. See [builtDate]. */
     val builtAt: String? = null,
+    /**
+     * How the region's map was cut from its source ("source"."clip" in packs.json): [CLIP_BOX] for a
+     * hand-made region cut to its box (Delhi NCR, Amsterdam), "none" or "polygon" for a catalogue
+     * extract of a state or country, whose box is only the extract's bounding box. Null in older
+     * manifests and installs. See [fillsBox].
+     */
+    val clip: String? = null,
+    /**
+     * The region's deck ramp-unit scale ("deck_ramp_units"): the units a flyover deck's `ramp` tile
+     * attribute is a share of the full height in. Null when the manifest declares none — every pack
+     * published before the field, whose ramps are on the twentieths scale; the map reads those at
+     * [org.orbitmaps.app.map.DeckHeight.V4_RAMP_UNITS] ([org.orbitmaps.app.map.DeckHeight.rampUnits]).
+     * A pack built now declares it (the hundredths scale), so its ramps render at the right height.
+     */
+    val deckRampUnits: Int? = null,
 ) {
     init {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "Invalid region id: $id" }
@@ -223,6 +293,15 @@ data class RegionPack(
 
     /** Replaced by smaller regions ([supersededBy]): never offered for a new download or an update. */
     val superseded: Boolean get() = supersededBy.isNotEmpty()
+
+    /**
+     * The region's map has data everywhere in its box: a hand-made region cut to its box ([clip] is
+     * [CLIP_BOX]). A catalogue extract (a state, a country) does not: its box also covers the
+     * neighbours around it, where it has no roads, buildings or names (Haryana's box holds Noida and
+     * East Delhi). Installs from before [clip] was kept: a region outside the world catalogue (no
+     * [continent], no [parent]), as every box-cut region of packs.json is.
+     */
+    val fillsBox: Boolean get() = clip?.let { it == CLIP_BOX } ?: (continent == null && parent == null)
 
     /** True when [lon], [lat] lie inside the region's box (edges included). */
     fun contains(lon: Double, lat: Double): Boolean = lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]
@@ -262,6 +341,8 @@ data class RegionPack(
             .also { o -> if (countries.isNotEmpty()) o.put("countries", JSONArray(countries)) }
             .also { o -> if (supersededBy.isNotEmpty()) o.put("superseded_by", JSONArray(supersededBy)) }
             .also { o -> if (builtAt != null) o.put("built_at", builtAt) }
+            .also { o -> if (clip != null) o.put("source", JSONObject().put("clip", clip)) }
+            .also { o -> if (deckRampUnits != null) o.put("deck_ramp_units", deckRampUnits) }
     }
 
     companion object {
@@ -269,6 +350,9 @@ data class RegionPack(
         private val SLUG = Regex("[a-z0-9]+(-[a-z0-9]+)*")
         private val ID = Regex("[a-z0-9][a-z0-9_-]{0,63}")
         private val BUILT = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
+
+        /** [clip] of a region cut to its box. */
+        const val CLIP_BOX = "bbox"
 
         /**
          * The manifest's "country" as an upper-case alpha-2 code. Missing, blank or
@@ -297,6 +381,17 @@ data class RegionPack(
         fun parseBuilt(raw: Any?): String? = (raw as? String)?.trim()
             ?.takeIf { it.length <= 40 && it.matches(BUILT) && PackDate.format(it.take(10).replace("-", "")) != null }
 
+        /**
+         * The manifest's "deck_ramp_units": a positive whole number in a sane range (the authored
+         * hundredths scale is 100). Missing, zero, negative, out of range or not a number gives null,
+         * never an error, so one bad field from a newer builder does not hide the region; the map then
+         * reads the pack's ramps at [org.orbitmaps.app.map.DeckHeight.V4_RAMP_UNITS].
+         */
+        fun parseRampUnits(raw: Any?): Int? = when (raw) {
+            is Number -> raw.toInt().takeIf { it.toDouble() == raw.toDouble() && it in 1..10_000 }
+            else -> null
+        }
+
         /** The non-blank strings of a JSON array; anything else gives an empty list. */
         private fun strings(raw: Any?): List<String> = (raw as? JSONArray)?.let { a ->
             (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
@@ -324,6 +419,8 @@ data class RegionPack(
                 countries = strings(o.opt("countries")).mapNotNull(::parseCountry).distinct(),
                 supersededBy = parseSupersededBy(o.opt("superseded_by"), o.getString("id")),
                 builtAt = parseBuilt(o.opt("built_at")),
+                clip = parseSlug(o.optJSONObject("source")?.opt("clip")),
+                deckRampUnits = parseRampUnits(o.opt("deck_ramp_units")),
             )
         }
     }

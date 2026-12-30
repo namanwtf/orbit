@@ -305,6 +305,7 @@ private fun buildGroups(
             bordersSettingsEntry(),
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
                 Toggle("3D car while navigating", s.car3d) { v -> vm.updateSettings { it.copy(car3d = v) } }
+                if (s.car3d && saverEffective) Hint("Flat now: battery saver is on.")
             },
             SettingsEntry(listOf("3D map", "2D", "tilt", "perspective", "buildings", "flat")) {
                 Toggle("3D map", s.map3d) { v -> vm.updateSettings { it.copy(map3d = v) } }
@@ -317,11 +318,11 @@ private fun buildGroups(
                     more = "Blocks rise along the way while navigating or driving.",
                 )
             },
-            SettingsEntry(listOf("Battery saver", "power", "frame rate", "fps", "performance", "gps", "economy")) {
+            SettingsEntry(listOf("Battery saver", "power", "power saving", "frame rate", "fps", "performance", "gps", "economy", "2D", "flat", "tilt", "car")) {
                 Toggle("Battery saver", s.batterySaver) { v -> vm.updateSettings { it.copy(batterySaver = v) } }
                 Hint(
-                    if (saverEffective && !s.batterySaver) "On now: the phone is in power-save mode." else "Lower frame rate, flat buildings, gentler GPS.",
-                    more = "Caps the frame rate, flattens buildings and eases GPS while browsing.",
+                    if (saverEffective && !s.batterySaver) "On now: the phone is in power-save mode." else "Lower frame rate, flat 2D map and car, gentler GPS.",
+                    more = "Caps the frame rate, lays the map flat with flat buildings and a flat car, and eases GPS while browsing. Navigation stays fully guided.",
                 )
             },
         ),
@@ -460,6 +461,8 @@ private fun buildGroups(
             )
             // The offline-first switches, all off by default (ui/OnlineSettings, privacy/OnlinePolicy).
             addAll(onlineSwitchEntries(s, vm))
+            // The phone's network location while GPS has no fix (the "No GPS yet" bar's Always; ui/NoGpsBar).
+            add(networkWhenNoGpsEntry(s, vm))
             add(
                 SettingsEntry(listOf("Went online", "network", "requests", "servers", "log", "online", "privacy", "data")) {
                     WentOnlineRow(onWentOnline)
@@ -485,7 +488,7 @@ private fun buildGroups(
             )
         },
         Glyph.LOCK,
-        "Private mode, online switches, went online, map cache",
+        "Private mode, online switches, network location, went online, map cache",
     )
 
     // Every release build has the updater (BuildConfig.UPDATER: official and test channel); debug builds do not.
@@ -567,6 +570,18 @@ private fun advancedEntries(s: OrbitSettings, vm: AppViewModel, updater: Boolean
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Photon") { vm.updateSettings { it.copy(searchUrl = OrbitSettings.DEFAULT_SEARCH_URL) } }
                     Chip("None") { vm.updateSettings { it.copy(searchUrl = "") } }
+                }
+            },
+        )
+        add(
+            SettingsEntry(listOf("Live transit times", "transit", "departures", "delays", "realtime", "real-time", "MOTIS", "Transitous", "timetables server")) {
+                UrlField("Live transit times (MOTIS)", s.transitUrl, placeholder = "None: offline schedules only") { url ->
+                    vm.updateSettings { it.copy(transitUrl = url) }
+                }
+                Hint("Gets the trip's stops and time only.", more = "Default: api.transitous.org (community MOTIS instance, open source). Empty: offline schedules only. Asked once each time you tap Check live times on a journey; never in the background, never on a timer.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Transitous") { vm.updateSettings { it.copy(transitUrl = OrbitSettings.DEFAULT_TRANSIT_URL) } }
+                    Chip("None") { vm.updateSettings { it.copy(transitUrl = "") } }
                 }
             },
         )

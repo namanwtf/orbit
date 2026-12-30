@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The drives check-routing.sh tries on a region's routing tiles. Standard library only.
 
-    routing_probes.py --bbox=W,S,E,N [--poly REGION.poly] [--search INDEX.json] [--places N]
+    routing_probes.py --bbox=W,S,E,N [--poly REGION.poly] [--search INDEX.json] [--places N] [--ends N]
 
-Prints one probe per line, "<label>\\t<request JSON>" (a Valhalla route request:
-auto costing, OSRM format). check-routing.sh tries them in order and stops at
-the first that routes, then checks its driving side.
+Prints one drive per line, "<label>\\t<request JSON>" (a Valhalla route request:
+auto costing, OSRM format), then "\\t<label>\\t<request JSON>" for each other end
+of the same drive to try when that one gets "Impossible route between points"
+(see below). check-routing.sh tries the drives in order and checks the driving
+side of those that route.
 
   1. The centre of the region's box, to a point a tenth of the box further
      north-east: enough for a city region. When the centre lies outside the
@@ -39,6 +41,18 @@ the first that routes, then checks its driving side.
      NEAR_MAX_KM away (at least PATCH_MIN_KM: an islet may be smaller than
      NEAR_MIN_KM), else, when its patch has no other entry (a place node
      without streets), to a point OFFSET degrees east and north.
+     The patches cannot split a strait narrower than about two cells: Gulangyu,
+     a car-free island 600 m off Xiamen, has entries on both shores close
+     enough to touch, so Siming's drive (2026-12-15) went to a village on it and
+     got "Impossible route between points". Only the routing graph knows which
+     roads connect, so each drive carries up to MAX_ENDS ends: the nearest
+     populated places of the patch, nearest first, each at least END_SPREAD_KM
+     from the ends before it (ends close together tend to share one piece of
+     road network: an island, a car-free old town), then the farthest mapped
+     point of the patch. check-routing.sh tries the next end only when Valhalla
+     answers "Impossible route between points": both ends lie on roads, but no
+     road joins them. Any other error (no road within reach of an end) fails
+     the drive at once, and so does a drive whose every end is impossible.
 
 A region whose box centre and main places all fail to route has no usable
 roads near any populated place: the check fails, as it should. Routing tiles
@@ -60,6 +74,10 @@ NEAR_MIN_KM = 1.0
 NEAR_MAX_KM = 20.0
 #: Otherwise it ends this far east and north of the place (degrees, ~2-3 km).
 OFFSET = (0.03, 0.02)
+#: A drive has at most this many ends, tried in turn while Valhalla finds no road between
+#: the start and the end ("Impossible route between points"), each this far from the others (km).
+MAX_ENDS = 3
+END_SPREAD_KM = 1.0
 #: Kinds of the search index that are populated places.
 CITY, AREA = "city", "area"
 #: The patch grid: cells PATCH_DEG high (~550 m), as wide on the ground (see DataGrid).
@@ -212,24 +230,32 @@ def main_places(inside, limit=MAX_PLACES, grid=None):
     return sorted(inside, key=lambda p: (-size(p), -p["rank"], p["order"]))[:limit]
 
 
-def drive_end(start, inside, grid=None):
-    """Where a drive from `start` ends: the nearest other populated place NEAR_MIN_KM to
-    NEAR_MAX_KM away (with a DataGrid: on the start's patch), else the farthest mapped
-    point of its patch PATCH_MIN_KM to NEAR_MAX_KM away, else OFFSET from it. Returns ((lon, lat), that place,
-    a {"name": …} for a mapped point, or None)."""
+def drive_ends(start, inside, grid=None, limit=MAX_ENDS):
+    """The ends of a drive from `start`, in the order to try them: the nearest other
+    populated places NEAR_MIN_KM to NEAR_MAX_KM away (with a DataGrid: on the start's
+    patch), each at least END_SPREAD_KM from the ends before it, then the farthest mapped
+    point of its patch PATCH_MIN_KM to NEAR_MAX_KM away; at most `limit`. When there is
+    neither, OFFSET from the start. Returns [((lon, lat), that place, a {"name": …} for a
+    mapped point, or None)]."""
     here = (start["lon"], start["lat"])
     patch = grid.patch(*here) if grid else None
-    best, best_d = None, None
+    near = []
     for p in inside:
         if p["kind"] not in (CITY, AREA):
             continue
         if patch is not None and grid.key(p["lon"], p["lat"]) not in patch:
             continue
         d = km(here, (p["lon"], p["lat"]))
-        if NEAR_MIN_KM <= d <= NEAR_MAX_KM and (best_d is None or d < best_d):
-            best, best_d = p, d
-    if best:
-        return (best["lon"], best["lat"]), best
+        if NEAR_MIN_KM <= d <= NEAR_MAX_KM:
+            near.append((d, p["order"], p))
+    ends = []
+
+    def add(point, to):
+        if len(ends) < limit and all(km(point, e) >= END_SPREAD_KM for e, _ in ends):
+            ends.append((point, to))
+
+    for _, _, p in sorted(near, key=lambda t: t[:2]):
+        add((p["lon"], p["lat"]), p)
     if patch is not None:
         far, far_d = None, None
         for k in patch:
@@ -240,8 +266,13 @@ def drive_end(start, inside, grid=None):
             if PATCH_MIN_KM <= d <= NEAR_MAX_KM and (far_d is None or d > far_d):
                 far, far_d = c[1], d
         if far:
-            return far, {"name": f"a mapped point ({far[0]:.5f}, {far[1]:.5f})"}
-    return (here[0] + OFFSET[0], here[1] + OFFSET[1]), None
+            add(far, {"name": f"a mapped point ({far[0]:.5f}, {far[1]:.5f})"})
+    return ends or [((here[0] + OFFSET[0], here[1] + OFFSET[1]), None)]
+
+
+def drive_end(start, inside, grid=None):
+    """The first end of a drive from `start` (see drive_ends): ((lon, lat), place or None)."""
+    return drive_ends(start, inside, grid, 1)[0]
 
 
 def ring_area(ring):
@@ -301,19 +332,19 @@ def label_text(name):
     return " ".join(str(name).split()) or "?"
 
 
-def probes(bbox, items=(), region=None, limit=MAX_PLACES):
-    """[(label, request)] in the order to try them."""
+def probes(bbox, items=(), region=None, limit=MAX_PLACES, ends=MAX_ENDS):
+    """[(label, request, [(label, request) of the drive's other ends])] in the order to try them."""
     w, s, e, n = bbox
     label, start, end = centre_drive(bbox, region)
-    out = [(label, request(start, end))]
+    out = [(label, request(start, end), [])]
     region = region or G.bbox_boundary(*bbox)
     inside = places(items, region)
     grid = DataGrid(items, (s + n) / 2) if inside else None
     for p in main_places(inside, limit, grid):
-        end, to = drive_end(p, inside, grid)
         where = f"{label_text(p['name'])} ({p['lon']:.5f}, {p['lat']:.5f})"
-        out.append((f"{where} to {label_text(to['name'])}" if to else where,
-                    request((p["lon"], p["lat"]), end)))
+        drives = [(f"{where} to {label_text(to['name'])}" if to else where, request((p["lon"], p["lat"]), end))
+                  for end, to in drive_ends(p, inside, grid, ends)]
+        out.append((*drives[0], drives[1:]))
     return out
 
 
@@ -323,9 +354,10 @@ def main(argv=None):
     ap.add_argument("--poly", default="", help="the region's .poly outline (OSM_CLIP_POLY); else the box")
     ap.add_argument("--search", default="", help="the region's search index (data/search/<id>.json)")
     ap.add_argument("--places", type=int, default=MAX_PLACES, help="how many main places to try")
+    ap.add_argument("--ends", type=int, default=MAX_ENDS, help="how many ends a drive may try")
     a = ap.parse_args(argv)
-    for label, req in probes(a.bbox, read_items(a.search), boundary(a.bbox, a.poly), a.places):
-        print(f"{label}\t{json.dumps(req, ensure_ascii=False)}")
+    for label, req, more in probes(a.bbox, read_items(a.search), boundary(a.bbox, a.poly), a.places, max(1, a.ends)):
+        print("\t".join(f"{lab}\t{json.dumps(r, ensure_ascii=False)}" for lab, r in [(label, req)] + more))
 
 
 if __name__ == "__main__":

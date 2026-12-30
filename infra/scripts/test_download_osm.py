@@ -466,6 +466,62 @@ class CatalogFallbackTest(StubTest):
         e = dict(self.env, REGION=region, **env)
         return subprocess.run(["bash", os.path.join(HERE, "clip-region.sh")], capture_output=True, text=True, env=e)
 
+    # Nauru (Packs run 49001220407, 2026-12-12): the catalog box is Geofabrik's polygon, the
+    # island's sea area; Geofabrik's own extract (md5 ok) holds the island and its 12-mile
+    # territorial sea, 9 % of the box west to east and 7 % south to north.
+    NR = "https://download.geofabrik.de/australia-oceania/nauru/nauru-latest.osm.pbf"
+    NR_BOX = (163.7, -3.78, 168.56, 2.7)
+    NR_DATA = '{"data": {"bbox": [166.7106737, -0.7526654, 167.1600334, -0.3033259], ' \
+              '"count": {"nodes": 37533, "ways": 4106, "relations": 104}}}'
+
+    def nauru(self):
+        self.catalog_region("nauru", self.NR, "oceania/nauru", self.NR_BOX)
+
+    def test_an_island_countrys_own_extract_passes_the_clip_check(self):
+        self.nauru()
+        self.assertEqual(self.osm("nauru").returncode, 0)
+        self.assertEqual(self.calls(), [self.NR])
+        p = self.clip_with("nauru", STUB_FILEINFO=self.NR_DATA)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("CLIP=0: the source extract is the region", p.stderr)
+        self.assertIn("own extract spans 9% of the box from west to east and 7% from south to north", p.stderr)
+        osm = os.path.join(self.data, "osm")
+        self.assertTrue(os.path.exists(os.path.join(osm, "nauru.osm.pbf")))
+        with open(os.path.join(osm, "nauru.source"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), ["fallback=0", "clip=none", "url=" + self.NR])
+
+    def test_an_own_extract_that_misses_the_region_still_fails(self):
+        # Used as it is, the region's own extract must still hold data inside its box: an
+        # empty file, or another place's extract under the region's name, is refused.
+        self.nauru()
+        self.assertEqual(self.osm("nauru").returncode, 0)
+        osm = os.path.join(self.data, "osm")
+        for info, why in (('{"data": {"bbox": [0, 0, 0, 0], "count": {"nodes": 0, "ways": 0}}}', "0 nodes and 0 ways"),
+                          ('{"data": {"bbox": [172.9, 1.3, 173.2, 1.5], "count": {"nodes": 9, "ways": 3}}}',
+                           "lies outside the region's box"),
+                          ('{"data": {"count": {"nodes": 9, "ways": 3}}}', "no data bounding box")):
+            p = self.clip_with("nauru", STUB_FILEINFO=info)
+            self.assertNotEqual(p.returncode, 0, info)
+            self.assertIn(why, p.stderr)
+            self.assertIn("CLIP=0: the source extract is the region", p.stderr)
+            self.assertIn("the clip of nauru does not hold the region", p.stderr)
+            self.assertFalse(os.path.exists(os.path.join(osm, "nauru.osm.pbf")))
+            self.assertFalse(os.path.exists(os.path.join(osm, "nauru.source")))
+
+    def test_a_cut_from_another_extract_keeps_the_span_rule(self):
+        # The exemption is for the region's own extract only: cut out of a fallback extract
+        # along the region's polygon, data in a corner of the box still fails, as it may be a
+        # source that misses the rest of the region.
+        self.nauru()
+        self.osmfr_poly("oceania/nauru", 163.0, -4.5, 169.0, 3.5)
+        p = self.osm("nauru", STUB_GEOFABRIK="7", STUB_OSMFR="ok", STUB_SIZE="20000000")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.clip_with("nauru", STUB_FILEINFO=self.NR_DATA)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("clipping to the region's polygon", p.stderr)
+        self.assertIn("spans only 9% of the region's box from west to east and 7% from south to north", p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "osm", "nauru.osm.pbf")))
+
     def test_both_sources_fail_with_a_clear_error(self):
         self.chugoku()
         p = self.osm("japan-chugoku", STUB_GEOFABRIK="7", STUB_OSMFR="7", STUB_OSMFR_POLY="7")

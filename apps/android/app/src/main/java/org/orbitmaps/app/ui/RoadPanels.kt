@@ -147,9 +147,7 @@ fun ParkingList(items: List<Ahead>, units: Units, modifier: Modifier = Modifier,
         Column(Modifier.padding(vertical = 6.dp)) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The "P" sign is decorative: the heading next to it says it.
-                Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(c.accentFill).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                    Text("P", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
+                ParkingSign(20.dp)
                 Spacer(Modifier.width(8.dp))
                 Text("Parking near destination", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             }

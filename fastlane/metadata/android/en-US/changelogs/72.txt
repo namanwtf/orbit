@@ -1,0 +1,1 @@
+- Fixed: on a busy drive screen (junction view open, speed warning shown) the parking list opened empty; it now opens as a full panel with every car park.

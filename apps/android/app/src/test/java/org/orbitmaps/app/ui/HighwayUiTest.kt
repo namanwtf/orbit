@@ -53,6 +53,31 @@ class HighwayUiTest {
     }
 
     @Test
+    fun placesThatCanBeAddedAsStops() {
+        val service = stop("services", "Helong Service Area", "a=pf")
+        val fuel = stop("fuel", "Indraprastha Gas Limited CNG station")
+        val charging = stop("charging", "")
+        val toll = stop("toll", "Shatian Toll Station")
+        assertTrue(HighwayText.canStop(service))
+        assertTrue(HighwayText.canStop(fuel))
+        assertTrue(HighwayText.canStop(charging))
+        // A toll gate is driven through, not stopped at.
+        assertFalse(HighwayText.canStop(toll))
+        assertEquals("Helong Service Area", HighwayText.placeName(service))
+        assertEquals("Indraprastha Gas Limited CNG station", HighwayText.placeName(fuel))
+        assertEquals("Charging station", HighwayText.placeName(charging))
+        assertEquals("Fuel station", HighwayText.placeName(stop("fuel", "")))
+    }
+
+    @Test
+    fun choiceDetourLine() {
+        assertEquals("Working out the detour…", aheadDetourLine(org.orbitmaps.app.stops.AheadDetour.Working, "X", metric))
+        assertEquals("Detour: +3 min, +1.2 km", aheadDetourLine(org.orbitmaps.app.stops.AheadDetour.Ready(180.0, 1_200.0), "X", metric))
+        assertEquals("No route through X from here. Your route is unchanged.", aheadDetourLine(org.orbitmaps.app.stops.AheadDetour.NoRoute, "X", metric))
+        assertEquals("Detour not worked out: Orbit is set to plan routes online.", aheadDetourLine(org.orbitmaps.app.stops.AheadDetour.Online, "X", metric))
+    }
+
+    @Test
     fun titleAndStationTexts() {
         assertEquals("Details of the highway ahead", HighwayText.TITLE)
         val fuel = HighwayStop(RoadFeature("fuel", LngLat(0.0, 0.0), "Qiaotou Station", "Sinopec"), 5_200.0, ServiceInfo(listOf(org.orbitmaps.app.features.Amenity.FUEL), "Sinopec", null))

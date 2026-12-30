@@ -56,6 +56,11 @@ class NavigationServiceManager(
     private val bends: () -> RouteBends? = { null },
     private val reroute: (TripState.Navigating) -> String? = { null },
     private val guidance: () -> RouteGuidance? = { null },
+    /**
+     * The trip's current ETA slowdown factor ([EtaCorrection]), so the notification's arrival time
+     * eases toward the car's actual pace exactly as the on-screen trip bar does. 1.0 (no change) by default.
+     */
+    private val etaFactor: () -> Double = { 1.0 },
 ) : ForegroundServiceManager {
     private var total = 0.0
 
@@ -80,7 +85,7 @@ class NavigationServiceManager(
         val trip = state.tripState as? TripState.Navigating ?: return
         // The first distance seen is the trip's length; a reroute that is longer raises it.
         total = maxOf(total, trip.progress.distanceRemaining)
-        val fresh = notice(trip, total, guidance(), bends())
+        val fresh = notice(trip, total, guidance(), bends(), etaFactor())
         notice.value = reroute(trip)?.let { fresh.copy(reroute = it) } ?: fresh
     }
 
@@ -92,7 +97,9 @@ class NavigationServiceManager(
          * The notice for [trip]: the maneuver ending the current step, or a sharp bend of the road
          * before it ([bends], [RouteBends.ahead]), as the turn card shows it ([BendCue]).
          */
-        fun notice(trip: TripState.Navigating, total: Double, guidance: RouteGuidance?, bends: RouteBends?): GuidanceNotice {
+        fun notice(trip: TripState.Navigating, total: Double, guidance: RouteGuidance?, bends: RouteBends?, etaFactor: Double = 1.0): GuidanceNotice {
+            // Display-only: the arrival time eased toward the car's actual pace, as on the trip bar.
+            val shownRemainingS = EtaCorrection.correctedRemainingS(trip.progress.durationRemaining, etaFactor, trip.progress.distanceRemaining, total)
             val step = trip.remainingSteps.firstOrNull()
             val content = (trip.visualInstruction ?: step?.visualInstructions?.firstOrNull())?.primaryContent
             // A roundabout's exit count is on the step after the one driving up to it (Maneuver.roundaboutExit):
@@ -109,7 +116,7 @@ class NavigationServiceManager(
                     distanceToNext = (toNext - bend.beforeManeuverM).coerceAtLeast(0.0),
                     road = "",
                     remainingM = trip.progress.distanceRemaining,
-                    remainingS = trip.progress.durationRemaining,
+                    remainingS = shownRemainingS,
                     totalM = total,
                 )
             }
@@ -124,7 +131,7 @@ class NavigationServiceManager(
                 // The turn card's road: the banner's name, else the next step's (Maneuver.bannerRoad).
                 road = Maneuver.bannerRoad(content?.text, trip.remainingSteps.getOrNull(1)?.roadName).orEmpty(),
                 remainingM = trip.progress.distanceRemaining,
-                remainingS = trip.progress.durationRemaining,
+                remainingS = shownRemainingS,
                 totalM = total,
                 lanes = lanes.lanes,
                 lanesEstimated = lanes.estimated,

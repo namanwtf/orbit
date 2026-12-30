@@ -53,6 +53,8 @@ data class OrbitSettings(
     val tilesUrl: String = DEFAULT_TILES_URL,
     /** Photon geocoder endpoint for online search; blank = no online search. */
     val searchUrl: String = DEFAULT_SEARCH_URL,
+    /** MOTIS/Transitous server for live transit times, used only on an explicit tap; blank = no live times. */
+    val transitUrl: String = DEFAULT_TRANSIT_URL,
     /** Glyph PBF URL template with {fontstack} and {range}; blank = the small set bundled in the app. */
     val glyphsUrl: String = "",
     val theme: ThemeMode = ThemeMode.AUTO,
@@ -105,6 +107,12 @@ data class OrbitSettings(
     val updatesUrl: String = DEFAULT_UPDATES_URL,
     /** Open short map links without asking first (never in Private mode); off = ask each time. */
     val alwaysOpenShortLinks: Boolean = false,
+    /**
+     * While the GPS has no fix on the browse map, ask the phone's network location (Wi-Fi and cell
+     * towers) by itself, at most once a minute (location/NetworkAuto); never in [privateMode]. Off by
+     * default: the "No GPS yet" bar's Always turns it on.
+     */
+    val networkWhenNoGps: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -113,6 +121,8 @@ data class OrbitSettings(
         const val DEFAULT_TILES_URL = "https://tiles.openfreemap.org/planet"
         /** Photon: open-source, OSM-based, self-hostable geocoder (photon.komoot.io, fair use). */
         const val DEFAULT_SEARCH_URL = "https://photon.komoot.io/api"
+        /** Transitous: community-run MOTIS instance (open source, self-hostable) for live transit times. */
+        const val DEFAULT_TRANSIT_URL = "https://api.transitous.org/api"
         /** The official releases feed: releases/latest resolves to the latest non-prerelease
          *  release, so an installed official build updates in place to the next official release. */
         const val OFFICIAL_UPDATES_URL = "https://github.com/namanwtf/orbit/releases/latest/download/update.json"
@@ -185,6 +195,7 @@ class SettingsStore(context: Context) {
             .putBoolean(K_AUTO_ROUTING, next.autoOnlineRouting)
             .putString(K_TILES, next.tilesUrl)
             .putString(K_SEARCH, next.searchUrl)
+            .putString(K_TRANSIT, next.transitUrl)
             .putString(K_THEME, next.theme.name)
             .putString(K_MAP_LOOK, next.mapLook)
             .putString(K_UNITS, next.units.name)
@@ -204,6 +215,7 @@ class SettingsStore(context: Context) {
             .putBoolean(K_CHECK_UPDATES, next.checkUpdates)
             .putString(K_UPDATES, next.updatesUrl)
             .putBoolean(K_SHORT_LINKS, next.alwaysOpenShortLinks)
+            .putBoolean(K_NETWORK_NO_GPS, next.networkWhenNoGps)
             .apply()
         state.value = next
     }
@@ -227,6 +239,7 @@ class SettingsStore(context: Context) {
             autoOnlineRouting = prefs.getBoolean(K_AUTO_ROUTING, d.autoOnlineRouting),
             tilesUrl = prefs.getString(K_TILES, null) ?: d.tilesUrl,
             searchUrl = prefs.getString(K_SEARCH, null) ?: d.searchUrl,
+            transitUrl = prefs.getString(K_TRANSIT, null) ?: d.transitUrl,
             theme = ThemeMode.parse(prefs.getString(K_THEME, null)),
             mapLook = org.orbitmaps.app.map.MapLooks.byId(prefs.getString(K_MAP_LOOK, null)).id,
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
@@ -246,6 +259,7 @@ class SettingsStore(context: Context) {
             checkUpdates = checkUpdates,
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(savedFeed, channel),
             alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
+            networkWhenNoGps = prefs.getBoolean(K_NETWORK_NO_GPS, d.networkWhenNoGps),
         )
     }
 
@@ -278,6 +292,7 @@ class SettingsStore(context: Context) {
         const val K_PRIVATE = "private_mode"
         const val K_TILES = "tiles_url"
         const val K_SEARCH = "search_url"
+        const val K_TRANSIT = "transit_url"
         const val K_THEME = "theme"
         const val K_MAP_LOOK = "map_look"
         const val K_UNITS = "units"
@@ -309,5 +324,6 @@ class SettingsStore(context: Context) {
         const val K_AUTO_ROUTING = "online_routing_automatic"
         const val K_UPDATES = "updates_url"
         const val K_SHORT_LINKS = "always_open_short_links"
+        const val K_NETWORK_NO_GPS = "network_when_no_gps"
     }
 }

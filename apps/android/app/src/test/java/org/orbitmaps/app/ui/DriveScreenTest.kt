@@ -158,6 +158,13 @@ class DriveScreenTest {
     }
 
     @Test
+    fun emergencyIsOnTheDriveScreenInEveryCameraState() {
+        for (following in listOf(true, false)) for (overview in listOf(true, false)) for (northUp in listOf(true, false)) {
+            assertTrue("following $following, overview $overview, north-up $northUp", DriveButtons.of(following, overview, northUp).emergency)
+        }
+    }
+
+    @Test
     fun aCompassTapOnAPannedDriveHoldsNorthUpForTheReCenter() {
         val a = CompassReset.onTap(currentBearingDeg = 120.0, courseDeg = 90.0, following = false, northUpMode = false, driving = true)
         assertTrue(a.northUpMode)
@@ -169,16 +176,16 @@ class DriveScreenTest {
     // ---- Layout without the rail ----------------------------------------------------------
 
     @Test
-    fun withoutTheRailTheButtonsSitAtTheEdgeAndTheSpeedCornerFits() {
+    fun withoutTheRailTheButtonsSitAtTheEdgeAndTheSpeedPillFits() {
         val layout = HudLayout(1f, rail = false)
-        // The speed corner: the pill (72 dp) with a note above it (about 40 dp); two or five buttons.
+        // The speed pill (72 dp across, about 173 dp tall) with a note under it (about 40 dp); two or five buttons.
         for ((w, h) in listOf(360f to 568f, 393f to 803f, 411f to 843f, 568f to 360f, 803f to 393f)) for (buttonsH in listOf(106f, 280f)) {
-            val cornerW = layout.roadLimitMaxWidth(w, h, 48f).coerceAtMost(300f)
-            val f = layout.frame(w, h, 132f, 64f, 0f, 0f, 48f, buttonsH, cornerW, 118f)
+            val cornerW = layout.cornerMaxWidth(w, h, 48f).coerceAtMost(300f)
+            val f = layout.frame(w, h, 132f, 64f, 72f, 173f, 48f, buttonsH, notes = listOf(cornerW to 40f))
             assertNull(f.rail)
-            val corner = f.roadLimit
-            assertNotNull("speed corner on ${w}x$h", corner)
-            if (!f.landscape) assertTrue("the corner is at least 240 dp wide on ${w}x$h", cornerW >= 240f)
+            val corner = f.speed
+            assertNotNull("speed pill on ${w}x$h", corner)
+            if (!f.landscape) assertTrue("the notes may be at least 240 dp wide on ${w}x$h", cornerW >= 240f)
             f.buttons?.let { assertEquals("buttons at the edge on ${w}x$h", w - layout.margin, it.right, 0.01f) }
             val slots = f.slots
             for (s in slots) assertTrue("$s off a ${w}x$h screen", s.inside(w, h))

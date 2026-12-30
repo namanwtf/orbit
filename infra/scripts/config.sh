@@ -272,6 +272,18 @@ MAP_OPEN_BUILDINGS="${MAP_OPEN_BUILDINGS:-0}"
 MAP_OPEN_BUILDINGS_TIMEOUT="${MAP_OPEN_BUILDINGS_TIMEOUT:-1800}"
 MAP_OPEN_BUILDINGS_MIN_AREA="${MAP_OPEN_BUILDINGS_MIN_AREA:-50}"
 
+# Estimated building heights (build-pmtiles.sh, open_buildings.py,
+# building_heights.py; infra/README.md, "Open buildings"): most buildings carry
+# no mapped height, so the style draws them at a flat one storey and a city of
+# 3- and 12-storey blocks looks like one slab. MAP_ESTIMATE_BUILDING_HEIGHTS=1
+# (default) fills a plausible render_height where none is mapped: for the open
+# footprints from their Overture type/class and area (at fetch time), and for
+# the tiles' own OpenStreetMap buildings from footprint area (a post-build pass,
+# all regions). Estimates are approximate; a building that carries a real
+# height or levels keeps it. 0 turns both off (the style's one-storey default
+# applies). Adds only a small height tag per building (no new footprints).
+MAP_ESTIMATE_BUILDING_HEIGHTS="${MAP_ESTIMATE_BUILDING_HEIGHTS:-1}"
+
 # Raised flyover decks (build-pmtiles.sh, add-flyover-decks.sh,
 # flyover_decks.py; infra/README.md, "Flyover decks"): MAP_FLYOVER_DECKS=1
 # (default) adds the region's raised road bridges from its OSM clip as deck
@@ -301,6 +313,9 @@ map_options() {
   fi
   if [[ "$MAP_FLYOVER_DECKS" == 1 ]]; then
     printf 'flyover_decks=%s\n' "$(python3 -I "$INFRA_DIR/scripts/flyover_decks.py" version)"
+  fi
+  if [[ "$MAP_ESTIMATE_BUILDING_HEIGHTS" == 1 ]]; then
+    printf 'estimate_building_heights=%s\n' "$(python3 -I "$INFRA_DIR/scripts/open_buildings.py" version)"
   fi
 }
 
@@ -389,7 +404,8 @@ CHECK_MIN_ROUTING_TILES="${CHECK_MIN_ROUTING_TILES:-1}"
 # or routing tiles. Empty: 0.25 for hand-written profiles (city boxes), 0.5 for
 # world-catalog ones (whole countries, where Overture can list places OSM has not named).
 CHECK_MAX_GAP="${CHECK_MAX_GAP:-}"
-# clip-region.sh: the clip's data must span at least this share of BBOX's width and height.
+# clip-region.sh: the clip's data must span at least this share of BBOX's width and height
+# (not for the region's own extract used as it is, CLIP=0: see clip-region.sh).
 CLIP_MIN_COVER="${CLIP_MIN_COVER:-0.2}"
 
 log() { printf '\033[1;36m[orbit]\033[0m %s\n' "$*" >&2; }

@@ -6,7 +6,14 @@ import org.orbitmaps.app.geo.pointAlong
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-data class CameraPose(val center: LngLat, val bearing: Double, val zoom: Double, val pitch: Double)
+data class CameraPose(
+    val center: LngLat,
+    val bearing: Double,
+    val zoom: Double,
+    val pitch: Double,
+    /** How far along the route line [center] is (metres), NaN off it: the follow car rides a flyover's deck there (map/RouteRibbon). */
+    val along: Double = Double.NaN,
+)
 
 /**
  * Navigation camera targets, ported from apps/web/src/nav/camera.ts:
@@ -72,6 +79,17 @@ object CameraModel {
     fun applyZoomBias(baseZoom: Double, bias: Double): Double =
         (baseZoom + bias).coerceIn(MIN_FOLLOW_ZOOM, MAX_FOLLOW_ZOOM)
 
+    /**
+     * The follow pose dropped to 2D (no tilt) for battery saver: pitch 0, everything
+     * else — centre, heading, zoom, the along-route position — untouched, so the drive
+     * is the same heading-up, speed-zoomed follow with the camera laid flat. A flatter
+     * frustum draws fewer tiles towards the horizon (the tilt's main battery cost,
+     * docs/battery.md and map/Map3d), and the glide eases the tilt down and back up as
+     * the saver toggles. [on] false returns the pose unchanged (the default rich view).
+     */
+    fun flat(pose: CameraPose, on: Boolean): CameraPose =
+        if (on && pose.pitch != 0.0) pose.copy(pitch = 0.0) else pose
+
     /** @param travelled metres along [RouteInfo.line] (`HudState.travelled`). */
     fun target(route: RouteInfo, travelled: Double, speedMps: Double, distanceToManeuver: Double): CameraPose {
         val d = travelled.coerceIn(0.0, route.lineLength)
@@ -89,7 +107,7 @@ object CameraModel {
             zoom += 0.7 * k
             pitch = 45 + 15 * k // tilt up to 60° approaching the turn
         }
-        return CameraPose(here, heading, zoom, pitch)
+        return CameraPose(here, heading, zoom, pitch, d)
     }
 
     /**
@@ -102,7 +120,7 @@ object CameraModel {
     fun target(route: RouteInfo, hud: HudState, speedMps: Double): CameraPose {
         val onRoute = target(route, hud.travelled, speedMps, hud.distanceToNext)
         if (hud.onRouteLine) return onRoute
-        return onRoute.copy(center = hud.position, bearing = hud.heading ?: onRoute.bearing)
+        return onRoute.copy(center = hud.position, bearing = hud.heading ?: onRoute.bearing, along = Double.NaN)
     }
 
     /** Where the puck sits down the screen before the HUD has been measured (bottom third). */

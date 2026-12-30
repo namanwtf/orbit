@@ -154,8 +154,10 @@ object LaneLayers {
                     .put("text-field", JSONArray("""["get","text"]"""))
                     .put("text-font", JSONArray(listOf("Noto Sans Bold")))
                     .put("text-size", JSONArray("""["case",["==",["get","em"],1],14,12]"""))
-                    .put("text-line-height", 1.15)
-                    .put("text-max-width", 14)
+                    // One destination per line, as on a real sign: a little air between the lines, and
+                    // wide enough that a long place name stays on its line rather than reading as two.
+                    .put("text-line-height", 1.2)
+                    .put("text-max-width", 12)
                     .put("text-justify", "center")
                     .put("text-anchor", JSONArray("""["match",["get","side"],-1,"bottom-right",1,"bottom-left","bottom"]"""))
                     .put("text-offset", JSONArray("""["match",["get","side"],-1,["literal",[-0.5,-2.2]],1,["literal",[0.5,-2.2]],["literal",[0,-2.2]]]"""))
@@ -165,7 +167,8 @@ object LaneLayers {
                     .put("text-ignore-placement", true)
                     .put("icon-image", JSONArray("""["get","bg"]"""))
                     .put("icon-text-fit", "both")
-                    .put("icon-text-fit-padding", JSONArray(listOf(5, 8, 5, 8)))
+                    // The content box to the text; the panel's keyline and edge lie outside it (SignPanel).
+                    .put("icon-text-fit-padding", JSONArray(SignPanel.TEXT_PADDING_DP))
                     .put("icon-rotation-alignment", "viewport")
                     .put("icon-pitch-alignment", "viewport")
                     .put("icon-allow-overlap", true)
@@ -187,23 +190,45 @@ object LaneLayers {
     /** One sprite: a stretchable sign background has [stretch] set. */
     class Sprite(val id: String, val bitmap: Bitmap, val stretchX: List<ImageStretches>? = null, val stretchY: List<ImageStretches>? = null, val content: ImageContent? = null)
 
-    /** Every lane-view sprite, drawn once per screen density (they do not change with the theme). */
+    /**
+     * Every lane-view sprite, drawn once per screen density (they do not change with the theme).
+     * Each bitmap carries the screen's density, which MapLibre reads as its pixel ratio: drawn
+     * at so many pixels per dp, shown at its size in dp.
+     */
     fun sprites(context: Context): List<Sprite> {
-        val density = context.resources.displayMetrics.density
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density
         cache?.let { (d, s) -> if (d == density) return s }
         val s = LaneArrow.entries.map { Sprite(it.sprite, arrowBitmap(it, density)) } +
             Sprite(CROSS_SPRITE, crossBitmap(density)) +
             SIGN_STYLES.map { signSprite(it, density) }
+        for (sprite in s) sprite.bitmap.density = metrics.densityDpi
         cache = density to s
         return s
     }
 
-    /** Adds the sprites to a style being built. */
+    /** A sprite MapLibre must stretch around the text (a signboard's panel). */
+    private val Sprite.stretchy: Boolean get() = stretchX != null && stretchY != null && content != null
+
+    /**
+     * Adds the plain sprites to a style being built. The signboards' panels
+     * go in with [install] instead: MapLibre (13.8) keeps the stretch zones
+     * and content box given to [Style.Builder.withImage], but adds the
+     * builder's images to the loaded style without them, so a panel would be
+     * scaled whole around the text (border and corners blown up and blurred,
+     * the text running into the border).
+     */
     fun addTo(builder: Style.Builder, context: Context) {
-        for (s in sprites(context)) {
-            if (s.stretchX != null && s.stretchY != null && s.content != null) builder.withImage(s.id, s.bitmap, false, s.stretchX, s.stretchY, s.content)
-            else builder.withImage(s.id, s.bitmap)
-        }
+        for (s in sprites(context)) if (!s.stretchy) builder.withImage(s.id, s.bitmap)
+    }
+
+    /**
+     * Adds the signboards' stretchable panels to a freshly loaded [style], with
+     * their stretch zones and content box ([Style.addImage] keeps them). The
+     * lane source is still empty then, so no signboard is drawn before they are there.
+     */
+    fun install(style: Style, context: Context) {
+        for (s in sprites(context)) if (s.stretchy) style.addImage(s.id, s.bitmap, s.stretchX!!, s.stretchY!!, s.content!!)
     }
 
     /** White road-marking arrow, [LaneArrow.W] × [LaneArrow.H] box at 32 × 96 dp. */
@@ -247,19 +272,39 @@ object LaneLayers {
         return bmp
     }
 
-    /** A rounded sign panel with a border; its middle stretches around the text (icon-text-fit). */
+    /**
+     * A signboard's panel ([SignPanel]): the sign colour with softly rounded
+     * corners, a soft shadow and a darker hairline edge, and a thin keyline in
+     * the sign's border colour set in from the edge. Its middle stretches
+     * around the text (icon-text-fit).
+     */
     private fun signSprite(style: GuideSignStyle, density: Float): Sprite {
-        val px = (24 * density).toInt().coerceAtLeast(12)
-        val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val g = SignPanel.of(density)
+        val bmp = Bitmap.createBitmap(g.size, g.size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val r = 5 * density
-        val border = 2 * density
-        val outer = RectF(0f, 0f, px.toFloat(), px.toFloat())
-        c.drawRoundRect(outer, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.border.toInt() })
-        val inner = RectF(border, border, px - border, px - border)
-        c.drawRoundRect(inner, r - border / 2, r - border / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.background.toInt() })
-        val edge = (r + border).coerceAtMost(px / 2f - 1)
-        val stretch = listOf(ImageStretches(edge, px - edge))
-        return Sprite(LaneGeometry.signSprite(style), bmp, stretch, stretch, ImageContent(edge, edge, px - edge, px - edge))
+        fun rect(b: SignPanel.Box) = RectF(b.left, b.top, b.right, b.bottom)
+        // The panel, with its shadow (a software canvas draws a shadow layer under any shape).
+        c.drawRoundRect(
+            rect(g.panel), g.radius, g.radius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = style.background.toInt()
+                setShadowLayer(g.shadowBlur, 0f, g.shadowDy, SignPanel.SHADOW_ARGB.toInt())
+            },
+        )
+        // The darker hairline at the edge, inside the panel.
+        val e = g.edgeWidth
+        c.drawRoundRect(
+            rect(g.panel.inset(e / 2)), g.radius - e / 2, g.radius - e / 2,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SignPanel.edgeColor(style.background).toInt(); this.style = Paint.Style.STROKE; strokeWidth = e },
+        )
+        // The keyline, set in from the edge.
+        c.drawRoundRect(
+            rect(g.keyline), g.keylineRadius, g.keylineRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.border.toInt(); this.style = Paint.Style.STROKE; strokeWidth = g.keylineWidth },
+        )
+        val (a, b) = g.stretch
+        val stretch = listOf(ImageStretches(a, b))
+        val k = g.content
+        return Sprite(LaneGeometry.signSprite(style), bmp, stretch, stretch, ImageContent(k.left, k.top, k.right, k.bottom))
     }
 }

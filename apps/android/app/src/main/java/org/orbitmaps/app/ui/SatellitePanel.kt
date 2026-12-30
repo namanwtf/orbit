@@ -206,7 +206,8 @@ object CloseCountdown {
 
 /**
  * Satellite positioning, as in the web prototype (apps/web/src/ui/GnssPanel.tsx): a
- * dark blue glass panel under the turn card. The title, the systems in view
+ * glass panel under the turn card, in the card's colours ([GlassInks]: dark blue glass at
+ * night, light frosted glass by day). The title, the systems in view
  * ("NavIC · GPS · Galileo · BeiDou · GLONASS", only those present) and a "Simulated"
  * tag on a simulated drive; a "Close (10s)" pill. The sky plot (north up, a dot per
  * satellite coloured by system, filled when in the fix) beside a table of the
@@ -245,59 +246,58 @@ fun SatellitePanel(
         close()
     }
 
-    DarkGlass {
-        Frosted(
-            modifier
-                .fillMaxWidth()
-                // Any touch on the panel starts the count again; the touch itself goes on to its target.
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touches++
-                        }
+    val g = glassInk()
+    Frosted(
+        modifier
+            .fillMaxWidth()
+            // Any touch on the panel starts the count again; the touch itself goes on to its target.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touches++
                     }
-                },
-            RoundedCornerShape(22.dp),
-        ) {
-            // `.gnss`: a soft blue glow from the top right over the glass.
-            Spacer(
-                Modifier.matchParentSize().drawBehind {
-                    val rx = size.width * 1.2f
-                    val ry = size.height * 0.8f
-                    val at = Offset(size.width * 0.8f, 0f)
-                    scale(1f, ry / rx, pivot = at) {
-                        drawRect(
-                            Brush.radialGradient(0f to GlassInk.glow, 0.6f to Color.Transparent, center = at, radius = rx),
-                            size = Size(size.width, size.height * rx / ry),
-                        )
+                }
+            },
+        RoundedCornerShape(22.dp),
+    ) {
+        // `.gnss`: a soft blue glow from the top right over the glass.
+        Spacer(
+            Modifier.matchParentSize().drawBehind {
+                val rx = size.width * 1.2f
+                val ry = size.height * 0.8f
+                val at = Offset(size.width * 0.8f, 0f)
+                scale(1f, ry / rx, pivot = at) {
+                    drawRect(
+                        Brush.radialGradient(0f to g.glow, 0.6f to Color.Transparent, center = at, radius = rx),
+                        size = Size(size.width, size.height * rx / ry),
+                    )
+                }
+            },
+        )
+        val s = if (simulating) null else snapshot()
+        Column(Modifier.fillMaxWidth().semantics { paneTitle = "Satellite positioning" }) {
+            Header(s, simulating, CloseCountdown.label(if (talkBack) null else remaining), onClose)
+            // Given less room than it needs (a tall turn card, a short or landscape screen), the panel
+            // keeps its header and scrolls the details below it rather than being left out.
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (s != null && s.inView > 0) {
+                    val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
+                    // The table takes the whole width beside the sky plot, its bars ending in line with the foot.
+                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
+                        Spacer(Modifier.width(8.dp))
+                        SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
                     }
-                },
-            )
-            val s = if (simulating) null else snapshot()
-            Column(Modifier.fillMaxWidth().semantics { paneTitle = "Satellite positioning" }) {
-                Header(s, simulating, CloseCountdown.label(if (talkBack) null else remaining), onClose)
-                // Given less room than it needs (a tall turn card, a short or landscape screen), the panel
-                // keeps its header and scrolls the details below it rather than being left out.
-                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    if (s != null && s.inView > 0) {
-                        val short = LocalConfiguration.current.screenHeightDp < Satellites.SHORT_SCREEN_DP
-                        // The table takes the whole width beside the sky plot, its bars ending in line with the foot.
-                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SkyPlot(s, Modifier.size(if (short) 84.dp else 104.dp))
-                            Spacer(Modifier.width(8.dp))
-                            SatelliteTable(Satellites.tableRows(s.satellites, Satellites.rowLimit(LocalConfiguration.current.screenHeightDp)), Modifier.weight(1f))
-                        }
-                        Foot(s)
-                    } else {
-                        Text(
-                            when {
-                                simulating -> "GPS is off during a simulated drive, so there are no satellites to show."
-                                else -> "Finding satellites…"
-                            },
-                            color = GlassInk.muted, fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
-                        )
-                    }
+                    Foot(s)
+                } else {
+                    Text(
+                        when {
+                            simulating -> "GPS is off during a simulated drive, so there are no satellites to show."
+                            else -> "Finding satellites…"
+                        },
+                        color = g.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
+                    )
                 }
             }
         }
@@ -307,17 +307,18 @@ fun SatellitePanel(
 /** `.gnss-head`: title, systems line with the "Simulated" tag, and the close pill. */
 @Composable
 private fun Header(s: GnssSnapshot?, simulating: Boolean, closeLabel: String, onClose: () -> Unit) {
+    val g = glassInk()
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f).padding(top = 4.dp)) {
             Text(
-                "Satellite positioning", color = GlassInk.ink, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
+                "Satellite positioning", color = g.ink, fontSize = cappedSp(17f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() },
             )
             val systems = s?.let { Satellites.systemsLine(Satellites.present(it).map { c -> c.label }) }.orEmpty()
             if (systems.isNotEmpty() || simulating) {
                 Spacer(Modifier.height(2.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    if (systems.isNotEmpty()) Text(systems, color = GlassInk.muted, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS))
+                    if (systems.isNotEmpty()) Text(systems, color = g.muted, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS))
                     if (simulating) SimulatedTag()
                 }
             }
@@ -327,12 +328,12 @@ private fun Header(s: GnssSnapshot?, simulating: Boolean, closeLabel: String, on
             Modifier
                 .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(50))
-                .background(GlassInk.pill)
+                .background(g.pill)
                 .clickable(onClick = onClose, role = Role.Button)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
                 .semantics { contentDescription = "Close satellite positioning" },
         ) {
-            Text(closeLabel, color = GlassInk.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(closeLabel, color = g.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS), maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -340,13 +341,14 @@ private fun Header(s: GnssSnapshot?, simulating: Boolean, closeLabel: String, on
 /** `.gnss-sim`: the amber "Simulated" tag. */
 @Composable
 private fun SimulatedTag() {
+    val g = glassInk()
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(GlassInk.simulated)
+            .background(g.simulated)
             .padding(horizontal = 7.dp, vertical = 1.dp),
     ) {
-        Text("Simulated", color = GlassInk.simulatedInk, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("Simulated", color = g.simulatedInk, fontSize = cappedSp(12f, FontScaleCap.HUD_WORDS), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -358,14 +360,15 @@ private fun SimulatedTag() {
  */
 @Composable
 private fun SkyPlot(s: GnssSnapshot, modifier: Modifier) {
+    val g = glassInk()
     val desc = "Sky plot of ${s.inView} satellites in view, ${s.used} in the fix"
     val measurer = rememberTextMeasurer()
     Canvas(modifier.clearAndSetSemantics { contentDescription = desc }) {
         val u = size.minDimension / 120f
         val c = Offset(size.width / 2, size.height / 2)
         val r = 52f * u
-        val ring = Color(0x7394A3B8)
-        val faint = Color(0x3394A3B8)
+        val ring = g.skyRing
+        val faint = g.skyFaint
         val stroke = Stroke(0.8f * u)
         drawCircle(ring, r, c, style = stroke)
         drawCircle(faint, r * 2 / 3, c, style = stroke)
@@ -394,9 +397,10 @@ private fun SkyPlot(s: GnssSnapshot, modifier: Modifier) {
  */
 @Composable
 private fun SatelliteTable(rows: List<Satellite>, modifier: Modifier) {
+    val g = glassInk()
     val size = cappedSp(11f, FontScaleCap.HUD_WORDS)
-    val head = TextStyle(color = GlassInk.muted, fontSize = size, fontWeight = FontWeight.Medium)
-    val body = TextStyle(color = GlassInk.ink, fontSize = size, fontFeatureSettings = "tnum")
+    val head = TextStyle(color = g.muted, fontSize = size, fontWeight = FontWeight.Medium)
+    val body = TextStyle(color = g.ink, fontSize = size, fontFeatureSettings = "tnum")
     val desc = rows.joinToString(". ") { Satellites.rowDescription(it) }
     Layout(
         modifier = modifier.clipToBounds().clearAndSetSemantics { contentDescription = "Satellites: $desc" },
@@ -473,9 +477,10 @@ private fun Cell(end: Dp = CELL_PAD, content: @Composable () -> Unit) {
 /** `.gnss-bar`: a 5 dp tall track with a blue gradient fill, as wide as its column (at least 44 dp). Decorative: the row's description says the signal. */
 @Composable
 private fun SignalBar(fraction: Float) {
+    val track = glassInk().skyFaint
     Canvas(Modifier.fillMaxWidth().height(5.dp)) {
         val r = CornerRadius(size.height / 2)
-        drawRoundRect(Color(0x3394A3B8), size = size, cornerRadius = r)
+        drawRoundRect(track, size = size, cornerRadius = r)
         val w = size.width * fraction.coerceIn(0f, 1f)
         drawRoundRect(
             Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF60A5FA)), startX = 0f, endX = w),
@@ -487,28 +492,29 @@ private fun SignalBar(fraction: Float) {
 /** `.gnss-foot`: "Using 32 of 38 satellites · 6 NavIC" and the satellites in the fix per system. */
 @Composable
 private fun Foot(s: GnssSnapshot) {
+    val g = glassInk()
     val navicUsed = Satellites.usedOf(s, Constellation.NAVIC)
     Row(
         Modifier
             .fillMaxWidth()
-            .drawBehind { drawLine(GlassInk.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+            .drawBehind { drawLine(g.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(Glyph.SATELLITE, GlassInk.ink2, 16.dp)
+        GlyphIcon(Glyph.SATELLITE, g.ink2, 16.dp)
         Spacer(Modifier.width(8.dp))
         Text(
             buildAnnotatedString {
                 append("Using ")
-                withStyle(SpanStyle(color = GlassInk.ink, fontWeight = FontWeight.Bold)) { append(s.used.toString()) }
+                withStyle(SpanStyle(color = g.ink, fontWeight = FontWeight.Bold)) { append(s.used.toString()) }
                 append(" of ${s.inView} satellites")
                 if (navicUsed > 0) {
                     append(" · ")
-                    withStyle(SpanStyle(color = GlassInk.chipOnInk, fontWeight = FontWeight.Bold)) { append(navicUsed.toString()) }
+                    withStyle(SpanStyle(color = g.chipOnInk, fontWeight = FontWeight.Bold)) { append(navicUsed.toString()) }
                     append(" NavIC")
                 }
             },
-            color = GlassInk.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS),
+            color = g.ink2, fontSize = cappedSp(13f, FontScaleCap.HUD_WORDS),
             modifier = Modifier.weight(1f).semantics { contentDescription = Satellites.usingSummary(s.used, s.inView, navicUsed) },
         )
         Spacer(Modifier.width(8.dp))
@@ -520,7 +526,7 @@ private fun Foot(s: GnssSnapshot) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(Color(c.color)))
                     Spacer(Modifier.height(3.dp))
-                    Text(Satellites.usedOf(s, c).toString(), color = GlassInk.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), style = TextStyle(fontFeatureSettings = "tnum"))
+                    Text(Satellites.usedOf(s, c).toString(), color = g.muted, fontSize = cappedSp(11f, FontScaleCap.HUD_WORDS), style = TextStyle(fontFeatureSettings = "tnum"))
                 }
             }
         }

@@ -132,6 +132,31 @@ def dnh_items():
     return rows
 
 
+# Xiamen and Gulangyu (Fujian), as the 2026-12-15 pack run had them: Gulangyu is a car-free
+# island about 500 m off Xiamen island. Siming, Xiamen's old centre, was a main place, and its
+# drive went to 龙头社区 on Gulangyu ("Impossible route between points"): entries on both
+# shores (Lujiang Road on Xiamen, the Koxinga statue on Gulangyu) put cells of the ~550 m
+# patch grid in touch across the strait, so the two islands were one patch.
+XM_BBOX = (117.9, 24.3, 118.3, 24.6)
+SIMING = (118.0778, 24.44829)
+LONGTOU = (118.06512, 24.44709)
+
+
+def xm_items():
+    rows = [row("Siming", "city", *SIMING), row("思明区", "city", *SIMING),
+            row("龙头社区", "area", *LONGTOU, 70), row("Gulangyu", "area", 118.06243, 24.44738, 70),
+            row("内厝社区", "area", 118.05829, 24.45016, 70),
+            row("Fu Yu", "area", 118.07462, 24.46249, 70), row("Kaiyuan", "area", 118.09196, 24.45895, 70),
+            row("Lujiang", "area", 118.07678, 24.46759, 70)]
+    # Gulangyu's lanes reach its east shore (118.0715); Xiamen's streets start at its west
+    # shore (118.0765), 500 m of sea away, and run north and east.
+    rows += street_chain((118.058, 24.444), (118.0715, 24.4475), step=0.002, name="Gulangyu Lane")
+    rows += street_chain((118.060, 24.451), (118.070, 24.441), step=0.002, name="Longtou Road")
+    rows += street_chain((118.0765, 24.4483), (118.10, 24.47), step=0.002, name="Lujiang Road")
+    rows += street_chain((118.078, 24.445), (118.08, 24.47), step=0.002, name="Siming Road")
+    return rows
+
+
 def locations(req):
     return [(p["lon"], p["lat"]) for p in req["locations"]]
 
@@ -144,19 +169,19 @@ class ProbeTest(unittest.TestCase):
         got = P.probes(QC_BBOX, qc_items(), self.region)
         self.assertTrue(got[0][0].startswith("the centre of the box"))
         self.assertEqual(locations(got[0][1]), [(-68.465, 53.805), (-66.188, 55.57)])
-        starts = [locations(req)[0] for _, req in got[1:]]
+        starts = [locations(req)[0] for _, req, _ in got[1:]]
         # Toronto and Ottawa lie outside Quebec's polygon: never a probe, although they come
         # first in the index (Toronto is what the check drove from, and failed, before).
         self.assertNotIn((-79.38393, 43.65348), starts)
         self.assertNotIn((-75.69011, 45.42088), starts)
         # Quebec and Montreal have the most streets around them; East Angus (none) comes last.
         self.assertEqual(starts, [(-71.20841, 46.81374), (-73.56981, 45.50318), (-71.65948, 45.48286)])
-        self.assertIn("Quebec (-71.20841, 46.81374) to Saint-Jean-Baptiste", [label for label, _ in got])
+        self.assertIn("Quebec (-71.20841, 46.81374) to Saint-Jean-Baptiste", [label for label, *_ in got])
 
     def test_the_box_alone_still_leaves_out_a_place_outside_it(self):
         # No polygon (a hand-written profile): Toronto is south of the box, Ottawa inside it.
         got = P.probes(QC_BBOX, qc_items(), None, limit=5)
-        starts = [locations(req)[0] for _, req in got[1:]]
+        starts = [locations(req)[0] for _, req, _ in got[1:]]
         self.assertNotIn((-79.38393, 43.65348), starts)
         self.assertIn((-75.69011, 45.42088), starts)
 
@@ -212,12 +237,12 @@ class ProbeTest(unittest.TestCase):
 
     def test_main_population_centres_first(self):
         got = P.probes(TW_BBOX, tw_items(), None)
-        starts = [locations(req)[0] for _, req in got[1:]]
+        starts = [locations(req)[0] for _, req, _ in got[1:]]
         # Wuqiu has the most names (six) but three streets: the cities with the most
         # streets come first, and it is left out.
         self.assertEqual(starts, [(121.5654, 25.033), (120.3014, 22.6273), (119.5664, 23.5655)])
         self.assertNotIn(WUQIU, starts)
-        self.assertIn("Taipei (121.56540, 25.03300) to Zhongzheng", [label for label, _ in got])
+        self.assertIn("Taipei (121.56540, 25.03300) to Zhongzheng", [label for label, *_ in got])
         # By names alone (the rule before), Wuqiu came first.
         inside = P.places(tw_items(), P.G.bbox_boundary(*TW_BBOX))
         self.assertEqual(P.main_places(inside, 1)[0]["name"], "Wuqiu")
@@ -243,17 +268,49 @@ class ProbeTest(unittest.TestCase):
         a = P.places(lone, P.G.bbox_boundary(*TW_BBOX))
         self.assertEqual(P.drive_end(a[0], a, P.DataGrid(lone, 23.0)), ((120.0 + P.OFFSET[0], 23.0 + P.OFFSET[1]), None))
 
+    def test_a_drive_across_a_narrow_strait_has_other_ends(self):
+        items = xm_items()
+        inside = P.places(items, P.G.bbox_boundary(*XM_BBOX))
+        grid = P.DataGrid(items, (XM_BBOX[1] + XM_BBOX[3]) / 2)
+        siming = next(p for p in inside if p["name"] == "Siming")
+        # The patch grid cannot tell the islands apart: Gulangyu is on Siming's patch.
+        self.assertIn(grid.key(*LONGTOU), grid.patch(*SIMING))
+        self.assertEqual(P.drive_end(siming, inside, grid)[1]["name"], "龙头社区")
+        ends = P.drive_ends(siming, inside, grid)
+        # The nearest first; Gulangyu (270 m from 龙头社区) and 内厝社区 (770 m) are skipped as
+        # too close to it; then the places of Xiamen, each 1 km or more from the ends before it.
+        self.assertEqual([to["name"] for _, to in ends], ["龙头社区", "Fu Yu", "Kaiyuan"])
+        self.assertEqual(len(ends), P.MAX_ENDS)
+        for i, (a, _) in enumerate(ends):
+            for b, _ in ends[:i]:
+                self.assertGreaterEqual(P.km(a, b), P.END_SPREAD_KM)
+        # Fewer places than ends: the farthest mapped point of the patch comes last.
+        few = [r for r in items if r[0] not in ("Fu Yu", "Kaiyuan", "Lujiang")]
+        fewer = P.places(few, P.G.bbox_boundary(*XM_BBOX))
+        ends = P.drive_ends(next(p for p in fewer if p["name"] == "Siming"), fewer, P.DataGrid(few, 24.45))
+        self.assertEqual(ends[0][1]["name"], "龙头社区")
+        self.assertTrue(ends[-1][1]["name"].startswith("a mapped point"), ends)
+        # The probes carry them: the drive, then its other ends.
+        got = P.probes(XM_BBOX, items, None)
+        label, req, more = got[1]
+        self.assertEqual(label, "Siming (118.07780, 24.44829) to 龙头社区")
+        self.assertEqual([lab for lab, _ in more], ["Siming (118.07780, 24.44829) to Fu Yu",
+                                                     "Siming (118.07780, 24.44829) to Kaiyuan"])
+        self.assertEqual({locations(r)[0] for _, r in more}, {SIMING})
+        self.assertEqual(P.probes(XM_BBOX, items, None, ends=1)[1][2], [])
+        self.assertEqual(got[0][2], [])  # the box's centre has one end
+
     def test_a_region_of_pieces_drives_inside_them(self):
         region = P.G.Boundary(DNH_PIECES)
         centre = ((DNH_BBOX[0] + DNH_BBOX[2]) / 2, (DNH_BBOX[1] + DNH_BBOX[3]) / 2)
         self.assertFalse(region.contains(*centre))  # the Arabian Sea off Daman (2026-12-11: "could not snap")
         got = P.probes(DNH_BBOX, dnh_items(), region)
-        label, req = got[0]
+        label, req, _ = got[0]
         self.assertTrue(label.startswith("the middle of the region's largest piece"), label)
         start, end = locations(req)
         self.assertTrue(P.G.Boundary([DNH_PIECES[3]]).contains(*start), start)  # Dadra and Nagar Haveli
         self.assertTrue(region.contains(*end), end)
-        starts = sorted(locations(r)[0] for _, r in got[1:])
+        starts = sorted(locations(r)[0] for _, r, _ in got[1:])
         # Vapi and Una (Gujarat) lie in the box, not in the region: never a drive.
         self.assertEqual(starts, sorted([(73.0169, 20.2738), (72.8328, 20.417), (70.9874, 20.7141)]))
         # Without a polygon the box's centre stays the first drive.
@@ -287,7 +344,7 @@ class ProbeTest(unittest.TestCase):
                                   "--bbox=-79.85,44.98,-57.08,62.63", "--search", index, "--places", "2"],
                                  capture_output=True, text=True, check=True).stdout.splitlines()
             self.assertEqual(len(out), 3)
-            label, req = out[1].split("\t")
+            label, req = out[1].split("\t")[:2]
             self.assertTrue(label.startswith("Quebec (-71.20841, 46.81374) to Saint-Jean-Baptiste"), label)
             self.assertEqual(json.loads(req)["costing"], "auto")
             self.assertEqual(locations(json.loads(req)), [(-71.20841, 46.81374), (-71.22299, 46.80969)])
@@ -462,6 +519,41 @@ class CheckRoutingTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("check taiwan: 1 of the 4 drives do not route (from Taipei (121.56540, 25.03300) to Zhongzheng)",
                       p.stderr)
+
+    # Xiamen island's roads, and Gulangyu's (a network of its own: no road or car ferry).
+    XIAMEN, GULANGYU = "118.074,24.44,118.12,24.5", "118.055,24.438,118.0725,24.455"
+
+    def test_an_end_on_a_car_free_island_tries_the_next_end(self):
+        self.region("china-fujian", xm_items(), poly=False, bbox=XM_BBOX)
+        p = self.check("china-fujian", roads=";".join((self.XIAMEN, self.GULANGYU)), STUB_ISLANDS="1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("check china-fujian: no route from Siming (118.07780, 24.44829) to 龙头社区: Impossible route "
+                      "between points; trying the drive's next end", p.stderr)
+        self.assertIn("check china-fujian: ok — 2 of 2 drives route", p.stderr)
+        ends = [locations(r)[1] for r in self.requests() if locations(r)[0] == SIMING]
+        self.assertEqual(ends, [LONGTOU, (118.07462, 24.46249)])
+
+    def test_a_drive_whose_every_end_is_cut_off_fails(self):
+        # Siming's streets joined to nothing (tiles that lost the links): each end is "impossible".
+        self.region("china-fujian", xm_items(), poly=False, bbox=XM_BBOX)
+        cut_off = "118.0775,24.448,118.0781,24.4486"
+        p = self.check("china-fujian", roads=";".join((cut_off, self.XIAMEN, self.GULANGYU)), STUB_ISLANDS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no route from Siming (118.07780, 24.44829) to Kaiyuan: Impossible route between points\n",
+                      p.stderr)
+        self.assertIn("check china-fujian: 1 of the 2 drives do not route (from Siming (118.07780, 24.44829) to "
+                      "龙头社区 (and 2 other ends))", p.stderr)
+        self.assertEqual(len([r for r in self.requests() if locations(r)[0] == SIMING]), 3)
+
+    def test_no_road_near_a_drive_fails_without_trying_other_ends(self):
+        # Routing tiles without Siming's part of Xiamen (the box's centre, east of it, is still
+        # there): "could not snap", not "impossible": no other end is tried.
+        self.region("china-fujian", xm_items(), poly=False, bbox=XM_BBOX)
+        p = self.check("china-fujian", roads=";".join(("118.09,24.44,118.11,24.46", self.GULANGYU)), STUB_ISLANDS="1")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("1 of the 2 drives do not route (from Siming (118.07780, 24.44829) to 龙头社区)", p.stderr)
+        self.assertNotIn("trying the drive's next end", p.stderr)
+        self.assertEqual(len([r for r in self.requests() if locations(r)[0] == SIMING]), 1)
 
     def test_a_region_of_pieces(self):
         self.region("dnh", dnh_items(), side="left", bbox=DNH_BBOX, rings=DNH_PIECES)

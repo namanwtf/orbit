@@ -32,6 +32,13 @@ class FollowCamera {
     private var pendingUserZoom: Double? = null
 
     /**
+     * The speed bucket the follow zoom last committed to ([CameraEase.zoomBucketMps]), NaN until the
+     * first fix. Held so a speed hovering on a bucket edge keeps its zoom level instead of flipping
+     * between two every fix (the camera hunting in and out); cleared by [reset] with the rest.
+     */
+    private var zoomBucketMps = Double.NaN
+
+    /**
      * The heading the camera and the car were last turned to, eased from fix to
      * fix along the shortest arc ([PoseSmoother.easeBearing]) while driving on
      * the route line, so a corner glides round instead of the map snapping each
@@ -46,6 +53,7 @@ class FollowCamera {
         zoomBias = 0.0
         pendingUserZoom = null
         bearing = null
+        zoomBucketMps = Double.NaN
     }
 
     /**
@@ -62,7 +70,13 @@ class FollowCamera {
         val prev = last
         // Held at a stop: no move, unless the user just zoomed and the offset must be taken up.
         if (hud.held && prev != null && pendingUserZoom == null) return null
-        val drive = CameraModel.target(route, hud, speedMps)
+        // Damp the speed-based zoom baseline: hold the bucket the zoom last committed to until the
+        // speed moves a clear margin past its edge, so a speed sitting on a boundary does not flip
+        // the zoom between two levels every fix. Only the moment of the step changes — the bucket is
+        // still CameraModel's own, so the pose is otherwise exactly the speed-based one.
+        val zoomSpeed = CameraEase.zoomBucketMps(zoomBucketMps, speedMps)
+        zoomBucketMps = zoomSpeed
+        val drive = CameraModel.target(route, hud, zoomSpeed)
         val base = mode.camera(drive, hud.distanceToNext)
         pendingUserZoom?.let { userZoom ->
             zoomBias = CameraModel.zoomBias(userZoom, base.zoom)

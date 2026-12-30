@@ -58,9 +58,13 @@ object MapLookPaint {
             "water" -> return fill(p.water)
             "waterway" -> return line(p.waterLine)
             "building" -> return mapOf("fill-color" to hex(p.building), "fill-outline-color" to hex(p.buildingOutline))
-            "building-3d" -> return mapOf("fill-extrusion-color" to hex(p.building3d))
-            // Raised flyover decks wear the casing of the road they carry, as in the base themes.
-            "flyover-deck" -> return mapOf("fill-extrusion-color" to byClass(listOf("motorway", "trunk"), p.casingHighway, p.casingMajor))
+            // By height, as in the base themes: low blocks a shade into the ground, tall ones lighter.
+            "building-3d" -> return mapOf("fill-extrusion-color" to byHeight(p))
+            // Raised flyover decks in the casing of the road they carry, lifted off it (LookPalette.deckHighway),
+            // so their sides stand out from the ground and the bridges' own lines; their pillars and shadow.
+            "flyover-deck" -> return mapOf("fill-extrusion-color" to byClass(listOf("motorway", "trunk"), p.deckHighway, p.deckMajor))
+            "flyover-pillar" -> return mapOf("fill-extrusion-color" to hex(p.deckPillar))
+            "flyover-deck-shadow" -> return fill(p.deckShadow)
             "boundary-state" -> return line(p.boundary)
             Borders.COUNTRY, Borders.INDIA, Borders.LOCAL, Borders.LOCAL_DISPUTED -> return line(p.country)
             "path" -> return line(p.path)
@@ -85,6 +89,11 @@ object MapLookPaint {
     }
 
     private fun hex(rgb: Int) = LookPalette.hex(rgb)
+
+    /** The 3D buildings' colour by height ([Buildings.HEIGHT]), with the base themes' stops (4, 15, 40 m). */
+    fun byHeight(p: LookPalette): JSONArray = JSONArray(
+        """["interpolate",["linear"],${Buildings.HEIGHT},${Buildings.DEFAULT_HEIGHT_M},"${hex(p.building3dLow)}",15,"${hex(p.building3d)}",40,"${hex(p.building3dTall)}"]""",
+    )
 
     private fun fill(rgb: Int): Map<String, Any> = mapOf("fill-color" to hex(rgb))
 

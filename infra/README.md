@@ -91,7 +91,15 @@ with the most names, and only places inside the region's polygon
 same patch of mapped land (index entries on a ~550 m grid, touching cells
 joined), else to the farthest entry of that patch: a small island without a
 road or ferry link drives on itself (Wuqiu, off Taiwan, drove to the next
-islet until 2026-12-12 and failed the region). When the box's centre lies
+islet until 2026-12-12 and failed the region). The grid cannot split a strait
+narrower than about two cells: Gulangyu, a car-free island 600 m off Xiamen,
+is on the same patch as Xiamen's old centre, whose drive went there on
+2026-12-15. So a drive has up to three ends (the nearest places, each at
+least 1 km from the ones before it, then the farthest entry of the patch),
+and when Valhalla answers "Impossible route between points" (both ends lie
+on roads, but no road joins them) it tries the next one; any other error
+(no road within reach of an end) fails the drive at once, and so does a
+drive whose every end is impossible. When the box's centre lies
 outside the region's polygon (a region of separate pieces), the centre drive
 starts in the middle of the polygon's largest piece. A region cut out of a bigger extract
 carries the capitals of its neighbours as members of the boundary relations
@@ -462,15 +470,33 @@ the script fails (in CI the region keeps its published files). Settings in
 | Check | Fails when | Setting |
 | --- | --- | --- |
 | Floors | Fewer search entries, road features, map tiles or routing tiles than the floor, or no routing tile at level 2 | `CHECK_MIN_SEARCH` (10), `CHECK_MIN_FEATURES` (0), `CHECK_MIN_MAP_TILES` (1), `CHECK_MIN_ROUTING_TILES` (1) |
-| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places but no OSM entry in the search index, or OSM places but no routing tile. Entries outside the polygon, and sea, are not counted, so a region of separate pieces is judged on its pieces (catalog regions from openstreetmap.fr get their extract's polygon) | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
+| Coverage | A part of the box (or of `OSM_CLIP_POLY`) larger than the limit has Overture places (3 or more in a cell) but no OSM entry in the search index, or named roads or addresses (3 or more in a cell) none of which lies in a local routing tile. Entries outside the polygon, and sea, are not counted, so a region of separate pieces is judged on its pieces (catalog regions from openstreetmap.fr get their extract's polygon) | `CHECK_MAX_GAP`: share of the region, default 0.25 for hand-written profiles, 0.5 for world-catalog ones |
 | Size | With `PUBLISHED_MANIFEST` (CI downloads the live `packs.json`), a map, search, features or routing file more than 25 % smaller than the published one (files under 1 MB are not compared; a search index without Overture places is not compared) | `CHECK_MAX_SHRINK` (0.25), `CHECK_SHRINK_MIN_BYTES`; `PACK_ALLOW_SHRINK` (`1`, `all`, or region ids; the packs workflow's `allow_shrink` input) for a deliberate change |
 
 `clip-region.sh` also fails, and deletes the clip, when it has no nodes or
-ways or covers less than `CLIP_MIN_COVER` (0.2) of the box in either
-direction (`region_checks.py clip` on `osmium fileinfo`). The coverage check
+ways, lies outside the box, or covers less than `CLIP_MIN_COVER` (0.2) of the
+box in either direction (`region_checks.py clip` on `osmium fileinfo`). The
+last rule is for clips cut out of another extract (a box, a fallback source);
+a world-catalog region's own extract, used as it is (`CLIP=0`), is cut by its
+provider along the polygon its box comes from, so it is held to the first two
+only: an island country's box is its sea (Nauru's data spans 9 % of its box
+west to east, 7 % south to north). The coverage check
 needs evidence: it does not see a gap where Overture has no places either
 (when the Overture fetch failed); the size check covers that case for a
-published region. `python3 -I infra/scripts/test_region_checks.py` tests the
+published region. It counts only cells with a town's worth of evidence, so a
+region without roads between its towns is judged on its towns. One or two
+Overture places in a cell are often misplaced listings or natural features,
+and OSM's boundary stones, lakes, hills, huts and airstrips lie far from
+any road: Kivalliq (Nunavut) failed both steps on 2026-12-15 although
+nothing was missing (15 of 25 cells with an Overture place had no OSM entry,
+a church in Lagos and a cycle path in Quebec among them; 19 of 27 cells
+with three OSM entries had no routing tile, most of them boundary stones
+along 60° N). Every cell with three or more Overture places had OSM data,
+and every cell with three or more named roads had a routing tile; a part
+the extract or the tiles miss still has its town's places and streets in
+the other source. Each road is tested against its own tile: before, a cell
+was covered only when a tile's centre lay in it, and Rankin Inlet's streets
+lay in a tile centred in the next cell. `python3 -I infra/scripts/test_region_checks.py` tests the
 checks, including the small Amsterdam box of the Android end-to-end test.
 
 ### Publishing from GitHub Actions
@@ -1155,8 +1181,9 @@ cover such places. With `MAP_OPEN_BUILDINGS=1`, `build-pmtiles.sh` runs
    (ODbL, CC BY 4.0, CDLA Permissive, CC0, PDDL; anything else is counted
    and dropped). Heights: Overture's `height`, else `num_floors` × 3 m, as
    `render_height` (and `min_height` as `render_min_height`); a footprint
-   with neither gets no attribute, so the style's default (10 m, as for OSM
-   buildings without a height) applies.
+   with neither gets a plausible estimate from its Overture type/class and
+   footprint area (see "Estimated building heights" below;
+   `--no-estimate-heights` leaves it unset so the style's default applies).
    The row-group boxes of the release are kept in
    `data/sources/overture-buildings.index.json` (3 MB): the next fetch of
    the same release reads only the files it needs (Noida test box: 481.7 →
@@ -1190,13 +1217,12 @@ turning it on or off rebuilds the tiles and leaving it off changes nothing.
 `open_buildings.py count FILE.pmtiles --at LON,LAT` prints the buildings of
 the z14 tile at a point.
 
-Heights: Delhi NCR's footprints have none (neither `height` nor
-`num_floors` in Overture's data there), so every one of them is drawn at the
-style's default of 10 m, the same as an OSM building without a height
-(`BUILDING_DEFAULT_HEIGHT` in `apps/web/src/map/style.ts`, which also reads
-OpenMapTiles' 5 m "unknown" as 10 m). With the footprints under 50 m² left
-out (sheds and the smallest houses), the 10 m default fits the rest
-(houses of two to four floors) better than it fits the sheds.
+Heights: Delhi NCR's footprints mostly have none in Overture's data (neither
+`height` nor `num_floors`), so without estimation every one of them is drawn
+at the style's one-storey default, the same as an OSM building without a
+height (`BUILDING_DEFAULT_HEIGHT` in `apps/web/src/map/style.ts`). That is why
+`MAP_ESTIMATE_BUILDING_HEIGHTS` (below) is on: it fills a varied,
+type-and-area-driven `render_height` for those footprints instead.
 
 **Measured** (2026-12-07, Overture release 2026-11-18.0, merged into the
 published `delhi-ncr.pmtiles` of 2026-12-07; no pack was rebuilt or
@@ -1220,9 +1246,10 @@ Connaught Place); the counts are footprints:
 | Greater Noida West (77.4250, 28.6050; 11715/6832) | 304 (1 feature) | 4,775 |
 
 All of Delhi NCR's added footprints are from Google Open Buildings and
-Microsoft ML Buildings (ODbL in Overture's sources), none has a height (the
-style's 10 m applies), 898 were left out for an OSM building in the same
-place, and they average 4.6 points. The biggest z14 tile grows from 91 to
+Microsoft ML Buildings (ODbL in Overture's sources), none has a height in
+Overture's data (so each gets an estimate; see "Estimated building heights"),
+898 were left out for an OSM building in the same place, and they average
+4.6 points. The biggest z14 tile grows from 91 to
 160 KB (gzip), the mean from 10.7 to 29.6 KB. Half of them are small:
 14 % under 20 m², 48 % under 50 m² (the houses of urban villages, and
 sheds). Variants on the whole region:
@@ -1257,11 +1284,68 @@ licences), as do the [data sources](../docs/data-sources.md) and the
 OpenMapTiles only.
 
 Tests: `python3 -I infra/scripts/test_open_buildings.py` (the filters and
-heights, WKB, tile ids, clipping and orientation, the merge into a small
+heights, the type/area estimate on fetched footprints and on the tiles' own
+buildings, WKB, tile ids, clipping and orientation, the merge into a small
 archive with run-length tiles and a missing tile, grouping, de-duplication,
 the map options, `add-open-buildings.sh` with a stand-in fetch; the fetch
 and convert tests need pyarrow and read from a local stand-in for
 Overture's bucket).
+
+### Estimated building heights
+
+**On by default** (`MAP_ESTIMATE_BUILDING_HEIGHTS=1`), for every region. The
+3D buildings read `render_height` from the tiles (style layer `building-3d`,
+from zoom 15); where it is absent the style falls back to a flat one storey
+(`BUILDING_DEFAULT_HEIGHT`). Most buildings carry no mapped height — OSM tags
+`height`/`building:levels` on only a minority, and the open footprints
+(above) almost never have one — so a city of 3- and 12-storey blocks extrudes
+as one uniform slab. This fills a plausible, varied `render_height` where the
+data is silent, so buildings differ even when their exact height is not
+mapped. A building that carries a real height or levels is never touched; the
+estimate only fills the gaps. Estimates are **approximate**.
+
+The heuristic lives in `building_heights.py` (a pure, unit-tested function):
+type/class first, footprint area second, with a mild deterministic variation
+(a hash of the footprint's centroid, so neighbouring same-type buildings
+differ by a storey or two and every rebuild is identical). Storey ranges are
+conservative norms (OSM `building`/`building:levels` wiki, common urban
+massing): a house 1–2, a terrace 2–3, apartments several, an office taller, a
+warehouse one, and so on. A tiny footprint is never a tower; a very large
+footprint with no type is a low-rise (a mall or shed). Storeys convert to
+metres at 3 m (the same `FLOOR_M` the rest of the pipeline uses), clamped so
+an estimate is never below one storey or absurdly tall.
+
+Two populations, because a tile's building features keep no building type
+(the styles read only `render_height`/`render_min_height`/`hide_3d`, so the
+slimming drops everything else):
+
+1. **The open footprints** (Overture, `MAP_OPEN_BUILDINGS` regions) are
+   estimated at fetch time (`open_buildings.py fetch`, in `heights()`), where
+   Overture's `subtype`/`class` is still available — so these get a
+   **type-and-area-driven** height. `--no-estimate-heights` turns it off.
+2. **The tiles' own OpenStreetMap buildings** are estimated by a post-build
+   pass over the finished tiles (`open_buildings.py estimate`, wired into
+   `build-pmtiles.sh` for every region). No type survives on a tile feature,
+   so this estimate is **area-driven only** (plus the deterministic
+   variation); it adds a `render_height` to each building polygon that has
+   neither `render_height` nor `render_min_height` and is not hidden from 3D.
+   Every other feature, tag and geometry is kept, other layers are copied byte
+   for byte, and the metadata gets `orbit_estimated_heights` (how many were
+   filled).
+
+The pass adds only a small height tag per building (no new footprints), so
+the map grows little. The setting is part of the map options (stamped as
+`estimate_building_heights`), so turning it on or off rebuilds the tiles. To
+see it in an already-published region the owner rebuilds that region's map.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MAP_ESTIMATE_BUILDING_HEIGHTS` | `1` | `1`: fill a plausible height where none is mapped; `0`: leave it to the style's default |
+
+Tests: `python3 -I infra/scripts/test_building_heights.py` (the type mapping,
+area ranges and clamps, deterministic variation stable across runs, the metre
+conversion and its bounds) and the estimate cases in
+`test_open_buildings.py`.
 
 ### Flyover decks
 
@@ -1290,14 +1374,26 @@ the ground, so a road on a flyover cannot itself be raised; only a
    `class` (OpenMapTiles' class), `level` and `ramp`, one MultiPolygon per
    set of attributes and tile. Nothing else changes; the metadata gets the
    layer in `vector_layers` and `orbit_flyover_decks` (counts, settings).
+4. Since version 2, pillars: under the decks of a bridge 100 m or longer, a
+   2 m square post every 30 m where the deck is at full height (not on a
+   ramp, not within 6 m of a piece's end), in a layer of their own,
+   `flyover_pillar` (attributes `class` and `level` of the deck they
+   carry), so an older app, whose style extrudes every `flyover_deck`
+   feature as a deck, never draws a post as a floating slab.
 
 The style (`flyover-deck` in `apps/web/src/map/style.ts`, native export only)
-extrudes the decks from zoom 15: top at `level` × 5.5 m × `ramp`/10, a 1.5 m
-slab under it, rising from flat at zoom 15 to full height at 16 like the
-buildings, in the bridge casing's colour with the light shading the sides.
-Heights are in the style, not the tiles: they can be tuned without a
-rebuild. A pack built before this has no `flyover_deck` layer and draws
-exactly as before. `MAP_FLYOVER_DECKS` and the rules' version are part of
+extrudes the decks from zoom 14: top 9 m up on a motorway, trunk or primary
+road and 7 m on a smaller one, 5.5 m more per `level` above 1, times
+`ramp`/10, a 2.5 m slab under it; one and a half times as tall at zoom 15
+and true height from 17, so a deck reads as raised zoomed out; a step
+lighter than the road by night and darker by day, 0.85 opaque, the light
+shading the sides. Under it `flyover-deck-shadow` (a fill, offset on the
+screen like the buildings' light) and `flyover-pillar` (from zoom 15, up to
+the deck's underside). Heights are in the style, not the tiles: they can be
+tuned without a rebuild (the app mirrors the formula in
+`map/DeckHeight.kt`, tested against the exported style). A pack built before
+the decks has no `flyover_deck` layer and draws exactly as before; one built
+before version 2 has no pillars and draws the decks and their shadow. `MAP_FLYOVER_DECKS` and the rules' version are part of
 the map options, so `BUILD=auto` rebuilds every map once.
 
 **Measured** (2026-12-08; the published maps of 2026-12-07 with the decks of
@@ -1310,6 +1406,9 @@ the local OSM clips of 2026-11-28 added; MB = 10⁶ bytes):
 
 `add` takes 1.5 s on Delhi NCR. The other regions were not measured (no OSM
 clip at hand); by these two, about +0.3 to +1 % of a map.
+
+Pillars (version 2, 2026-12-12, the same clips): Delhi NCR 17,740 pillars,
++99.3 kB on the map, `add` 1.8 s in all; Amsterdam 741 pillars, +6.1 kB.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -1836,7 +1935,7 @@ Steps (each script can be run on its own; settings are in `scripts/config.sh` an
 | `build-pmtiles.sh` | Planetiler (OpenMapTiles profile), z0–14, limited to the region, without the layers in `MAP_EXCLUDE_LAYERS` (those no app style draws; see [Pack size](#pack-size)). All inputs are downloaded on the host first; the container runs with `--network none`. | `data/tiles/<id>.pmtiles` |
 | `download-fonts.sh` | Glyph PBFs (Noto Sans and others) for labels. | `data/fonts/` |
 | `build-valhalla.sh` | Valhalla tools from the official image: admins, time zones, tiles, tar extract, then `check-routing.sh`. One tileset over all built regions (`VALHALLA_REGIONS` / `VALHALLA_DIR` narrow it; `package-region.sh` uses that). | `data/valhalla/` |
-| `check-routing.sh` | Routing smoke test per region: a route at the centre and from the region's main places in its search index, inside its polygon (`routing_probes.py`), on the expected driving side. Every drive from a main place must route (`ROUTING_CHECK=any`: one is enough). | — |
+| `check-routing.sh` | Routing smoke test per region: a route at the centre and from the region's main places in its search index, inside its polygon (`routing_probes.py`), on the expected driving side. Every drive from a main place must route (`ROUTING_CHECK=any`: one is enough); a drive whose end has no road link to its start ("Impossible route between points", a car-free island across a narrow strait) tries its next end, up to three. | — |
 | `build-search-index.sh` | Named places, POIs, housing societies (named residential areas, apartment complexes, gated communities: kind `residential`), stations and roads → a compact JSON index for instant search; plus the road-features index (speed cameras, tolls, services, exits, parking, fuel, EV charging, traffic signals, average-speed zones from `type=enforcement` relations). | `data/search/<id>.json`, `data/search/<id>-features.json` |
 | `write-regions-manifest.sh` | Lists every built region for the web app's region picker. | `data/tiles/regions.json` |
 | `package-region.sh` | Offline region pack + `packs.json` entry, transit timetables and `.gz` download copies included (see above). | `data/packs/` |

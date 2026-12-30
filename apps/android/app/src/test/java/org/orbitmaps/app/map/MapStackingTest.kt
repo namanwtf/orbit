@@ -29,8 +29,8 @@ class MapStackingTest {
     private val delhi = tiles("delhi-ncr", DELHI_BBOX)
     private val shenzhen = LngLat(114.0579, 22.5431)
 
-    private fun tiles(id: String, bbox: List<Double>, key: String = "$id-1") =
-        RegionTiles(id, Box.of(bbox)!!, "pmtiles://file:///data/packs/$id/$id.pmtiles", key)
+    private fun tiles(id: String, bbox: List<Double>, key: String = "$id-1", fillsBox: Boolean = false) =
+        RegionTiles(id, Box.of(bbox)!!, "pmtiles://file:///data/packs/$id/$id.pmtiles", key, fillsBox)
 
     /** A view of ±[half] degrees around [c]. */
     private fun view(c: LngLat, half: Double = 0.02) = Box(c.lon - half, c.lat - half, c.lon + half, c.lat + half)
@@ -170,6 +170,40 @@ class MapStackingTest {
         // The view is inside both: the smallest box holding the centre is the primary one, the other an edge source.
         assertEquals(listOf(id(nl) to LIGHT, id(ams) to FULL), decide(CENTRAAL, 14.0, inputs).shape())
         assertEquals(listOf(id(ams) to LIGHT, id(nl) to FULL), decide(CENTRAAL, 14.0, inputs.copy(active = "netherlands")).shape())
+    }
+
+    /**
+     * The owner's map in Noida: Delhi NCR (cut to its box) and a state extract whose box holds Noida
+     * too (Haryana's box runs to 77.62 E) but whose map has no data there. With the state active it was
+     * drawn in full and Delhi NCR as an edge source: roads and water only, no buildings, names, points
+     * of interest, rail lines or paths.
+     */
+    @Test
+    fun aRegionCutToItsBoxIsDrawnInFullWhereAnActiveStatesBoxHoldsTheCentre() {
+        val ncr = tiles("delhi-ncr", DELHI_BBOX, fillsBox = true)
+        val haryana = tiles("india-northern-zone-haryana", listOf(74.44, 27.63, 77.62, 30.95))
+        val noida = LngLat(77.40, 28.517)
+        val inputs = MapInputs(listOf(haryana, ncr), active = haryana.id, worldBaseUrl = world)
+        for (online in listOf(null, this.online)) {
+            val i = inputs.copy(onlineTiles = online)
+            // Zoomed in close (the owner's view) and at city zoom: Delhi NCR in full, the state at the edge.
+            for (zoom in listOf(17.5, 12.0)) {
+                assertEquals(listOf(WORLD_ID to UNDER, id(haryana) to LIGHT, id(ncr) to FULL), decide(noida, zoom, i).shape())
+            }
+            // Delhi NCR active: the same map (it was already right then).
+            assertEquals(decide(noida, 17.5, i), decide(noida, 17.5, i.copy(active = ncr.id)))
+            // Outside Delhi NCR's box (Panipat, Haryana): the state, in full.
+            assertEquals(listOf(WORLD_ID to UNDER, id(haryana) to FULL), decide(LngLat(76.97, 29.39), 14.0, i).shape())
+        }
+        // No more drawing than before: one full layer set, the same sources as with Delhi NCR active.
+        val before = decide(noida, 17.5, inputs.copy(active = ncr.id))
+        val after = decide(noida, 17.5, inputs)
+        assertEquals(1, after.sources.count { it.layers == FULL })
+        assertEquals(before.sources.map { it.layers }.sorted(), after.sources.map { it.layers }.sorted())
+        // Two regions cut to their boxes: the active one, else the smallest, as before.
+        val city = tiles("noida-city", listOf(77.3, 28.45, 77.5, 28.65), fillsBox = true)
+        assertEquals(id(city), decide(noida, 15.0, MapInputs(listOf(ncr, city))).primary!!.id)
+        assertEquals(id(ncr), decide(noida, 15.0, MapInputs(listOf(ncr, city), active = ncr.id)).primary!!.id)
     }
 
     @Test

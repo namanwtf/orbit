@@ -106,9 +106,9 @@ fun OverviewSheet(
 ) {
     val c = LocalOrbitColors.current
     val pinned = secondsLeft == null
-    val time = hud?.let { units.duration(it.remainingS) }
+    val time = hud?.let { units.duration(it.remainingSShown) }
     val dist = hud?.let { units.distance(it.remainingM) }
-    val eta = hud?.let { units.clock(System.currentTimeMillis() + (it.remainingS * 1000).toLong()) }
+    val eta = hud?.let { units.clock(System.currentTimeMillis() + (it.remainingSShown * 1000).toLong()) }
     val summary = if (time != null && dist != null && eta != null) OverviewText.summary(time, dist.toString(), eta, counts) else null
     // Said once when the sheet opens.
     var opening by remember { mutableStateOf<String?>(null) }

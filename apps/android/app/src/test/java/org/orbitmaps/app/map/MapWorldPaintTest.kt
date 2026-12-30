@@ -186,12 +186,16 @@ class MapWorldPaintTest {
     @Test
     fun flatWorldsLayTheirBlocksOnTheGround() {
         for (look in MapLooks.WORLDS) {
-            val b = layers(painted(look)).single { it.getString("id") == Buildings.EXTRUDED }.getJSONObject("paint")
+            val layer = layers(painted(look)).single { it.getString("id") == Buildings.EXTRUDED }
+            val b = layer.getJSONObject("paint")
+            val round = layer.optJSONObject("layout")?.opt("fill-extrusion-rounded-corner-distance")
             if (look.world!!.blocks.flat) {
                 assertEquals(look.id, 0, b.getInt("fill-extrusion-height"))
                 assertEquals(look.id, 0, b.getInt("fill-extrusion-base"))
+                assertNull("${look.id}: flat blocks drop corner rounding (no raised block to round)", round)
             } else {
                 assertTrue(look.id, b.get("fill-extrusion-height") is JSONArray)
+                assertTrue("${look.id}: raised blocks keep corner rounding", round is Number && round.toDouble() > 0)
             }
         }
         val cartoon = layers(painted(MapWorlds.CARTOON)).single { it.getString("id") == Buildings.EXTRUDED }.getJSONObject("paint")

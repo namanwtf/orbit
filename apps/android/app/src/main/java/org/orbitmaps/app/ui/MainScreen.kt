@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -112,8 +113,7 @@ import org.orbitmaps.app.map.MapStack
 import org.orbitmaps.app.map.OrbitStyle
 import org.orbitmaps.app.map.StackSource
 import org.orbitmaps.app.map.setCrowFly
-import org.orbitmaps.app.map.setDestinationPin
-import org.orbitmaps.app.map.setStopMarkers
+import org.orbitmaps.app.map.setStopsAndPin
 import org.orbitmaps.app.map.setParkedCar
 import org.orbitmaps.app.map.setSavedPlaces
 import org.orbitmaps.app.map.setTrackSegments
@@ -150,6 +150,9 @@ import kotlin.math.abs
 /** Where the car sits on screen while following (fraction of the map height). */
 private const val FOCAL_Y = 0.68f
 
+/** Room the "No GPS yet" bar leaves at its right: the 48 dp map buttons and a 12 dp gap. */
+private val NO_GPS_BAR_END = 60.dp
+
 /** The longest the route fit waits for the bottom sheet to settle. */
 private const val SHEET_SETTLE_MS = 900L
 
@@ -161,6 +164,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val basemap by vm.basemap.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
     val location by vm.location.collectAsStateWithLifecycle()
+    // No fix for a minute or more (indoors): the browse dot is drawn grey (location/PositionAge).
+    val positionStale by vm.positionStale.collectAsStateWithLifecycle()
     val routing by vm.routing.collectAsStateWithLifecycle()
     val nav by vm.nav.collectAsStateWithLifecycle()
     // Free drive (drive/): driving with no destination; its own HUD over the same map.
@@ -173,9 +178,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     val units by vm.units.collectAsStateWithLifecycle()
     val saver by vm.batterySaver.collectAsStateWithLifecycle()
     val buildings3d by vm.buildings3d.collectAsStateWithLifecycle()
+    // The raised 3D car, off in battery saver (map/Car3d): the follow-point sprite and the free-look car.
+    val car3d by vm.car3dEffective.collectAsStateWithLifecycle()
     val hasPermission by vm.hasPermission.collectAsStateWithLifecycle()
     val features by vm.routeFeatures.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val messageNote by vm.messageNote.collectAsStateWithLifecycle()
+    val networkFocus by vm.networkFocus.collectAsStateWithLifecycle()
     val transit by vm.transit.ui.collectAsStateWithLifecycle()
     val card by vm.savedPlaces.card.collectAsStateWithLifecycle()
     val placesPage by vm.savedPlaces.page.collectAsStateWithLifecycle()
@@ -221,6 +230,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
     var simSpeed by remember { mutableIntStateOf(1) }
     val navActive by rememberUpdatedState(nav.active)
     val hudGeometry = remember { HudGeometry() }
+    // Free drive's panels as laid out, for the map's names to keep off them (ui/DriveKeepOut).
+    val drivePanels = remember { DrivePanels() }
     /** The follow camera's last move: none while the car is held at a stop. */
     val followCamera = remember { FollowCamera() }
     /** The follow camera and car between fixes, frame by frame along the route (nav/FollowGlide). */
@@ -278,14 +289,48 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             speedMps = nav.speed,
             browsePosition = loc?.let { LngLat(it.longitude, it.latitude) },
             browseCourse = if (moving && loc != null) loc.bearing.toDouble() else null,
+            // A rough position (the network's, a weak fix) is drawn with its accuracy circle (map/MapPuck.ring).
+            browseAccuracyM = loc?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
             // Looking around while driving keeps a car (not the blue arrow) at the shown position.
-            car = MapPuck.wantsCar(settings.car3d, if (drive.active) Puck.CAR else nav.mode.puck),
+            car = MapPuck.wantsCar(car3d, if (drive.active) Puck.CAR else nav.mode.puck),
             freeDriveActive = drive.active,
             freeDrivePosition = drive.shown?.position,
             freeDriveHeading = drive.puckHeading,
             freeDriveLost = drive.gpsLost,
+            browseStale = positionStale,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
+    }
+    // While the focal-point car is drawn, the map's names keep off it, its compass ring and the drive
+    // screen's panels (map/LabelKeepOut, ui/DriveKeepOut): written with the puck, once per fix at most.
+    fun keepOut(m: MapController): org.orbitmaps.app.map.LabelKeepOut.At? {
+        val car = MapPuck.focalCar(
+            navActive = nav.active,
+            following = FollowHandover.focalCar(following, followSettled.value),
+            arrived = nav.arrived,
+            route = nav.route,
+            hud = nav.hud,
+            speedMps = nav.speed,
+            freeDriveActive = drive.active,
+            freeDrivePosition = drive.shown?.position,
+        ) ?: return null
+        val w = m.view.width.toFloat()
+        val h = m.view.height.toFloat()
+        val panels = if (compact) emptyList() else if (nav.active) DriveKeepOut.hudPanels(hudGeometry) else drivePanels.all()
+        // Where the car is drawn by the next fix: the ring's box covers its way there.
+        val travel = org.orbitmaps.app.map.LabelKeepOut.travel(
+            speedMps = if (nav.active) nav.speed else drive.speedMps,
+            aheadS = DriveKeepOut.aheadS(nav.active, still, nav.fixIntervalMs, drive.fixIntervalMs),
+            courseDeg = if (nav.active) targetBearing.floatValue.toDouble() else drive.puckHeading,
+            cameraBearingDeg = camBearing.floatValue.toDouble(),
+            pitchDeg = camPitch.floatValue.toDouble(),
+            zoom = camZoom.floatValue.toDouble(),
+            latDeg = car.lat,
+        )
+        return DriveKeepOut.of(
+            car, camPitch.floatValue.toDouble(), w / 2, org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h.toInt()).toFloat(),
+            w, h, panels, m.view.resources.displayMetrics.density, travelDp = travel,
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -300,6 +345,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             c.onUserGesture = { kind, zoom ->
                 if (kind == MapGesture.PAN) {
                     userMovedMap = true
+                    // A network position Orbit gets by itself no longer moves the map (location/NetworkAuto.focuses).
+                    vm.networkAuto.panned()
                     // A drag began (the map has not moved yet): leave follow (and the overview) for
                     // free look. While driving, the car goes down on the map at once, exactly where the
                     // following car was drawn, so it stays on its spot on the road under the finger. With the
@@ -400,12 +447,6 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         }
         // The pin: the route's destination, else the place whose card is open.
         LaunchedEffect(c, routing.destination, card) { c?.setDestination(routing.destination?.position ?: card?.place?.position) }
-        // Numbered markers on the stops before the destination (map/StopMarkers); while navigating
-        // only those still to reach, numbered as in the whole trip.
-        LaunchedEffect(c, routing.stops, nav.trip.done, nav.active) {
-            val first = if (nav.active) nav.trip.done + 1 else 1
-            c?.setStopMarkers(routing.stops.mapIndexed { i, s -> (first + i) to s.position })
-        }
         FlyToCard(card, ready = c != null) { place, zoom ->
             c?.let { m -> m.flyTo(place.position, zoom?.coerceIn(3.0, 18.0) ?: maxOf(m.zoom, 15.0), ReduceMotion.cameraMs(600, still)) }
         }
@@ -472,7 +513,12 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         BordersEffect(c)
         // Bridge shadows under flyovers: off in battery saver (a visibility flip on one layer).
         LaunchedEffect(c, saver) { c?.setFlyoverShadows(Flyovers.shown(saver)) }
-        LaunchedEffect(c, location, nav.active, following, followSettled.value, nav.arrived, nav.hud, settings.car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
+        // The network's position the user asked for is shown: the map goes there, its circle on screen (location/NetworkFix.Focus).
+        LaunchedEffect(c, networkFocus?.serial) {
+            val f = networkFocus ?: return@LaunchedEffect
+            if (!nav.active && !drive.active) c?.flyTo(f.at, f.zoom, ReduceMotion.cameraMs(600, still))
+        }
+        LaunchedEffect(c, location, positionStale, nav.active, following, followSettled.value, nav.arrived, nav.hud, car3d, nav.mode, drive.active, drive.shown, drive.gpsLost, freeLookHold) {
             if (c == null) return@LaunchedEffect
             // One rule for which of the two markers shows the position (map/MapPuck.decide):
             // while the follow camera tracks, the focal-point car marks it and the map puck is
@@ -481,7 +527,16 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // after arrival) it shows the GPS fix. The map puck never vanishes on a hand-rotation.
             // A free drive works the same way, with the car (never the arrow) when looking around.
             if (FollowHandover.focalCar(following, followSettled.value)) freeLookHold = null
-            c.setPuck(mapPuck())
+            c.setPuck(mapPuck(), keepOut(c))
+            // The follow car is a Compose overlay over the 3D map (below), not the map-puck layer, so a
+            // deck can never occlude it: feed the car's road position so it dims under an overhead deck
+            // (map/CarUnderDeck). Null when the map puck shows the car instead, so the map-puck fade owns
+            // the decision. Covers a free drive's focal car too.
+            c.setFollowCar(
+                if (FollowHandover.focalCar(following, followSettled.value) && ((nav.active && !nav.arrived) || drive.active))
+                    (if (nav.active) nav.hud?.position else drive.shown?.position)
+                else null,
+            )
         }
         // Following again (Re-center, the overview over, a drive starting): the map car marks the position
         // until a frame the map drew has the camera's focal point on it, or a few seconds at most
@@ -529,7 +584,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 if (loc != null) c?.flyTo(LngLat(loc.longitude, loc.latitude), 16.0, ReduceMotion.cameraMs(600, still))
             }
         }
-        LaunchedEffect(c, nav.hud, following, nav.active) {
+        LaunchedEffect(c, nav.hud, following, nav.active, saver) {
             if (c == null || !nav.active || !following) {
                 // Panned, overview or no trip: the next follow moves the camera back, held or not.
                 followCamera.reset()
@@ -571,7 +626,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // Heading-up by default; north-up while the compass toggle holds it there (the puck still
             // points along the course, since targetBearing stays the course and the car rotates by the
             // difference to the camera). Same eased follow move either way — the follow keeps running.
-            val pose = if (northUp) move.pose.copy(bearing = 0.0) else move.pose
+            // Battery saver drops the drive camera to 2D (no tilt): a flatter frustum draws fewer
+            // tiles towards the horizon (nav/CameraModel.flat); the glide eases the tilt down/up.
+            val flat = CameraModel.flat(move.pose, saver)
+            val pose = if (northUp) flat.copy(bearing = 0.0) else flat
             // Frame by frame along the route between fixes (nav/FollowGlide); with animations off, one move per fix.
             if (still) c.follow(pose, ReduceMotion.cameraMs(nav.fixIntervalMs + 50, still), focalY.floatValue)
             else glide.onFix(route, hud, pose, move.puckBearing, nav.speed, nav.fixIntervalMs, northUp, nav.mode)
@@ -611,8 +669,22 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             // One frame, so the HUD has laid the overview sheet out and its frame is current.
             withFrameNanos { }
             val inset = with(density) { 24.dp.toPx() }
-            val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset)
-            c.fit(rest, pad, ReduceMotion.fitMs(700, still))
+            // Fitted now, and again once a panel that grew or shrank (the sheet's stops, the turn card)
+            // settles, unless the user has moved the map since.
+            var fitted: Slot? = null
+            var first = true
+            var moves = 0
+            snapshotFlow { hudGeometry.free }.collectLatest { free ->
+                if (!first) {
+                    if (c.userCameraMoves != moves || !OverviewPadding.moved(fitted, free, density.density)) return@collectLatest
+                    delay(OverviewPadding.SETTLE_MS)
+                }
+                val pad = overviewPadding(hudGeometry, c.view.width.toFloat(), c.view.height.toFloat(), inset, density.density)
+                c.fit(rest, pad, ReduceMotion.fitMs(700, still))
+                fitted = free
+                moves = c.userCameraMoves
+                first = false
+            }
         }
         // Back to following after 15 s, unless "Stay in overview" pinned it; the count ticks once a second.
         LaunchedEffect(overview, overviewTimer) {
@@ -649,7 +721,13 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         // cells once, then per glide frame (FollowGlideLoop), else per fix (map/RouteTrail).
         LaunchedEffect(c, nav.active, nav.route) { c?.setTrail(if (nav.active) nav.route else null) }
         LaunchedEffect(c, nav.active, nav.hud) { nav.hud?.let { h -> if (nav.active) c?.trailFix(nav.route?.line, h.travelled) } }
-        LaunchedEffect(c, nav.active, navDestination) { c?.setDestinationPin(if (nav.active) navDestination else null) }
+        // Numbered markers on the stops before the destination, with the pin (map/StopMarkers.place): while
+        // navigating only the stops still to reach, numbered as in the whole trip; the pin on a stop shows its number.
+        // This also drives the destination pin (RouteExtras.PIN), so there is no separate setDestinationPin here.
+        LaunchedEffect(c, routing.stops, nav.trip.done, nav.active, navDestination, routing.destination) {
+            val first = if (nav.active) nav.trip.done + 1 else 1
+            c?.setStopsAndPin(routing.stops.mapIndexed { i, s -> (first + i) to s.position }, if (nav.active) navDestination else null, routing.destination?.position)
+        }
         // The turn arrow on the route at the next turn (map/TurnArrows): looked up per fix, new map data
         // only when the next turn changes or the car's cut on it moves a step; a new arrow grows once
         // (at once with reduced motion or saver).
@@ -745,7 +823,15 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     // heading can be trusted. Off the route line the camera, and so the puck at its
                     // focal point, is on the raw position.
                     val look = PuckLook.of(nav.hud, lost = !nav.simulating && (nav.gpsLost || nav.locationOff))
-                    val alpha = if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f
+                    // Under an overhead deck the car does not drive on (map/CarUnderDeck): the overlay draws
+                    // over the 3D map, so it is faded to read as beneath the bridge instead of on top of it.
+                    // Combined with the lost/estimated dim so neither state is lost — the car stays dimmed
+                    // under a bridge even if a fix drops.
+                    val underDeck by remember(c) { c?.carUnderDeck ?: kotlinx.coroutines.flow.MutableStateFlow(false) }.collectAsStateWithLifecycle()
+                    val alpha = minOf(
+                        if (look.dimmed) PuckLook.DIMMED_ALPHA else 1f,
+                        if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f,
+                    )
                     val said = if (look.dimmed) "Your estimated position" else "Your position"
                     // A soft contact shadow under the puck, drawn first so it lies behind the
                     // car/arrow/dot and grounds it on the tilted road. Sized from the car footprint.
@@ -754,13 +840,24 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     val focalPx = org.orbitmaps.app.map.FollowFocus.px(focalY.floatValue, h)
                     ContactShadow(camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - shadowWpx / 2, focalPx - shadowHpx / 2) }, alpha)
                     // Compass ring around the car (N/E/S/W north-locked while the map turns heading-up; ui/CompassRing).
+                    // Under an overhead deck it fades with the car (the same graphicsLayer alpha also carries to
+                    // the ring's side marks), so the whole position marker reads as one thing gone beneath the
+                    // bridge rather than a ghosted car under a full-strength ring.
                     val ringPx = with(density) { COMPASS_RING_DP.dp.roundToPx() }
-                    CompassRing(camBearing, camPitch, Modifier.offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }, carRotation.takeIf { look.directional })
+                    val ringAlpha = if (underDeck) org.orbitmaps.app.map.CarUnderDeck.UNDER_OPACITY else 1f
+                    CompassRing(
+                        camBearing,
+                        camPitch,
+                        Modifier
+                            .offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }
+                            .graphicsLayer { this.alpha = ringAlpha },
+                        carRotation.takeIf { look.directional },
+                    )
                     if (!look.directional) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {
                         // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.
-                        val drewSprite = settings.car3d && nav.mode.puck == Puck.CAR &&
+                        val drewSprite = car3d && nav.mode.puck == Puck.CAR &&
                             CarSprite(carRotation, camPitch, carSizeDp, Modifier.offset { IntOffset(w / 2 - spritePx / 2, focalPx - spritePx / 2) }, alpha, said)
                         if (!drewSprite) {
                             CarArrow(carRotation, camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha, said)
@@ -802,6 +899,20 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 cameraBearing = camBearing,
                 northUp = northUp,
                 onCompass = onCompass,
+                // A place on the road ahead: the car and the place in view, in free look (Recenter follows again).
+                onShowPlace = { p ->
+                    overview = false
+                    following = false
+                    c?.let { m ->
+                        val car = nav.hud?.position
+                        if (car == null) {
+                            m.flyTo(p, 15.0, ReduceMotion.cameraMs(600, still))
+                        } else {
+                            val pad = overviewPadding(hudGeometry, m.view.width.toFloat(), m.view.height.toFloat(), with(density) { 48.dp.toPx() }, density.density)
+                            m.fit(listOf(car, p), pad, ReduceMotion.fitMs(700, still))
+                        }
+                    }
+                },
             )
             // "Download this area": over a spot the fix is in that no downloaded region covers, so the
             // owner driving in Noida gets the prompt (and an honest line on an otherwise blank map)
@@ -829,7 +940,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 vm = vm,
                 map = c,
                 units = units,
-                car3d = settings.car3d,
+                car3d = car3d,
+                saver = saver,
                 following = following,
                 onFollowing = { following = it },
                 cameraBearing = camBearing,
@@ -840,6 +952,7 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                 northUp = northUp,
                 onCompass = onCompass,
                 carAtFocus = followSettled.value,
+                panels = drivePanels,
             )
         } else if (transit.open) {
             TransitScreen(vm.transit, units, onWalk = vm::walkToTransitStop)
@@ -859,6 +972,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                     sheet = sheet,
                     onRequestLocation = onRequestLocation,
                     onLocate = {
+                        // An old position: a newer one the phone has, else it says how old it is (location/LocateFeedback).
+                        vm.locateTapped()
                         val loc = vm.location.value
                         if (loc == null) {
                             if (!hasPermission) onRequestLocation() else vm.noPositionToShow()
@@ -881,7 +996,8 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
 
         if (placesPage && !nav.active) SavedPlacesScreen(vm, units)
         val emergencyOpen by vm.tripSafety.emergencyOpen.collectAsStateWithLifecycle()
-        if (emergencyOpen && !nav.active) EmergencyScreen(vm, units)
+        // Over the browse map, a free drive or a trip (the drive screen's red button): the trip goes on underneath. Never in the mini-map window.
+        if (emergencyOpen && !compact) EmergencyScreen(vm, units)
         if (tracksPage && !nav.active) TracksScreen(vm, units)
         // A quiet recording pill over the map while recording with the page closed, so it is
         // clear a track is being recorded; a tap opens the Tracks page to stop and save it.
@@ -892,8 +1008,10 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
         val msg = message
         // The transient message chip and the download question never draw in the tiny mini-map window.
         if (msg != null && !compact) {
-            LaunchedEffect(msg) {
-                delay(3500)
+            // What came of a tap on the "No GPS yet" bar stays a little longer (location/NetworkFix.Note).
+            val note = messageNote?.takeIf { it.message == msg }
+            LaunchedEffect(msg, note?.holdMs) {
+                delay(note?.holdMs ?: org.orbitmaps.app.location.NetworkFix.MESSAGE_MS)
                 vm.dismissMessage()
             }
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
@@ -924,18 +1042,9 @@ internal object FirstFix {
         !cardFlies && !userMovedMap && !routeShown && !freeDrive
 }
 
-/** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area. */
-internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float): IntArray {
-    val f = g.frame?.free ?: return intArrayOf(inset.toInt(), (mapH * 0.3f).toInt(), inset.toInt(), (mapH * 0.2f).toInt())
-    // Each side at most 40 % of the map, so the route always gets at least a fifth of it.
-    fun side(v: Float, dim: Float) = v.coerceIn(0f, dim * 0.4f).toInt()
-    return intArrayOf(
-        side(g.origin.x + f.x + inset, mapW),
-        side(g.origin.y + f.y + inset, mapH),
-        side(mapW - (g.origin.x + f.right) + inset, mapW),
-        side(mapH - (g.origin.y + f.bottom) + inset, mapH),
-    )
-}
+/** Camera padding (left, top, right, bottom px) that keeps the overview inside the HUD's free map area (ui/OverviewPadding). */
+internal fun overviewPadding(g: HudGeometry, mapW: Float, mapH: Float, inset: Float, dp: Float): IntArray =
+    OverviewPadding.of(g.frame?.free, g.origin.x, g.origin.y, mapW, mapH, inset, dp)
 
 /**
  * Browsing: search on top, route preview at the bottom, map buttons between
@@ -1088,14 +1197,21 @@ private fun BrowseOverlay(
                     Spacer(Modifier.weight(1f))
                     bottom()
                 }
-                Spacer(Modifier.weight(1f))
+                // The "No GPS yet" bar beside the buttons, at their foot (ui/NoGpsBar).
+                Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 10.dp), contentAlignment = Alignment.BottomEnd) {
+                    if (!listing) NoGpsBarHost(vm, Modifier.widthIn(max = 420.dp))
+                }
                 Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.BottomEnd) { buttons() }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
                 top()
                 // While results show, they get the room and the buttons step aside.
-                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) { buttons() }
+                Box(Modifier.weight(if (listing) 0.001f else 1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.BottomEnd) {
+                    buttons()
+                    // The "No GPS yet" bar at the bottom left, level with "Show my position", clear of the buttons (ui/NoGpsBar).
+                    if (!listing) NoGpsBarHost(vm, Modifier.align(Alignment.BottomStart).padding(end = NO_GPS_BAR_END))
+                }
                 bottom()
             }
         }

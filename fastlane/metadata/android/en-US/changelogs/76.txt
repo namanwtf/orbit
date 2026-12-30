@@ -1,0 +1,1 @@
+Fixed: with Delhi NCR and a state such as Haryana both downloaded, in Noida and East Delhi offline search, category chips, speed limits, cameras, free drive and public transport now use Delhi NCR's map instead of the state's, which has nothing there.

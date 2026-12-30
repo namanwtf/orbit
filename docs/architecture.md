@@ -51,7 +51,7 @@ The diagram is the target shape; the tables below say what exists today.
 | App | State | Stack |
 | --- | --- | --- |
 | [`apps/android`](../apps/android) | v0.1 in progress: builds and passes its unit tests in CI; on the CI emulator a region download, offline search, an on-device route, a simulated drive and walk, a `geo:` link and an on-device reroute have passed end to end (not re-run since the tests switched to Private mode); positioning, places, travel modes, the download service, category search and the About screen are built and unit-tested; test builds are being tried on a real phone, no phone results published yet | Kotlin, Jetpack Compose, MapLibre Native 13.8, Ferrostar core 0.59, Valhalla via valhalla-mobile 0.6.6; Android 8.0+; no Google Play Services |
-| iOS | Later milestone | SwiftUI, MapLibre Native, Ferrostar — sharing packs and pack contract with Android |
+| iOS | Groundwork started: `guidance-core` now builds for Apple as a shared XCFramework and is checked on a macOS runner; the SwiftUI app shell comes next (see [ios.md](ios.md)) | SwiftUI, MapLibre Native, Ferrostar, and the shared Kotlin Multiplatform core — sharing packs and the pack contract with Android |
 | [`apps/web`](../apps/web) | Prototype (milestone 1 done) | Vite, React, TypeScript, MapLibre GL JS |
 
 The Android app is organised by concern: `packs/` (manifest contract,
@@ -74,15 +74,20 @@ See the [Android README](../apps/android/README.md#layout).
 
 ### Shared Kotlin packages
 
-Logic that is not about Android UI lives in plain Kotlin/JVM libraries under
+Logic that is not about Android UI lives in plain Kotlin libraries under
 `packages/`, so it can be unit-tested and benchmarked on any JVM in CI, reused
-by every Kotlin client, and kept free of Android dependencies:
+by every Kotlin client, and kept free of Android dependencies. `guidance-core`
+is a **Kotlin Multiplatform** module — it compiles to the JVM (for Android)
+*and* to the Apple targets, building a `GuidanceCore.xcframework` the iOS app
+links directly, so both platforms give identical directions from one source.
+search-core and transit-core are still JVM-only and convert the same way when
+iOS needs them:
 
-| Package | Does | Input |
-| --- | --- | --- |
-| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` |
-| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` |
-| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data |
+| Package | Does | Input | Targets |
+| --- | --- | --- | --- |
+| `packages/search-core` | Offline place search: normalisation, transliteration across scripts, typo tolerance, ranking by importance and distance; public query benchmark | `<id>-search.json` | JVM |
+| `packages/transit-core` | Offline public transport: reads transit packs and plans journeys with RAPTOR, walking transfers included | `<id>-transit.bin` | JVM |
+| `packages/guidance-core` | Guidance logic: default speed limits by country and road type, lane inference, junction schematics, English maneuver phrasing with metric and imperial distances | Route + pack data | JVM + iOS (KMP) |
 
 Each package is its own Gradle build with its own wrapper, tests and CI
 workflow, and depends on nothing beyond the Kotlin standard library. The
@@ -101,8 +106,11 @@ APK. In the app:
 - `transit/TransitController` plans journeys with transit-core from the
   region's timetable file.
 
-iOS will reach the same logic either through Kotlin Multiplatform or a port,
-decided when iOS work starts.
+The iOS app reaches this logic through Kotlin Multiplatform: SwiftUI calls
+the Kotlin code directly through the generated XCFramework, with no second
+copy to keep in step. guidance-core is converted; search-core and transit-core
+follow as the iOS app needs them. See [ios.md](ios.md) for the plan and how
+the two apps share a core while each keeps a native UI.
 
 ### Pack builder
 
@@ -174,8 +182,10 @@ No server holds user data. What each call sends is listed in the
    Orbit's styles (exported from the web theme tokens) and bundled glyphs; no
    tile server involved. Outside every region (and not in Private mode) the
    same style is pointed at OpenFreeMap's TileJSON instead.
-3. **Find a place.** The search index of the active region answers every
-   keystroke on the device. Outside Private mode and outside every
+3. **Find a place.** The search index of the active region (the downloaded
+   region the position is in: a region cut to its box, such as Delhi NCR,
+   before a state's extract whose box only bounds it) answers every
+   keystroke on the device, the other downloaded regions' after it. Outside Private mode and outside every
    downloaded region, Photon's online results follow under them, labelled;
    inside a downloaded region the query stays on the phone unless the user
    taps **Search online**; category chips list the nearest places of a kind,
@@ -375,23 +385,33 @@ layer and adds no extrusion. The route then got levels (`map/RouteLevels`):
 from the bridges and tunnels of its own edges (the on-device lane trace,
 `edge.bridge` / `edge.tunnel`), it is drawn under the decks of flyovers it
 passes beneath, over every deck where it rides one (with its own shadow),
-and dashed under the ground roads in tunnels; unknown, it stays on top. A
+and as one continuous, dimmed line under the ground roads in tunnels (it was
+dashed, which on the tilted map read as a zebra crossing); unknown, it stays
+on top. A
 thin, faint copy of the ground and tunnel route still ahead is drawn over
 the 3D buildings and decks, so nothing in front of the road hides where to
 go.
 
-**Built next: raised decks (steps 1 and 2 below, without the route
-extrusion).** The pack pipeline writes the raised road bridges as polygons
-(`infra/scripts/flyover_decks.py`, tile layer `flyover_deck` at z14, drawn
-from zoom 15; infra/README.md, "Flyover decks"): width from `width`, else
-`lanes` × 3.5 m + 1 m, else a class default; `level` from OSM `layer`; the
-deck steps down over its last 60 m where it lands. The style extrudes them
-(`flyover-deck`, 5.5 m per level, a 1.5 m slab) after the bridges' lines and
-before the buildings, switched with the 3D buildings. About +1 % of a city's
-map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB). The route on a deck stays a
-line drawn over the slab on the ground plane (a few pixels toward the camera
-from the deck's top when tilted); the route extrusion of step 2 and the
-raised car are not built.
+**Built next: raised decks (step 1 and 2 below).** The pack pipeline writes
+the raised road bridges as polygons (`infra/scripts/flyover_decks.py`, tile
+layer `flyover_deck` at z14; infra/README.md, "Flyover decks"): width from
+`width`, else `lanes` × 3.5 m + 1 m, else a class default; `level` from OSM
+`layer`; the deck steps down over its last 60 m where it lands; since
+version 2 also pillar footprints under bridges of 100 m or more
+(`flyover_pillar`). The style extrudes them (`flyover-deck`: top 11 m on a
+motorway, trunk or primary road, 8.5 m on a smaller one, 5 m more per level,
+a 2.5 m slab, from zoom 14 and a little taller at 15, 0.85
+opaque) after the bridges' lines and before the buildings, with a ground
+shadow fill and the pillars, switched with the 3D buildings. About +1 % of a
+city's map (Delhi NCR +0.21 MB, Amsterdam +0.07 MB; pillars +0.1 MB and
++6 kB). The route on a deck is drawn on it as a thin extrusion
+(`map/RouteRibbon`): its bridges matched once against the deck polygons in
+the loaded tiles, heights from the same formula (`map/DeckHeight`, tested
+against the exported style), the flat bridge route faded under it from zoom
+14.5. The car rides up with the deck through the follow camera's padding
+(one term in a move it already makes). No per-frame work; off in battery
+saver and with the 3D buildings off. Seen on the CI emulator
+(`map3dDecksAndCity`); not measured on the battery benchmark yet.
 
 Amap raises the route onto 3D flyover decks at interchanges. What it would
 take in Orbit, from open data:
@@ -444,10 +464,66 @@ moped access are in every pack. Details and the checked routes per mode:
 ## Positioning (Android)
 
 GPS only: `location/GpsLocationProvider` uses `LocationManager`'s GPS
-provider (no Play Services fused location, never the network provider). The
-rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing with a
-5 m distance filter (10 s in battery saver), nothing in the background
-unless navigating. Between the fixes and the map sits a small pipeline of
+provider (no Play Services fused location, never the network provider on its
+own). The
+rate follows the situation: 1 s navigating, 2 s on foot, 5 s browsing
+(10 s in battery saver), nothing in the background unless navigating or
+recording. Browsing keeps ONE GPS request (and one passive listener) for the
+whole time it wants the position (`location/BrowseRequest`: started when
+browsing starts, kept as it is when the position turns old or current or a
+passive, cached or network fix is shown, its interval changed in place by
+registering the same listener again, which the platform replaces in one step;
+`GpsLocationProvider.browseUpdates`). The request has no distance filter: the
+browse stream skips fixes within 5 m of the last itself while a current GPS
+fix is shown (`location/SameSpot`), and such a fix only renews the position's
+age. Only a real start of browsing resets the positioner and reads the
+last-known cache. Orbit's GPS requests and the last fix are counted in memory
+(`location/GpsRequests`) for the No GPS bar's status line and the emulator test. While browsing, the app also listens to the passive
+provider: fixes other apps or the system obtained anyway (a maps app's fix
+indoors) reach the map without Orbit starting a scan, waking a radio or
+sending anything; such a fix, like the last-known cache, never replaces a
+newer or current GPS fix (`location/PositionAge.prefer`). A position with no
+fix for a minute is drawn as an old one, a grey dot without direction
+(`location/StaleWatch`, one check scheduled when it would turn old, no
+ticking timer); while it is old every GPS fix goes on to the positioning,
+so the first one comes through even where the phone was, without the request
+changing.
+The one exception is the phone's network location while the browse map has
+no GPS fix (`location/NetworkAuto`, pure; `location/NetworkAutoWatch` keeps
+its state). Once the GPS has searched 20 s on the map without a current fix
+(an old position or none; at once on **Show my position**), a slim bar beside
+the locate button (`ui/NoGpsBar`) says **No GPS yet** and the position's age,
+and offers **Once** and **Always**. Once makes one request to the platform's
+network provider (`location/NetworkAsk` → `location/NetworkLocation`:
+`getCurrentLocation`, or one listener removed after its first fix below
+Android 11; 15 s at most); the GPS stream keeps running. Always turns on the
+setting `networkWhenNoGps` (Settings › Privacy, off by default) and asks once
+now; while it is on, Orbit asks by itself when the map enters that state and
+then at most once every 60 s while it lasts: one delay scheduled at a time,
+none while a current GPS fix is shown, and only while Orbit is on screen on
+the browse map (not navigating, not in a free drive), never in Private mode;
+leaving the map or turning Private mode on also cancels a request under way.
+Orbit itself sends nothing, but on many phones the network location service
+looks the Wi-Fi and cell towers up online, which the bar's (i) and the
+setting say. The answer goes through the same rule as any fix the phone
+already had (`location/NetworkFix.outcome` over `PositionAge.prefer`: never
+over a GPS fix less than a minute old, always over an old one), restarts the
+browse positioner there (so the deadband never holds it at the old spot), and
+is drawn as the live dot with an accuracy circle (`orbit-puck-accuracy`, a
+circle layer on the puck source whose radius doubles per zoom level, for any
+browse position 30 m rough or rougher), while the bar becomes a quiet label
+("Rough position ±150 m · network", "GPS still searching"). The bar's (i), and
+a tap on that label, show what the GPS is doing (`location/GpsStatusLine`): how
+long Orbit's request has searched since it started or since the last fix, when
+a GPS fix last reached Orbit (or none since it opened), satellites seen and used
+and the strongest signal from `GnssStatus` (`location/SatelliteFeed`, listened
+to only while that line is on screen), or that the phone's location is off. A tap moves the
+map there; a position asked for by itself does only for the first one of a
+stretch without GPS and only when the map was not dragged since
+(`NetworkAuto.focuses`). It turns grey a minute later like any fix; the first
+GPS fix replaces it and hides the bar. Other offline map apps fall back to the
+network location by themselves indoors; Orbit asks first.
+Between the fixes and the map sits a small pipeline of
 plain Kotlin classes (`location/fusion/`, one `Positioner` per stream,
 browsing and navigating), unit-tested with synthetic fix sequences:
 

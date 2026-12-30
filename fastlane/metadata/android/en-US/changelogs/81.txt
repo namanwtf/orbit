@@ -1,0 +1,1 @@
+Added: a red Emergency button on the drive screen opens the emergency card (call, share your location, nearest hospital, police and fuel) without ending the trip; "Go" makes it the new destination. Changed: "+N" on the on-the-way card opens all suggestions in their own panel; tap one to add it as a stop.

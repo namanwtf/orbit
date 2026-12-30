@@ -224,35 +224,58 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
 - **Raised flyover decks** (`map/Buildings.DECK`, style layer
   `flyover-deck`): where the region pack has them (the `flyover_deck` tile
   layer, packs built since `infra/scripts/flyover_decks.py`; infra/README.md,
-  "Flyover decks"), each raised road bridge stands up as a slab: top at its
-  OSM `layer` × 5.5 m, 1.5 m thick, stepping down over its last 60 m where it
-  lands on the road, in the bridge casing's colour, its sides shaded by the
-  style's light. From zoom 15, rising from flat at 15 to full height at 16
-  like the buildings. MapLibre draws lines on the ground plane only, so the
-  road's own lines (casing, colour, names) cannot be lifted: the slab is drawn
-  after the bridges' ground lines, so where it stands in front of them it
-  covers them (and the ground route under the flyover), and everything after
-  it (the see-through route, the route's own bridges, every label, the puck)
-  is drawn over it. A route riding the flyover is therefore drawn over the
-  deck, but on the ground plane: in the tilted view it sits a little toward
-  the camera from the deck's top (about 4 px at zoom 16 and 50° tilt, 8 px
-  at 17, 16 px at 18 for a 5.5 m deck), on a route line about 15 px wide at
-  16. The decks are an extrusion, so they go with the 3D buildings: the
-  "3D map" switch while browsing, the "3D buildings" setting while
-  navigating, never in battery saver (a visibility flip on one more layer,
-  no reload); only the primary source's full layer set draws them. A static
-  layer: no transition and nothing that changes once the camera is still,
-  so an idle map draws no extra frame. Packs without the layer draw exactly
-  as before. Unit-tested on the JVM and in the web style tests; not yet seen
-  rendered (it needs a rebuilt pack).
+  "Flyover decks"), each raised road bridge stands up as a slab at a
+  believable height: its top 9 m up on a motorway, trunk or primary road and
+  7 m on a smaller one, 5.5 m more per OSM `layer` above 1 (Delhi's
+  Barapullah, level 2, at 14.5 m), 2.5 m thick, stepping down over its last
+  60 m where it lands on the road. From zoom 14 (one and a half times as
+  tall at 15, true height from 17, so it reads as raised even zoomed out),
+  a step lighter than the road by night and darker by day so its sides
+  catch the light, and 0.85 opaque so the route passing under it shows
+  through. Under it a soft shadow on the ground (`flyover-deck-shadow`, a
+  fill offset a little down and right on the screen like the buildings'
+  light) and, in packs built with pillars (`flyover_pillar`, version 2 of
+  the deck layer), posts every 30 m under bridges of 100 m or more
+  (`flyover-pillar`, from zoom 15). The heights come from one formula
+  (`style.ts`), mirrored for the app in `map/DeckHeight` and tested
+  against the exported styles. MapLibre draws lines on the ground plane
+  only, so the road's own lines cannot be lifted: the slab is drawn after
+  the bridges' ground lines and covers them. A route riding the flyover is
+  drawn on the deck as a ribbon of its own (`map/RouteRibbon`, below) and
+  the car rides up with it. The decks, their shadow and pillars are
+  extrusions or go with them, so they follow the 3D buildings: the "3D
+  map" switch while browsing, the "3D buildings" setting while navigating,
+  never in battery saver (a visibility flip, no reload); only the primary
+  source's full layer set draws them. Static layers: nothing changes once
+  the camera is still, so an idle map draws no extra frame. Packs without
+  the layer draw as before; packs without pillars draw the decks and
+  shadow. Unit-tested on the JVM and in the web style tests; seen on the CI
+  emulator (`map3dDecksAndCity`).
+- **The route on the deck** (`map/RouteRibbon`, layer `orbit-route-ribbon`):
+  while navigating with the 3D buildings, each bridge of the route that is
+  30 m or longer is matched, once, against the deck polygons in the tiles
+  loaded then (`querySourceFeatures` on the deck layer's source, when the
+  car is within 1.2 km, retried every 150 m up to 6 times), and where the
+  route runs on a deck it is drawn there as a thin extrusion in the
+  route's colour, its top 0.6 m above the deck's, the deck's height taken
+  from the same formula. The flat raised route under it fades from zoom
+  14.5 to 15.5 to a third, so the two never read as a double line; it is
+  still drawn, and at full strength where no deck was found. The follow
+  camera's focus moves up by the deck's height on the screen while the car
+  is on a deck (one more term in the padding the follow move already sets,
+  eased across the ramps, capped at 15 % of the view), so the car sits on
+  the deck top. No per-frame work: the lookup runs at most once per fix
+  while a bridge is due, the ribbon's source is set once per bridge found.
+  Off with the 3D buildings and in battery saver, like the decks.
 - **Route over and under flyovers** (`map/RouteLevels`, `OrbitStyle`
   runtime layers): the route is drawn on three levels, so the tilted drive
   map shows what passes over what. Where the route passes under a flyover it
   does not take, the bridge's deck and shadow are drawn over it; where it
   rides a flyover it is drawn over every deck, with a soft blurred shadow of
   its own (switched with the bridge shadow, off in battery saver); in a
-  tunnel (an underpass tagged as one) it is a dashed, see-through line under
-  the roads that cross over it. The split comes from the same on-device
+  tunnel (an underpass tagged as one) it is one continuous line, dimmed to
+  0.55, under the roads that cross over it (it was dashed, which on the tilted
+  map read as a zebra crossing). The split comes from the same on-device
   `trace_attributes` call that already reads the lane counts (two more edge
   attributes, `edge.bridge` and `edge.tunnel`: no extra request, no pack
   rebuild), once per route and reroute; it is used only when the trace's
@@ -329,8 +352,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   for points inside the region's box: driving side and inferred speed limits
   per route step, and the speed-sign style (before the mobile network, SIM and
   device locale).
-- **Location without Play Services**: `LocationManager` GPS provider only (never the
-  network provider). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
+- **Location without Play Services**: `LocationManager` GPS provider only (the
+  network provider only on the user's tap, below). 1 s fixes while navigating (2 s on foot), 5 s while browsing (10 s in
   battery saver), nothing while the app is in the background and not navigating.
   Between the fixes and the map: stationary deadband, heading arbiter, route
   snapping and tunnel dead reckoning (see [Positioning](#positioning)).
@@ -440,7 +463,18 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     (`a=pfctrsh;fuel=…;ev=…`, see `infra/README.md`); packs built before
     that show the card and sheet without amenity icons until they are
     rebuilt. No crowding level: there is no open data for it;
-  - parking near the destination on the final approach;
+  - parking near the destination on the final approach, as one more suggestion
+    on the way (`ui/OnTheWay`, unit-tested): within 1 km of the destination the
+    nearest car park takes the highway card's place bottom-left (the "P" sign,
+    its name, its distance to the destination), and "+N" opens every
+    suggestion, the other car parks (with their tags) and the highway's places,
+    in a panel of its own over the map like the highway ahead's sheet (its
+    sign and heading with Close, the charger note and the highway ahead as
+    rows; Close, Continue, a tap beside it or Back folds it). The callout
+    itself stays the small card. Every suggestion, a car park too, taps into
+    the same add-as-stop choice. Squeezed beside the car's ring, every kind keeps
+    its name on its own line (two at most) and its distance on one line with
+    its unit, drawn smaller rather than broken (`CalloutFit`);
   - junction view near complex junctions (forks, ramps, roundabouts, sharp turns,
     turns in quick succession), heading-up, within 400 m: for forks and exits
     guidance-core's schematic (the route through the junction highlighted, the
@@ -472,8 +506,8 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
     per-frame work); Settings › Navigation › **Line to destination**, on by default;
   - Back, in this order (`ui/BackPolicy`, unit-tested): a page (Settings, Offline
     regions) closes; on the arrival screen Back is Done; while "End navigation?"
-    shows, Back keeps going; a panel you opened closes (the satellite panel, then
-    the overview), but a panel that opened by itself or is not on screen never takes
+    shows, Back keeps going; a panel you opened closes (the open suggestion list
+    bottom-left, the satellite panel, then the overview), but a panel that opened by itself or is not on screen never takes
     the Back; otherwise Back asks "End navigation?". Ending keeps the destination so
     Directions can be asked again from where you are;
   - arrival screen with distance driven, trip time and average speed, and parking
@@ -692,6 +726,32 @@ the old id as its `parent`. The old region's files stay published. Code in
     used even if its box were larger; the old region routes trips no single
     part covers (one across two provinces).
 
+**A region cut to its box inside an extract's box.** A state's or country's
+extract is cut to its border, but its box (all the app tests, per position
+fix) also covers its neighbours: Haryana's box holds Noida and East Delhi,
+where its map, places, road features and timetables have nothing. Where a
+region cut to its box (`RegionPack.fillsBox`: Delhi NCR, Amsterdam) holds the
+position, or the place opened from a link, and the active region is such an
+extract, the region cut to its box becomes active
+(`Supersession.switchActive`), as the map already draws it in full there
+(`MapStacking.atCentre`). So in Noida the category chips, the car screen's
+search, the towns in the downloader search, the first place in offline search
+(every region's index is asked, the active one first), speed limits, cameras
+and the other road features (also along a route), free drive and transit use
+Delhi NCR. Outside its box (Panipat)
+the state becomes active again. Box tests only, nothing read per fix: a
+region cut to its box takes over only once the position is 300 m inside its
+box (`ENTER_BOX_CUT_M`), so a position wandering along the edge does not
+switch to and fro and reload the road features each time. A region the user
+made active with **Show on map** in Offline regions stays while its box holds
+the position, as before (in memory only: after a restart the rule applies).
+Routing does not use the active region: it picks the regions by the trip's
+points (`RoutingRegions.candidates`, then `CrossRegionRouter` across regions).
+On a cold start a link's place, or the first fix, can arrive before the
+regions on disk are first read: the newest such position is kept and its
+region becomes active as soon as they are read (`packs/FirstRead`), not at
+the next fix.
+
 ### Download helpers
 
 Three Organic Maps / OsmAnd-style shortcuts to the right region, all worked
@@ -788,8 +848,10 @@ just that one):
      downloaded neighbours counts as inside: `Box.covers` checks the union);
   3. every **downloaded region** whose box intersects the view, each its own
      source (`omt-region-<id>-<file hash>`, so an updated file is a new
-     source), the region holding the centre on top (the active region first,
-     else the smallest). Where the online map is the primary source (centre
+     source), the region holding the centre on top (a region cut to its box
+     first, since its map has data everywhere in it; then the active region,
+     else the smallest: a state's extract is not cut to its box, and Haryana's
+     box holds Noida, where its map has nothing to draw). Where the online map is the primary source (centre
      outside every region, or zoomed out) regions are left out: it draws the
      same data.
 
@@ -827,21 +889,22 @@ just that one):
 
   | View | Layers |
   | --- | --- |
-  | Before (one source) | 78 |
-  | Inside a region | 76 (82 with the world base) |
-  | Online map, outside regions, with the world base | 84 |
-  | Region edge + online map + world base | 104 |
-  | Border of two downloaded regions + world base | 104 |
-  | Busiest possible view (full + two light sets + world base) | 126 |
-  | A full set per source, for comparison | 133 for two sources |
+  | Before (one source) | 82 |
+  | Inside a region | 80 (86 with the world base) |
+  | Online map, outside regions, with the world base | 88 |
+  | Region edge + online map + world base | 108 |
+  | Border of two downloaded regions + world base | 108 |
+  | Busiest possible view (full + two light sets + world base) | 130 |
+  | A full set per source, for comparison | 140 for two sources |
 
   (The full set has both building layers, one of them hidden, the flyover
-  decks and the bridge shadow, and the four country-border layers, of which
+  decks with their shadow and pillars and the bridge shadow, and the four country-border layers, of which
   one view shows one or two; a hidden layer is not laid out or drawn. Inside
   a region its own set leaves out the two border layers only the world base
-  draws. Of the 78, 23 are the
+  draws. Of the 82, 24 are the
   runtime layers: the route on its three levels and its see-through copy,
-  the alternatives, the destination and the puck; a level with no part of
+  the alternatives, the destination, the boxes the map's names keep off
+  while driving (`map/LabelKeepOut.kt`) and the puck; a level with no part of
   the route on it draws nothing.)
 
 - **No reload on a source change** (`MapController`, `map/StylePlan.kt`):
@@ -1281,6 +1344,22 @@ after each reroute), never per frame, and feeds the HUD model (`nav/HudState`):
   route data only has the route's own geometry, so the branch not taken is
   placed where such junctions usually have it (`branchesInferred = true`,
   drawn fainter than mapped roads).
+- **Emergency during a trip.** The drive screen's round map buttons start
+  with a red Emergency button, there for the whole trip (driving, walking,
+  cycling, and in free drive) in the day and night themes, never in the
+  mini-map window. It opens the same emergency card as Emergency in the map's
+  More menu, over the drive, which goes on underneath: call the local
+  emergency number (the phone app opens with it dialled), send the last
+  measured position by SMS (never a simulated drive's), and the nearest
+  hospital, police station and fuel station from the offline map. "Go" during
+  a trip makes that place the destination at once, on a new route from where
+  you are, without the stops still ahead; if no route is found the trip goes
+  on as it was and says so. In free drive, "Go" ends the free drive and shows
+  the route to start. Close or Back returns to the drive. No new location
+  requests and no network (`ui/DriveEmergency`, `trip/EmergencyGo`). When the
+  room between the turn card and the trip bar is short (a small phone,
+  landscape, a junction picture), the buttons wrap into a second column
+  beside the first, never over the car's ring (`HudLayout.buttonsRoom`).
 
 ### Lane view
 
@@ -1465,7 +1544,37 @@ installer store it there later. Without timetables the sheet says
 
 ## Positioning
 
-GPS only (`LocationManager`, no Play Services fused provider), with a small
+GPS only (`LocationManager`, no Play Services fused provider; while browsing
+it also listens, at no cost, to fixes other apps obtained, and greys the dot
+when the position is a minute old or more: see docs/architecture.md,
+Positioning). Browsing keeps one GPS request for as long as the map wants the position: it is
+never dropped and asked for again when the dot turns grey or current, or when a passive, cached or
+network position is shown, so the GPS keeps searching without a restart (`location/BrowseRequest`);
+battery saver changes its interval in place. Fixes within 5 m of the last are skipped in the app
+while a current GPS fix is shown (`location/SameSpot`), not by a distance filter on the request.
+While the browse map has no GPS fix (an old position or none, once the GPS has
+searched 20 s on the map; at once when you tap Show my position), a slim bar beside Show my position says
+**No GPS yet** with the old position's age (`ui/NoGpsBar`, `location/NetworkAuto`), and offers
+**Once** and **Always**. Once is one request to the phone's network location
+(`location/NetworkLocation`, `getCurrentLocation` on Android 11+, one listener removed after the
+first fix below), 15 s at most. Always turns on Settings › Privacy › **Use Wi-Fi & mobile network
+when there is no GPS** (off by default) and asks once now; from then on Orbit asks by itself once
+when the map loses its GPS fix and then at most once a minute while that lasts
+(`location/NetworkAutoWatch`: one scheduled check, no polling), only in the foreground on the browse
+map, never while navigating or in a free drive, never in Private mode (turning it on stops it at
+once), and it stops with the first GPS fix. Orbit sends nothing; on many phones that service looks
+the Wi-Fi and cell towers up online, as the bar's (i) and the setting say. The rough position is the
+live dot with a circle as wide as its accuracy (`map/MapPuck.ring`, ≥ 30 m, the
+`orbit-puck-accuracy` layer), and the bar becomes a quiet label: "Rough position ±150 m · network",
+"GPS still searching". It replaces an old position but never a GPS fix less than a minute old
+(`location/NetworkFix.outcome`), the positioner starts afresh there, and the first GPS fix replaces
+it. A tap moves the map there; a position Orbit asks for by itself only the first time in a stretch
+without GPS, and only when the map was not moved since. × hides the bar until the next old position.
+Without a network location (some phones have none) the bar is not shown and the old position is said
+as before; switched off, Once says so. The (i), and a tap on the rough-position label, show a GPS
+status line to screenshot: "GPS: searching 3 min · no GPS fix since Orbit opened · 9 satellites
+seen, 0 used · strongest 22 dB-Hz" (`location/GpsStatusLine`; the satellite status is listened to
+only while the line is on screen, with no GPS request of its own), or "switched off on the phone". With a small
 pipeline between the fixes and the map in `location/fusion/` (plain Kotlin,
 unit-tested with synthetic fix sequences: red-light jitter, tunnel, U-turn,
 low-accuracy urban fixes, a road driven twice):
@@ -1677,7 +1786,8 @@ Screen-reader first, details and the TalkBack test script in
   only redraws itself (no recomposition per frame).
 - Keep-screen-on only while guiding, not on the arrival card (the phone's own
   timeout applies there). GPS stops when the app is not visible
-  unless you are navigating; browsing uses a 5 m distance filter.
+  unless you are navigating or recording; browsing keeps one GPS request and skips fixes within
+  5 m of the last in the app (`location/SameSpot`).
 - Standing still (a red light, a queue), the stationary deadband holds the car:
   no camera move and no map redraw per fix. No extra sensors run while
   navigating normally; the rotation-vector sensor runs only off the route at

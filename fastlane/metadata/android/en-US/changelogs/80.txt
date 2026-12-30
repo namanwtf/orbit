@@ -1,0 +1,1 @@
+Fixed: the GPS keeps searching instead of starting over each time the position turns old or a rough position comes in, so after a long journey it can find you. Added: the No GPS bar's (i) or a tap on "Rough position" shows the GPS search time and satellites seen and used.

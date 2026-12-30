@@ -14,6 +14,8 @@ object DestinationChange {
         drivenM = previous.drivenM,
         progressBeforeM = org.orbitmaps.app.nav.TripProgress.carried(previous.progressBeforeM, previous.route?.length ?: 0.0, previous.hud?.remainingM),
         tripTimeS = previous.tripTimeS,
+        // Same trip, same pace so far: keep the eased ETA correction (nav/EtaCorrection).
+        etaFactor = previous.etaFactor,
         sound = previous.sound,
     )
 

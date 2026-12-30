@@ -30,4 +30,13 @@ class StreamSeedTest {
         // From before a reboot (the elapsed clock restarted): newer than now.
         assertFalse(GpsLocationProvider.seedIsFresh(now + 5 * s, now))
     }
+
+    @Test
+    fun thePassiveListenerPassesOnOtherAppsFixesNotTheGpsOwn() {
+        // The GPS stream already delivers the GPS's fixes; the passive listener adds what others obtained.
+        assertFalse(GpsLocationProvider.passiveWanted("gps"))
+        assertTrue(GpsLocationProvider.passiveWanted("fused"))
+        assertTrue(GpsLocationProvider.passiveWanted("network"))
+        assertTrue(GpsLocationProvider.passiveWanted(null))
+    }
 }

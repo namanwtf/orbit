@@ -38,7 +38,7 @@ class LaneLayersTest {
         // The signboard above the labels, under the destination and the puck.
         assertTrue(ids.indexOf(LaneLayers.SIGN) > ids.indexOf("place-major"))
         assertTrue(ids.indexOf(LaneLayers.SIGN) < ids.indexOf(OrbitStyle.PUCK))
-        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER), ids.takeLast(2))
+        assertEquals(listOf(OrbitStyle.PUCK, OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER), ids.takeLast(3))
         assertEquals("geojson", c.sources.getValue(LaneLayers.SOURCE).getString("type"))
         // Only from zoom 16 (the tilted navigation camera near maneuvers).
         val lane = c.layers.filter { it.optString("source") == LaneLayers.SOURCE }

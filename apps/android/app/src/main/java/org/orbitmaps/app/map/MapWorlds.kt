@@ -290,6 +290,8 @@ object MapWorlds {
             wood = 0x4FA34A, sand = 0xE8C170, waterLine = 0x3366CC, buildingOutline = 0x10141F, building3d = 0xC23B3B,
             trunk = 0xF08A3C, secondary = 0xE8C170, service = 0xFFFFFF, path = 0xC77B48, rail = 0x5F6F8F, boundary = 0x9A6640,
             country = 0xC23B3B, waterLabel = 0x3366CC, poi = 0x10141F, shadow = 0x10141F,
+            building3dLow = 0xC23B3B, building3dTall = 0xC23B3B,
+            deckHighway = 0xF08A3C, deckMajor = 0xE8C170, deckPillar = 0x8A8F99, deckShadow = 0x8A8F99,
         ),
         world = MapWorld(
             patterns = listOf(PIXEL_GROUND, PIXEL_GRASS, PIXEL_TREES, PIXEL_WATER, PIXEL_SAND),

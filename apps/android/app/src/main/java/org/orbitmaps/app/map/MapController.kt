@@ -9,6 +9,9 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -22,6 +25,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -36,8 +40,10 @@ import org.maplibre.geojson.Polygon
 import org.orbitmaps.app.Place
 import org.orbitmaps.app.features.RouteFeature
 import org.orbitmaps.app.geo.LngLat
+import org.orbitmaps.app.geo.haversine
 import org.orbitmaps.app.lanes.LaneGeoJson
 import org.orbitmaps.app.nav.CameraPose
+import org.orbitmaps.app.nav.CarPuckLook
 import org.orbitmaps.app.nav.PoseSmoother
 import org.orbitmaps.app.nav.RouteInfo
 import java.util.Locale
@@ -164,6 +170,31 @@ class MapController(
 
     /** The car's progress at the last fix ([trailFix]), NaN before one. */
     private var trailFixAlong = Double.NaN
+
+    /** The on-map puck car's layer is dimmed now because it is under an overhead deck ([updateCarFade], map/CarUnderDeck). */
+    private var carFaded = false
+
+    /**
+     * The visible car is under an overhead deck it is not driving on, so its marker should read as
+     * beneath the bridge. While the follow camera tracks, the car is a Compose overlay drawn over the
+     * 3D map (ui/MainScreen), not the map-puck layer, so it can never be occluded by a deck: the
+     * overlay observes this and dims itself ([setFollowCar], map/CarUnderDeck). False with the 3D
+     * buildings off or off every overhead deck.
+     */
+    private val _carUnderDeck = MutableStateFlow(false)
+    val carUnderDeck: StateFlow<Boolean> = _carUnderDeck.asStateFlow()
+
+    /**
+     * Where the under-deck scan last ran, so it reruns only once the car has moved ([CAR_FADE_RESCAN_M]);
+     * null before any. One gate shared by the map-puck fade ([updateCarFade]) and the follow-car overlay
+     * ([setFollowCar]): in any one fix only the path that owns the visible car carries a position, so the
+     * gate is advanced by that path alone and the other leaves it be (docs/battery.md).
+     */
+    private var carFadeScanAt: LngLat? = null
+
+    /** The driven route's bridges and the ribbon found on their decks (map/RouteRibbon), and its line's distances. */
+    private var ribbon = RouteRibbon.Tracker(emptyList())
+    private var trailCum = DoubleArray(0)
 
     /** The gliding follow camera draws the car along the line ([trailFrame]): fixes do not move the split. */
     private var trailGlides = false
@@ -309,6 +340,9 @@ class MapController(
         map.addOnCameraMoveListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            // The on-map car reads as a 3D vehicle or lies flat by the camera (map/CarPuckLook); only
+            // rewritten when the look bucket changes, not per frame.
+            refreshCarLook()
             // Not per frame: at most every RESTACK_MS, and a change only when the decision changed.
             val now = SystemClock.uptimeMillis()
             if (cameraKnown && now - lastRestack >= RESTACK_MS) {
@@ -319,6 +353,7 @@ class MapController(
         map.addOnCameraIdleListener {
             val c = map.cameraPosition
             onCameraChanged?.invoke(c.bearing, c.tilt, c.zoom)
+            refreshCarLook()
             // Every frame of the gliding follow camera ends in an idle: the work runs at most once
             // every FOLLOW_IDLE_MS meanwhile, and once more after the last frame.
             val now = SystemClock.uptimeMillis()
@@ -636,7 +671,18 @@ class MapController(
         val builder = Style.Builder().fromJson(composed.json)
             .withImage(OrbitStyle.PUCK_ARROW, puckArrow(context))
             .withImage(OrbitStyle.PUCK_DOT, puckDot(context))
+            .withImage(OrbitStyle.PUCK_DOT_STALE, puckDotStale(context))
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
+        // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
+        for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
+        // The 3D chase-car sprites for the map puck's chase layer (map/OrbitStyle PUCK_CAR_CHASE_LAYER,
+        // nav/CarPuckLook): the pitch×relative-yaw grid, so the car's facing is baked into the chosen
+        // frame and it reads as a real vehicle at every map rotation. Pre-rendered, scaled to the puck
+        // size; all are registered up front so the chosen frame is always present as the camera turns.
+        for (p in org.orbitmaps.app.nav.CarSprite.chasePitches()) for (y in org.orbitmaps.app.nav.CarSprite.yaws()) {
+            val sprite = org.orbitmaps.app.nav.CarSprite.chaseSprite(p, y)
+            builder.withImage(OrbitStyle.carSpriteImage(sprite), puckCarSprite(context, sprite))
+        }
         LaneLayers.addTo(builder, context)
         // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
         PatternBitmaps.addTo(builder, context, look)
@@ -653,6 +699,8 @@ class MapController(
             if (styleKey != key) return@setStyle
             style = loaded
             applied = composed
+            // The signboards' stretchable panels (map/LaneLayers.install): the builder would drop their stretch zones.
+            runCatching { LaneLayers.install(loaded, context) }.onFailure { Log.w(TAG, "Signboard panels not added", it) }
             // Chevrons, driven part, line to the destination, pin (map/RouteExtras); their data follows below.
             runCatching { RouteExtras.install(loaded, loadTheme, context) }.onFailure { Log.w(TAG, "Route extras not added", it) }
             // The turn arrow at the next maneuver (map/TurnArrowLayers), over the chevrons on each level.
@@ -682,6 +730,7 @@ class MapController(
             trailPlan.restyled()
             applyTrail(loaded)
             applyGradient(loaded)
+            applyCarFade(loaded)
             // The camera may have crossed into another region while it loaded.
             if (wanted != composed.stack) reconcile()
             onStyleLoaded?.invoke(loadTheme)
@@ -726,6 +775,7 @@ class MapController(
         applyTrail(s)
         // A layer the plan re-created starts without it.
         applyGradient(s)
+        applyCarFade(s)
     }
 
     private fun apply(s: Style, plan: StylePlan): Boolean {
@@ -824,6 +874,10 @@ class MapController(
         if (on == buildings3d) return
         buildings3d = on
         submit(MapGate.BUILDINGS, { if (on) "3d" else "flat" }) { style?.let(::applyBuildings) }
+        // Off: no decks drawn, so the car never reads as beneath one — clear any fade and the overlay
+        // state, and rescan from the next fix. On: re-decide the map-puck car now; the follow overlay
+        // follows from the next fix's setFollowCar.
+        if (!on) { carFadeScanAt = null; setCarFaded(false); setCarUnderDeck(false) } else lastPuck?.let(::updateCarFade)
     }
 
     /**
@@ -893,6 +947,10 @@ class MapController(
         trailFixAlong = Double.NaN
         trailGlides = false
         put(RouteExtras.TRAVELLED, route?.trailGeoJson ?: EMPTY)
+        ribbon = RouteRibbon.Tracker(route?.levels ?: emptyList())
+        trailCum = route?.cum ?: DoubleArray(0)
+        put(RouteRibbon.SOURCE, EMPTY)
+        submit(MapGate.RIBBON, { "${ribbon.bridges.size} bridges" }) { style?.let(::applyRibbon) }
         submit(MapGate.ROUTE_AHEAD, { "${t.cells.size} cells" }) { style?.let(::applyTrail) }
     }
 
@@ -901,6 +959,87 @@ class MapController(
         if (line == null || line !== trailLine) return
         trailFixAlong = travelled
         if (!trailGlides) trailMoved(travelled)
+        ribbonAhead(line, travelled)
+    }
+
+    /**
+     * The bridges ahead due a lookup (map/RouteRibbon.Tracker: near, not found yet): their decks
+     * read from the tiles loaded now, matched along the route, and the ribbon sent when one is
+     * found. With the 3D buildings only; at most once per fix while a bridge is due, else nothing.
+     */
+    private fun ribbonAhead(line: List<LngLat>, along: Double) {
+        if (!buildings3d) return
+        val due = ribbon.due(along)
+        if (due.isEmpty()) return
+        val s = style ?: return
+        val decks = runCatching { deckOutlines(s) }.onFailure { Log.w(TAG, "Deck lookup failed", it) }.getOrNull() ?: return
+        var changed = false
+        for (i in due) {
+            val r = ribbon.bridges[i]
+            if (ribbon.found(i, along, RouteRibbon.match(line, trailCum, r.start, r.end, decks))) changed = true
+        }
+        MapTrace.record("ribbon") { "${due.size} bridges looked up, ${decks.size} decks, ${ribbon.all.size} pieces" }
+        if (!changed) return
+        put(RouteRibbon.SOURCE, RouteRibbon.geoJson(line, trailCum, ribbon.all))
+        submit(MapGate.RIBBON, { "${ribbon.ids.size} bridges" }) { style?.let(::applyRibbon) }
+    }
+
+    /** The flyover decks in the tiles loaded now (the deck layer's source, its flyover_deck features). */
+    private fun deckOutlines(s: Style): List<RouteRibbon.Deck> {
+        val layer = s.getLayerAs<FillExtrusionLayer>(Buildings.DECK) ?: return emptyList()
+        val source = s.getSourceAs<VectorSource>(layer.sourceId) ?: return emptyList()
+        // The deck layer draws only from the primary source; read its ramp share at that pack's scale,
+        // the same scale the layer is drawn at ([DeckHeight.applyRampUnits]), so the ribbon and the
+        // follow car sit on the deck's top. An older pack that declares none reads at V4_RAMP_UNITS.
+        val scale = DeckHeight.rampUnits(applied?.stack?.primary?.deckRampUnits)
+        val out = ArrayList<RouteRibbon.Deck>()
+        for (f in source.querySourceFeatures(arrayOf(layer.sourceLayer), null)) {
+            val cls = if (f.hasProperty("class")) runCatching { f.getStringProperty("class") }.getOrNull() else null
+            val level = if (f.hasProperty("level")) runCatching { f.getNumberProperty("level").toInt() }.getOrDefault(1) else 1
+            val ramp = if (f.hasProperty("ramp")) runCatching { f.getNumberProperty("ramp").toInt() }.getOrDefault(scale) else scale
+            val top = DeckHeight.topM(cls, level, ramp, scale)
+            val key = "$cls/$level"
+            val polygons = when (val g = f.geometry()) {
+                is Polygon -> listOf(g.coordinates())
+                is MultiPolygon -> g.coordinates()
+                else -> emptyList()
+            }
+            for (rings in polygons) {
+                val flat = rings.map { r -> DoubleArray(r.size * 2) { k -> if (k % 2 == 0) r[k / 2].longitude() else r[k / 2].latitude() } }
+                if (flat.isNotEmpty()) out.add(RouteRibbon.Deck(flat, top, key))
+            }
+        }
+        return out
+    }
+
+    /**
+     * The ribbon with the 3D buildings (shown, in the route's colour, and the flat raised route
+     * faint under it) or without them (hidden, the flat route as it was). At a style load, the
+     * 3D switch and a ribbon change; never per frame.
+     */
+    private fun applyRibbon(s: Style) {
+        val on = buildings3d && s.getLayer(Buildings.DECK) != null
+        s.getLayerAs<FillExtrusionLayer>(RouteRibbon.LAYER)?.let { l ->
+            val v = if (on) Property.VISIBLE else Property.NONE
+            if (l.visibility.value != v) l.setProperties(PropertyFactory.visibility(v))
+            val fill = ink()?.fill?.let(TrailGradient::opaque) ?: (RouteInk.DAY or 0xFF000000.toInt())
+            l.setProperties(PropertyFactory.fillExtrusionColor(fill))
+        }
+        val ids = if (on) ribbon.ids else emptyList()
+        for ((id, base, icon) in RouteRibbon.dimmed(theme == MapTheme.NIGHT)) {
+            val layer = s.getLayer(id) ?: continue
+            val e = if (ids.isEmpty()) Expression.literal(base.toFloat()) else Expression.Converter.convert(RouteRibbon.dimmedOpacity(base, ids))
+            layer.setProperties(if (icon) PropertyFactory.iconOpacity(e) else PropertyFactory.lineOpacity(e))
+        }
+    }
+
+    /** How far up the screen (px) the follow car rides on a flyover's deck at [pose] (map/RouteRibbon, [DeckHeight]); 0 off one or without 3D. */
+    private fun carLift(pose: CameraPose): Double {
+        if (!buildings3d || ribbon.all.isEmpty() || pose.along.isNaN()) return 0.0
+        val top = RouteRibbon.liftAt(ribbon.all, pose.along)
+        if (top <= 0) return 0.0
+        return DeckHeight.carLiftPx(top, pose.zoom, pose.pitch, pose.center.lat, density(context).toDouble())
+            .coerceAtMost(view.height * MAX_LIFT_SHARE)
     }
 
     /**
@@ -969,6 +1108,7 @@ class MapController(
                 layer.setProperties(PropertyFactory.visibility(visibility))
             }
         }
+        applyRibbon(s)
     }
 
     private fun put(source: String, geojson: String) {
@@ -1046,9 +1186,126 @@ class MapController(
 
     fun setDestination(p: LngLat?) = put(OrbitStyle.DESTINATION, if (p == null) EMPTY else pointFeature(p, null))
 
-    /** Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it. */
-    fun setPuck(puck: MapPuck?) =
-        put(OrbitStyle.PUCK, if (puck == null) EMPTY else pointFeature(puck.position, puck.bearing, if (puck.car) OrbitStyle.PUCK_KIND_CAR else null, estimated = puck.dimmed))
+    /** The map puck last set, and the look its car is drawn with now, so a camera turn can re-skin it ([refreshCarLook]). */
+    private var lastPuck: MapPuck? = null
+    private var lastPuckKeepOut: LabelKeepOut.At? = null
+    private var lastCarLook: CarPuckLook? = null
+
+    /**
+     * Position puck on the map (browsing, or navigating while the user looks around); [puck] null hides it.
+     * With [keepOut], the same source also holds the invisible boxes the map's names keep off while the
+     * drive camera follows (map/LabelKeepOut): one write per change, as before.
+     *
+     * A car puck is skinned for the live camera (nav/CarPuckLook): the standing 3D chase sprite when the
+     * map is tilted and the car points away from the camera, else the flat top-down car. [refreshCarLook]
+     * re-skins it as the camera turns or tilts, without the caller having to set the puck again.
+     */
+    fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) {
+        lastPuck = puck
+        lastPuckKeepOut = keepOut
+        lastCarLook = carLookFor(puck)
+        put(OrbitStyle.PUCK, puckGeoJson(puck, keepOut, lastCarLook))
+        updateCarFade(puck)
+    }
+
+    /**
+     * Dim the on-map puck car while it passes under a flyover deck it is not driving on, so the bridge
+     * reads as overhead (map/CarUnderDeck): the panned-away or browsing car, drawn as the map-puck layer.
+     * Only a car puck with the 3D buildings on; it shares the throttled scan with the follow-car overlay
+     * ([underDeckAt], [setFollowCar]). No car to show here leaves the shared gate alone (the follow path
+     * may own it this fix) and only clears this layer's fade.
+     */
+    private fun updateCarFade(puck: MapPuck?) {
+        if (style == null || puck == null || !puck.car || !buildings3d) {
+            setCarFaded(false)
+            return
+        }
+        underDeckAt(puck.position)?.let(::setCarFaded)
+    }
+
+    /**
+     * The following car's position each fix (ui/MainScreen), null while the map puck shows the car or the
+     * follow car is not drawn. While the follow camera tracks, the visible car is a Compose overlay over
+     * the 3D map, not the map-puck layer, so it can never be occluded by a deck: the overlay watches
+     * [carUnderDeck] and dims itself. Shares the one throttled scan with the map-puck fade ([underDeckAt]):
+     * never per frame, only once the car has moved [CAR_FADE_RESCAN_M] since the last scan (docs/battery.md).
+     * An explicit null (no follow car, or the 3D buildings off) clears the state; it leaves the shared gate
+     * untouched so the map-puck path keeps its movement throttle, and the UI combines this with the
+     * GPS-lost dim so the car stays dimmed under a bridge even if a fix drops.
+     */
+    fun setFollowCar(pos: LngLat?) {
+        if (pos == null || !buildings3d || style == null) {
+            setCarUnderDeck(false)
+            return
+        }
+        underDeckAt(pos)?.let(::setCarUnderDeck)
+    }
+
+    /**
+     * Whether the car at [pos] is under an overhead deck it is not driving on, or null when the scan is
+     * throttled (the car has not moved [CAR_FADE_RESCAN_M] since the last one) and the caller should keep
+     * its last decision. The one scan both the map-puck fade and the follow overlay share: the decks loaded
+     * now ([deckOutlines]), the car's own driving surface ([RouteRibbon.liftAt], 0 on the ground) and a
+     * point-in-polygon per deck above it ([CarUnderDeck.under]). Advances the shared gate only when it scans.
+     */
+    private fun underDeckAt(pos: LngLat): Boolean? {
+        val s = style ?: return null
+        carFadeScanAt?.let {
+            if (haversine(it, pos) < CAR_FADE_RESCAN_M) {
+                lastFadeDebug = "throttled moved=${haversine(it, pos).toInt()}m<${CAR_FADE_RESCAN_M.toInt()} faded=$carFaded under=${_carUnderDeck.value} at=${pos.lon},${pos.lat}"
+                return null
+            }
+        }
+        carFadeScanAt = pos
+        val decks = runCatching { deckOutlines(s) }.onFailure { Log.w(TAG, "Deck fade lookup failed", it) }.getOrNull().orEmpty()
+        // The car's own driving surface: the top of the deck it rides on (map/RouteRibbon.liftAt), 0 on the ground.
+        val surface = RouteRibbon.liftAt(ribbon.all, trailFixAlong)
+        val containing = decks.filter { it.contains(pos.lon, pos.lat) }
+        val under = CarUnderDeck.under(decks, pos.lon, pos.lat, surface)
+        lastFadeDebug = "scan decks=${decks.size} contain=${containing.size} maxTop=${"%.1f".format(containing.maxOfOrNull { it.topM } ?: 0.0)} surf=${"%.1f".format(surface)} under=$under at=${pos.lon},${pos.lat}"
+        return under
+    }
+
+    private fun setCarFaded(faded: Boolean) {
+        if (faded == carFaded) return
+        carFaded = faded
+        submit(MapGate.PUCK_FADE, { if (faded) "under deck" else "clear" }) { style?.let(::applyCarFade) }
+    }
+
+    /** The follow-car overlay's under-deck state (map/CarUnderDeck); also mirrored for the e2e ([lastUnderDeck]). */
+    private fun setCarUnderDeck(under: Boolean) {
+        lastUnderDeck = under
+        _carUnderDeck.value = under
+    }
+
+    /** The car layers' icon opacity for whether the car is under an overhead deck ([carFaded]); re-asserted on a style load. */
+    private fun applyCarFade(s: Style) {
+        val opacity = CarUnderDeck.opacity(carFaded)
+        for (id in listOf(OrbitStyle.PUCK_CAR_LAYER, OrbitStyle.PUCK_CAR_CHASE_LAYER)) {
+            s.getLayer(id)?.setProperties(PropertyFactory.iconOpacity(opacity))
+        }
+    }
+
+    /** The map-puck car's look for where the camera is now, or null when the puck is not a directional car. */
+    private fun carLookFor(puck: MapPuck?): CarPuckLook? {
+        if (puck == null || !puck.car) return null
+        val carBearing = puck.bearing ?: return null
+        val c = map.cameraPosition
+        return CarPuckLook.of(c.tilt, c.bearing, carBearing)
+    }
+
+    /**
+     * Re-skin the on-map car for the camera as it moves: the 3D chase sprite or the flat top-down car
+     * (nav/CarPuckLook). Cheap — the look is a couple of comparisons, and the source is only rewritten
+     * when the pitch bucket or the away/side state actually changes, never per frame (docs/battery.md).
+     */
+    private fun refreshCarLook() {
+        val puck = lastPuck ?: return
+        val look = carLookFor(puck) ?: return
+        if (look == lastCarLook) return
+        lastCarLook = look
+        put(OrbitStyle.PUCK, puckGeoJson(puck, lastPuckKeepOut, look))
+    }
 
     fun setFeatures(features: List<RouteFeature>) = put(
         OrbitStyle.FEATURES,
@@ -1120,7 +1377,9 @@ class MapController(
 
     private fun followPosition(pose: CameraPose, focalY: Float): CameraPosition {
         // The same whole-pixel row the car is drawn on (FollowFocus), so the target projects right under it.
-        val top = FollowFocus.paddingTop(focalY, view.height.coerceAtLeast(1))
+        // On a flyover's deck the car is drawn on the deck's top: the target, the road under it on the
+        // ground, goes down the screen by the deck's height there ([carLift]).
+        val top = FollowFocus.paddingTop(focalY, view.height.coerceAtLeast(1)) + 2 * carLift(pose)
         return CameraPosition.Builder()
             .target(LatLng(pose.center.lat, pose.center.lon))
             .bearing(pose.bearing)
@@ -1237,6 +1496,24 @@ class MapController(
     companion object {
         private const val TAG = "OrbitMap"
 
+        /** Test-only: the last under-deck scan ([underDeckAt]) decision (inputs + result), so an e2e can tell why the car did or didn't dim. */
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        @JvmStatic
+        var lastFadeDebug: String? = null
+
+        /** Test-only: the follow-car overlay's under-deck state now ([setCarUnderDeck]), the live signal an e2e asserts. */
+        @Volatile
+        @androidx.annotation.VisibleForTesting
+        @JvmStatic
+        var lastUnderDeck: Boolean = false
+
+        /** The car rides at most this share of the map's height up a deck (a very tall deck close up). */
+        private const val MAX_LIFT_SHARE = 0.15
+
+        /** The car must move at least this far (metres) before the under-deck fade scan runs again: none while it stands (docs/battery.md). */
+        private const val CAR_FADE_RESCAN_M = 4.0
+
         /** While the camera moves, the stack is re-decided at most this often. */
         const val RESTACK_MS = 1_500L
 
@@ -1270,6 +1547,25 @@ class MapController(
         private const val FRAME_ASK = "frame-ask"
 
         /**
+         * The position puck source's text ([setPuck]): the map puck's marker, if any, and the keep-out
+         * boxes, if any. [carLook] (nav/CarPuckLook) skins a car marker — the standing 3D chase sprite
+         * when [CarPuckLook.chase], else the flat top-down car; null for a non-car puck.
+         */
+        internal fun puckGeoJson(puck: MapPuck?, keepOut: LabelKeepOut.At?, carLook: CarPuckLook? = null): String {
+            val marker = puck?.let {
+                val chase = it.car && carLook?.chase == true
+                val carSprite = if (chase) carLook?.sprite?.let { s -> OrbitStyle.carSpriteImage(s) } else null
+                pointFeature(
+                    it.position, it.bearing, if (it.car) OrbitStyle.PUCK_KIND_CAR else null,
+                    estimated = it.dimmed, stale = it.stale, accuracyM = it.accuracyM,
+                    carChase = chase, carSprite = carSprite,
+                )
+            }
+            val boxes = LabelKeepOut.features(keepOut)
+            return if (boxes.isEmpty()) marker ?: EMPTY else collection(listOfNotNull(marker) + boxes)
+        }
+
+        /**
          * The recorded source data to send again after a style load: every
          * runtime source of a fresh style starts as an empty collection
          * ([OrbitStyle], [LaneLayers], [RouteExtras]), so an empty one is
@@ -1287,11 +1583,18 @@ class MapController(
 
         fun lineFeature(line: List<LngLat>): String = GeoJsonText.lineFeature(line)
 
-        fun pointFeature(p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false): String {
+        fun pointFeature(
+            p: LngLat, bearing: Double?, kind: String? = null, estimated: Boolean = false, stale: Boolean = false,
+            accuracyM: Double? = null, carChase: Boolean = false, carSprite: String? = null,
+        ): String {
             val props = buildList {
                 if (bearing != null) add(String.format(Locale.ROOT, "\"bearing\":%.1f", bearing))
                 if (kind != null) add("\"kind\":\"$kind\"")
                 if (estimated) add("\"${OrbitStyle.ESTIMATED}\":true")
+                if (stale) add("\"${OrbitStyle.STALE}\":true")
+                OrbitStyle.accuracyPxAtZoom0(accuracyM, p.lat)?.let { add(String.format(Locale.ROOT, "\"${OrbitStyle.ACCURACY_PX0}\":%.9g", it)) }
+                if (carChase) add("\"${OrbitStyle.PUCK_CAR_LOOK}\":\"${OrbitStyle.PUCK_CAR_LOOK_CHASE}\"")
+                if (carSprite != null) add("\"${OrbitStyle.PUCK_CAR_SPRITE}\":\"$carSprite\"")
             }.joinToString(",")
             return """{"type":"Feature","properties":{$props},"geometry":{"type":"Point","coordinates":${coord(p)}}}"""
         }
@@ -1337,18 +1640,30 @@ class MapController(
             return bmp
         }
 
+        /** The flat top-down car for the free-look drive puck: the top-down rear-3/4 frame ([puckCarSprite]). */
+        fun puckCar(context: Context): Bitmap = puckCarSprite(context, "car-p00")
+
         /**
-         * The top-down car for the free-look drive puck: the least-pitched frame of the
-         * follow car's sprite set, nose up = north before rotation, scaled to the map-puck
-         * size. Falls back to the arrow if the sprite is not bundled.
+         * A pre-rendered car sprite [name] (nav/CarSprite: a rear-3/4 "car-pXX" frame or a chase-grid
+         * "car-pXX-yYYY" frame), scaled to the map-puck size. The flat top-down car is the "car-p00"
+         * frame ([puckCar]); the chase layer (map/OrbitStyle) uses the pitch×relative-yaw grid frames.
+         * Falls back to the arrow if the sprite is not bundled.
          */
-        fun puckCar(context: Context): Bitmap {
+        fun puckCarSprite(context: Context, name: String): Bitmap {
             val sprite = runCatching {
-                context.assets.open("car/car-p00.png").use { android.graphics.BitmapFactory.decodeStream(it) }
+                context.assets.open("car/$name.png").use { android.graphics.BitmapFactory.decodeStream(it) }
             }.getOrNull() ?: return puckArrow(context)
             val size = (org.orbitmaps.app.nav.CarScale.MIN_DP * density(context)).toInt().coerceAtLeast(1)
             return Bitmap.createScaledBitmap(sprite, size, size, true)
         }
+
+        /**
+         * A keep-out box's image (map/LabelKeepOut): transparent, [wide] by [tall] units of
+         * [LabelKeepOut.UNIT_DP] dp (1 px per dp: MapLibre reads the bitmap's density as its pixel ratio).
+         */
+        fun keepOutImage(wide: Int, tall: Int): Bitmap =
+            Bitmap.createBitmap(wide * LabelKeepOut.UNIT_DP, tall * LabelKeepOut.UNIT_DP, Bitmap.Config.ARGB_8888)
+                .apply { density = android.util.DisplayMetrics.DENSITY_DEFAULT }
 
         fun puckDot(context: Context): Bitmap {
             val size = (26 * density(context)).toInt()
@@ -1360,5 +1675,27 @@ class MapController(
             c.drawCircle(r, r, r * 0.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3B82F6.toInt() })
             return bmp
         }
+
+        /**
+         * The browse dot while the position is old (location/PositionAge): the [puckDot] in grey, the
+         * same size, with a muted halo for its accuracy ring. A thin dark rim keeps the white ring apart
+         * from a light day map; the white ring keeps it apart from the night map.
+         */
+        fun puckDotStale(context: Context): Bitmap {
+            val size = (26 * density(context)).toInt()
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val r = size / 2f
+            c.drawCircle(r, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_HALO })
+            c.drawCircle(r, r, r * 0.62f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_RIM })
+            c.drawCircle(r, r, r * 0.55f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+            c.drawCircle(r, r, r * 0.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = STALE_CORE })
+            return bmp
+        }
+
+        /** The old-position dot's colours ([puckDotStale]): a slate grey core, a darker rim, a faint grey halo. */
+        const val STALE_CORE = 0xFF6B7280.toInt()
+        const val STALE_RIM = 0x994B5563.toInt()
+        const val STALE_HALO = 0x406B7280
     }
 }

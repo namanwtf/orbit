@@ -20,8 +20,34 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import org.orbitmaps.app.ui.theme.LocalOrbitColors
 
-/** The compass ring's side (dp): the e2e label check keeps a 170 dp square around the car clear for it (DriveLabels). */
-internal const val COMPASS_RING_DP = 150
+/**
+ * The compass ring's side (dp): sized to hug the car rather than sweep out past
+ * it (the car sprite is [org.orbitmaps.app.nav.CarScale.MIN_DP]–[org.orbitmaps.app.nav.CarScale.MAX_DP] dp),
+ * so its left and right edges no longer read as a band sticking out beside the
+ * car. The e2e label check keeps a square of [CompassRingMetrics.keepOutHalfDp]
+ * each way around the car clear for it (DriveLabels), and the map's own names
+ * keep off the same square (map/LabelKeepOut); both follow this constant, so the
+ * ring always fits inside the cleared square.
+ */
+internal const val COMPASS_RING_DP = 116
+
+/**
+ * The compass ring's geometry, kept apart (pure) for unit tests ([CompassRingMetricsTest])
+ * and shared with the label keep-out so the ring and the cleared square never drift apart.
+ */
+object CompassRingMetrics {
+    /** Space (dp) between the ring circle and the box edge, where the N/E/S/W letters sit. */
+    const val LABEL_INSET_DP = 12f
+
+    /** Clear space (dp) round the ring box, so the cleared square holds the whole ring with room to spare. */
+    const val KEEPOUT_MARGIN_DP = 10f
+
+    /** The ring circle's radius (dp) inside a [boxDp]-square: the box half, less the letters' inset. */
+    fun ringRadiusDp(boxDp: Int): Float = boxDp / 2f - LABEL_INSET_DP
+
+    /** Half the side (dp) of the square kept clear around the car: the ring box half plus [KEEPOUT_MARGIN_DP]. */
+    fun keepOutHalfDp(boxDp: Int): Float = boxDp / 2f + KEEPOUT_MARGIN_DP
+}
 
 /**
  * How quiet the compass ring is drawn, kept apart for unit tests: lighter
@@ -37,7 +63,7 @@ object CompassRingStyle {
     /** The N's colour (ARGB), the same red as before the drive screen's redesign. */
     const val NORTH_RED = 0xFFEF4444.toInt()
     const val SIDE_ARC_STROKE_DP = 2f
-    const val SIDE_ARC_ALPHA = 0.7f
+    const val SIDE_ARC_ALPHA = 0.62f
     const val SIDE_LETTER_ALPHA = 0.85f
 }
 
@@ -82,13 +108,13 @@ fun CompassRing(
                 cameraDistance = 12f * density
             },
     ) {
-        val r = size.minDimension / 2 - 12.dp.toPx()
+        val r = size.minDimension / 2 - CompassRingMetrics.LABEL_INSET_DP.dp.toPx()
         val center = Offset(size.width / 2, size.height / 2)
         drawCircle(ring, r, center, style = Stroke(width = CompassRingStyle.RING_STROKE_DP.dp.toPx()))
         for (i in 0 until 36) {
             if (i % 9 == 0) continue
             val a = Math.toRadians(i * 10.0)
-            val inner = r - (if (i % 3 == 0) 6.dp.toPx() else 3.dp.toPx())
+            val inner = r - (if (i % 3 == 0) 5.dp.toPx() else 2.5.dp.toPx())
             drawLine(
                 tick,
                 Offset(center.x + (kotlin.math.sin(a) * inner).toFloat(), center.y - (kotlin.math.cos(a) * inner).toFloat()),
@@ -96,8 +122,8 @@ fun CompassRing(
                 strokeWidth = 1.dp.toPx(),
             )
         }
-        letter.textSize = 12.dp.toPx()
-        north.textSize = 14.dp.toPx()
+        letter.textSize = 11.dp.toPx()
+        north.textSize = 13.dp.toPx()
         val nc = drawContext.canvas.nativeCanvas
         for ((text, deg) in COMPASS_LABELS) {
             val a = Math.toRadians(deg)
@@ -167,7 +193,7 @@ private fun CompassSides(carRotation: State<Float>, pitch: State<Float>, modifie
                 cameraDistance = 12f * density
             },
     ) {
-        val ringR = size.minDimension / 2 - 12.dp.toPx()
+        val ringR = size.minDimension / 2 - CompassRingMetrics.LABEL_INSET_DP.dp.toPx()
         val arcR = ringR - CompassSideMarks.ARC_INSET_DP.dp.toPx()
         val r = ringR * CompassSideMarks.RADIUS_FRACTION
         val center = Offset(size.width / 2, size.height / 2)

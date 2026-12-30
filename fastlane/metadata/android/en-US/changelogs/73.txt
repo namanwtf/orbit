@@ -1,0 +1,2 @@
+- Fixed: the small "P" parking sign was drawn low and cut off; it is now whole and centred at every text size.
+- Fixed: a stop's number in its circle stays inside at larger text sizes.
