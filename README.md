@@ -388,21 +388,7 @@ derived from Geofabrik's index. See [infra/README.md](infra/README.md).
 Milestone 1 and still the playground for ideas that later move into the app. It
 runs in a Codespace (`docker compose -f infra/docker-compose.yml up`, then port
 5173), or on its own with `cd apps/web && npm ci && npm run dev`; URL switches are
-in [apps/web/README.md](apps/web/README.md). Screenshots of the web build, Delhi
-NCR test region:
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/nav-lanes-uer2.jpg" width="210" alt="Web prototype: navigation with a turn card, lane strip, speed and posted limit"><br><sub>Turn card, lanes, speed limit</sub></td>
-    <td align="center"><img src="docs/screenshots/route-preview.jpg" width="210" alt="Web prototype: route preview with route colours by road speed"><br><sub>Route preview</sub></td>
-    <td align="center"><img src="docs/screenshots/search.jpg" width="210" alt="Web prototype: place search with instant suggestions"><br><sub>Place search</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/nav-dnd-flyway.jpg" width="210" alt="Web prototype: navigation on a flyover"><br><sub>Flyover / road-below switch</sub></td>
-    <td align="center"><img src="docs/screenshots/nav-day.jpg" width="210" alt="Web prototype: navigation in the day theme"><br><sub>Day theme</sub></td>
-    <td align="center"><img src="docs/screenshots/nav-satellites.jpg" width="210" alt="Web prototype: satellite panel listing GNSS constellations"><br><sub>Satellite panel</sub></td>
-  </tr>
-</table>
+in [apps/web/README.md](apps/web/README.md).
 
 ## Status and roadmap
 
