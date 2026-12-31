@@ -13,8 +13,10 @@ import org.orbitmaps.app.nav.RouteInfo
  * and while navigating once the user has panned away from the follow camera.
  * In navigation it shows what the HUD puck at the camera's focal point would:
  * the same shown position (snapped on the route line, raw off it,
- * dead-reckoned in a tunnel), the same direction, a dot when no heading can
- * be trusted, and dimmed while the position is estimated.
+ * dead-reckoned in a tunnel), the same direction — the route bearing when the
+ * GPS heading drops in an outage, so the car keeps pointing along the road
+ * rather than becoming a dot — and dimmed while the position is estimated or
+ * the signal is lost.
  *
  * [car] draws the flat top-down car instead of the blue arrow: only while
  * navigating in a mode whose puck is the car (drive), or in a free drive, with
@@ -43,11 +45,15 @@ data class MapPuck(
 
     companion object {
         /** Navigating with the camera not following: the HUD puck's look ([PuckLook], [FollowCamera.puckBearing]). */
-        fun navigating(route: RouteInfo, hud: HudState, speedMps: Double, car: Boolean = false): MapPuck {
+        fun navigating(route: RouteInfo, hud: HudState, speedMps: Double, car: Boolean = false, lost: Boolean = false): MapPuck {
             val drive = CameraModel.target(route, hud, speedMps)
-            val look = PuckLook.of(hud)
-            val bearing = if (look.directional) FollowCamera.puckBearing(hud, drive.bearing) else null
-            return MapPuck(drive.center, bearing, look.dimmed, car = car && bearing != null)
+            val look = PuckLook.of(hud, lost)
+            // Snapped to the route, the puck is always oriented by the route bearing — FollowCamera.puckBearing
+            // falls back to it when the GPS heading drops in an outage — so it keeps the car/arrow, dimmed
+            // while the position is estimated or the signal is lost, instead of collapsing to a directionless
+            // dot the way browsing does: the car on the road is going along the route, not "nowhere".
+            val bearing = FollowCamera.puckBearing(hud, drive.bearing)
+            return MapPuck(drive.center, bearing, look.dimmed, car = car)
         }
 
         /** Whether the free-look puck is the car: the 3D-car setting is on and the travel mode's puck is the car. */
@@ -148,13 +154,14 @@ data class MapPuck(
             freeDrivePosition: LngLat? = null,
             freeDriveHeading: Double? = null,
             freeDriveLost: Boolean = false,
+            navLost: Boolean = false,
             browseStale: Boolean = false,
             browseAccuracyM: Double? = null,
         ): MapPuck? = when {
             navActive && following && !arrived -> null
             !navActive && freeDriveActive && following -> null
             !navActive && freeDriveActive && freeDrivePosition != null -> freeDrive(freeDrivePosition, freeDriveHeading, car, freeDriveLost)
-            navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps, car)
+            navActive && !arrived && hud != null && route != null -> navigating(route, hud, speedMps, car, navLost)
             else -> browsePosition?.let { browsing(it, browseCourse, browseStale, browseAccuracyM) }
         }
     }
