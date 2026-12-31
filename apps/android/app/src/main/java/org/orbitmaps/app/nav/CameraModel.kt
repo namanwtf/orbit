@@ -28,7 +28,33 @@ data class CameraPose(
  */
 object CameraModel {
     private const val LOOK_AHEAD_M = 30.0
-    private const val MANEUVER_ZONE_M = 250.0
+
+    /** How far ahead of a maneuver the camera starts to lean in and zoom up (metres). */
+    const val MANEUVER_ZONE_M = 250.0
+
+    /** The follow camera's tilt cruising between maneuvers, in degrees. */
+    const val CRUISE_PITCH = 45.0
+
+    /** The follow camera's tilt right at a maneuver, in degrees (it leans up from [CRUISE_PITCH] on the approach). */
+    const val MANEUVER_PITCH = 60.0
+
+    /** Extra zoom added right at a maneuver, on top of the speed-based [zoomFor] baseline. */
+    const val MANEUVER_ZOOM_BUMP = 0.7
+
+    /**
+     * How far into the maneuver approach the camera is: 0 while still [MANEUVER_ZONE_M] or more away
+     * (or with no maneuver ahead, [distanceToManeuver] NaN), easing linearly to 1 at the maneuver, so
+     * the lean-in and zoom-up grow steadily as the turn nears and the map eases between the per-fix
+     * targets. A pure function of the distance alone — no per-frame work, computed once per GPS fix in
+     * [target] — so it churns no faster than the fixes and inherits the drive's gates: battery saver
+     * lays the whole pose flat ([flat]) and "Remove animations" moves the camera once per fix
+     * (ui/GlideGate), so neither the lean nor its easing adds any idle-frame cost (docs/battery.md).
+     */
+    fun maneuverApproach(distanceToManeuver: Double): Double {
+        // `!(d < zone)` holds for NaN too, so no maneuver ahead means no lean (as the old inline guard did).
+        if (!(distanceToManeuver < MANEUVER_ZONE_M)) return 0.0
+        return 1 - distanceToManeuver.coerceAtLeast(0.0) / MANEUVER_ZONE_M
+    }
 
     /** The follow zoom stays inside this range after the user's bias is applied. */
     const val MIN_FOLLOW_ZOOM = 10.0
@@ -100,13 +126,9 @@ object CameraModel {
         } else {
             segBearing
         }
-        var zoom = zoomFor(speedMps)
-        var pitch = 45.0
-        if (distanceToManeuver < MANEUVER_ZONE_M) {
-            val k = 1 - distanceToManeuver.coerceAtLeast(0.0) / MANEUVER_ZONE_M
-            zoom += 0.7 * k
-            pitch = 45 + 15 * k // tilt up to 60° approaching the turn
-        }
+        val k = maneuverApproach(distanceToManeuver)
+        val zoom = zoomFor(speedMps) + MANEUVER_ZOOM_BUMP * k
+        val pitch = CRUISE_PITCH + (MANEUVER_PITCH - CRUISE_PITCH) * k
         return CameraPose(here, heading, zoom, pitch, d)
     }
 

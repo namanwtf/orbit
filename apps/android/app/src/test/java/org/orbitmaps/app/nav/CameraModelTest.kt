@@ -219,4 +219,37 @@ class CameraModelTest {
         assertEquals(walk, CameraModel.flat(walk, on = true))
         assertEquals(walk, CameraModel.flat(walk, on = false))
     }
+
+    @Test
+    fun `the maneuver approach eases from cruise to the turn and is flat with no turn ahead`() {
+        // Far from any maneuver (or just outside the zone): no lean-in yet.
+        assertEquals(0.0, CameraModel.maneuverApproach(CameraModel.MANEUVER_ZONE_M), 1e-9)
+        assertEquals(0.0, CameraModel.maneuverApproach(1_000.0), 1e-9)
+        // Right at the maneuver: fully leaned in.
+        assertEquals(1.0, CameraModel.maneuverApproach(0.0), 1e-9)
+        // Halfway into the zone: halfway in.
+        assertEquals(0.5, CameraModel.maneuverApproach(CameraModel.MANEUVER_ZONE_M / 2), 1e-9)
+        // No maneuver ahead (NaN distance) reads as no lean, like a point past the zone.
+        assertEquals(0.0, CameraModel.maneuverApproach(Double.NaN), 1e-9)
+        // A spurious negative distance is treated as at-the-turn, never over-leaned past 1.
+        assertEquals(1.0, CameraModel.maneuverApproach(-10.0), 1e-9)
+    }
+
+    @Test
+    fun `the follow pitch and zoom ride the maneuver approach between cruise and the turn`() {
+        // Cruising outside the zone: the cruise tilt and the plain speed-based zoom, no bump.
+        val cruise = CameraModel.target(info, travelled = 500.0, speedMps = 10.0, distanceToManeuver = 1_000.0)
+        assertEquals(CameraModel.CRUISE_PITCH, cruise.pitch, 1e-9)
+        assertEquals(CameraModel.zoomFor(10.0), cruise.zoom, 1e-9)
+
+        // Right at the turn: the maneuver tilt and the full zoom bump on top of the baseline.
+        val atTurn = CameraModel.target(info, travelled = 500.0, speedMps = 10.0, distanceToManeuver = 0.0)
+        assertEquals(CameraModel.MANEUVER_PITCH, atTurn.pitch, 1e-9)
+        assertEquals(CameraModel.zoomFor(10.0) + CameraModel.MANEUVER_ZOOM_BUMP, atTurn.zoom, 1e-9)
+
+        // Halfway in: halfway between cruise and the turn on both tilt and zoom (the eased approach).
+        val half = CameraModel.target(info, travelled = 500.0, speedMps = 10.0, distanceToManeuver = CameraModel.MANEUVER_ZONE_M / 2)
+        assertEquals((CameraModel.CRUISE_PITCH + CameraModel.MANEUVER_PITCH) / 2, half.pitch, 1e-9)
+        assertEquals(CameraModel.zoomFor(10.0) + CameraModel.MANEUVER_ZOOM_BUMP / 2, half.zoom, 1e-9)
+    }
 }
