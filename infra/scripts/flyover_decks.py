@@ -150,8 +150,8 @@ GAP_STRAIGHT_DEG = 30.0
 # Pillars: under the full-height decks of bridges this long, a square post this wide this far apart,
 # none this close to the end of a deck piece (where a ramp or a landing begins).
 PILLAR_MIN_BRIDGE_M = 100.0
-PILLAR_SPACING_M = 30.0
-PILLAR_M = 2.0
+PILLAR_SPACING_M = 60.0
+PILLAR_M = 4.5
 PILLAR_END_M = 6.0
 NO_VALUES = ("no", "false", "0")
 

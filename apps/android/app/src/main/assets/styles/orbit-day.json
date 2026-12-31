@@ -1975,7 +1975,7 @@
    "minzoom": 14,
    "paint": {
     "fill-color": "#c8cdd6",
-    "fill-opacity": 0.75,
+    "fill-opacity": 0.45,
     "fill-antialias": true,
     "fill-translate": [
      "interpolate",
@@ -2185,8 +2185,8 @@
       "motorway",
       "trunk"
      ],
-     "#d29a3c",
-     "#cdb36a"
+     "#c08d34",
+     "#bca35f"
     ],
     "fill-extrusion-height": [
      "interpolate",
@@ -5125,11 +5125,11 @@
    "bridgeHighwayCase": "#e6b558",
    "bridgeShadow": "#4b5263",
    "bridgeShadowOpacity": 0.3,
-   "deckHighway": "#d29a3c",
-   "deckMajor": "#cdb36a",
+   "deckHighway": "#c08d34",
+   "deckMajor": "#bca35f",
    "deckPillar": "#d4cfc3",
    "deckShadow": "#c8cdd6",
-   "deckShadowOpacity": 0.75,
+   "deckShadowOpacity": 0.45,
    "label": "#4b5563",
    "labelStrong": "#111827",
    "halo": "#ffffff",

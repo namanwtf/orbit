@@ -277,16 +277,16 @@ class DecksTest(unittest.TestCase):
         spots = fd.pillar_spots(300.0, fd.pieces(300.0, 0.0, 0.0))
         self.assertEqual(counts["pillars"], len(spots))
         self.assertEqual(len(posts), len(spots))
-        # Every 30 m from 15 m in, only where the deck is at full height and 6 m clear of a piece's end.
-        self.assertTrue(spots and all(abs((d - 15.0) / 30.0 - round((d - 15.0) / 30.0)) < 1e-9 for d in spots))
+        # Every 60 m from 30 m in, only where the deck is at full height and 6 m clear of a piece's end.
+        self.assertTrue(spots and all(abs((d - 30.0) / 60.0 - round((d - 30.0) / 60.0)) < 1e-9 for d in spots))
         for d in spots:
             self.assertTrue(any(a + fd.PILLAR_END_M <= d <= b - fd.PILLAR_END_M for a, b in full), d)
-        self.assertEqual(spots, [45.0, 75.0, 105.0, 135.0, 165.0, 195.0, 225.0, 255.0])
+        self.assertEqual(spots, [90.0, 150.0, 210.0])
         for ring, cls, level in posts:
             self.assertEqual((cls, level), ("trunk", 1))
             self.assertEqual(ring[0], ring[-1], "closed")
             area, mpu = ring_metrics(ring)
-            self.assertAlmostEqual(area, fd.PILLAR_M ** 2, delta=0.05, msg="a 2 m square post")
+            self.assertAlmostEqual(area, fd.PILLAR_M ** 2, delta=0.05, msg="a 4.5 m square post")
         # Under the middle of the deck: on the way's line (the way runs east, so at its latitude).
         _x, y0 = fd.project(*start)
         for ring, _c, _l in posts:
@@ -301,7 +301,7 @@ class DecksTest(unittest.TestCase):
         self.assertEqual(posts, [], "a bridge under PILLAR_MIN_BRIDGE_M stands on its abutments")
         # No posts under a ramp piece (anything below full height), whatever its length.
         self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, fd.RAMP_UNITS - 1)]), [], "no posts under a ramp")
-        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, fd.RAMP_UNITS)]), [15.0, 45.0, 75.0])
+        self.assertEqual(fd.pillar_spots(100.0, [(0.0, 100.0, fd.RAMP_UNITS)]), [30.0, 90.0])
 
     def test_point_at(self):
         line = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]

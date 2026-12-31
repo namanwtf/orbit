@@ -93,21 +93,21 @@ const NIGHT = {
    * Flyover decks (3D, flyoverDeckLayer): clearly lighter than the bridge casing and the roads below
    * at night, so the slab and its sides stand out of the dark ground; the light shades the sides.
    */
-  deckHighway: '#7686b0',
-  deckMajor: '#66759b',
+  deckHighway: '#6b7aa1',
+  deckMajor: '#5d6b8d',
   /**
-   * The pillars under long decks (flyoverPillarLayer): slim posts under the lit deck in a muted
-   * grey-blue, close enough to the ground that the understructure reads as light supports rather
-   * than a solid wall, the light shading their sides, so a panel over them still reads.
+   * The pillars under long decks (flyoverPillarLayer): chunky concrete columns under the lit deck
+   * in a muted grey-blue, close enough to the ground that the understructure reads as solid
+   * supports rather than shadow, the light shading their sides, so a panel over them still reads.
    */
-  deckPillar: '#2a3450',
+  deckPillar: '#3a4668',
   /**
    * The ground under a deck (flyoverDeckShadowLayer), at deckShadowOpacity: the ground's own
-   * colour by night, dimming the roads and lines under the deck; never darker than the ground,
-   * so a panel over it reads as well as over the ground.
+   * colour by night, softly dimming the roads and lines under the deck so the deck reads as
+   * grounded; never darker than the ground, so a panel over it reads as well as over the ground.
    */
   deckShadow: '#121826',
-  deckShadowOpacity: 0.68,
+  deckShadowOpacity: 0.45,
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -150,12 +150,12 @@ const DAY: Palette = {
   bridgeShadow: '#4b5263',
   bridgeShadowOpacity: 0.3,
   /** By day a deck is darker than the pale ground (its sides darker still), so its edge reads. */
-  deckHighway: '#d29a3c',
-  deckMajor: '#cdb36a',
+  deckHighway: '#c08d34',
+  deckMajor: '#bca35f',
   deckPillar: '#d4cfc3',
   /** By day a soft grey band, no darker than the water (a panel over it reads as well). */
   deckShadow: '#c8cdd6',
-  deckShadowOpacity: 0.75,
+  deckShadowOpacity: 0.45,
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',
