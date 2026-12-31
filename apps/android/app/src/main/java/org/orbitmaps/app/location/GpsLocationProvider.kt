@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -115,8 +116,13 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
      */
     fun altitudeAt(timeMs: Long): Double? = AltitudeSample.near(lastAltitude, timeMs)
 
-    /** GPS fixes every [intervalMillis] (navigation, the car screen), through [minDistanceM]'s distance filter. */
-    override fun locationUpdates(intervalMillis: Long): Flow<Location> = gpsUpdates(flowOf(intervalMillis)) { minDistanceM(it) }
+    /**
+     * GPS fixes every [intervalMillis] (navigation, the car screen), through [minDistanceM]'s distance filter.
+     * This stream prefers the device's sensor-fused provider where it offers one ([navProvider]): it blends the
+     * GNSS chip with the phone's motion sensors, so navigation rides through brief GPS dropouts on weaker phones
+     * instead of losing the signal. Where there is no fused provider it uses raw GPS, exactly as the browse stream.
+     */
+    override fun locationUpdates(intervalMillis: Long): Flow<Location> = gpsUpdates(flowOf(intervalMillis), preferFused = true) { minDistanceM(it) }
 
     /**
      * The browse map's GPS fixes, at the interval [intervals] holds (5 s, 10 s in battery saver), for as
@@ -129,7 +135,7 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
      * through. The platform wakes the phone for each GPS fix whether or not it hands it to Orbit; handing
      * it over is one callback every 5 s.
      */
-    fun browseUpdates(intervals: Flow<Long>): Flow<Location> = gpsUpdates(intervals) { 0f }
+    fun browseUpdates(intervals: Flow<Long>): Flow<Location> = gpsUpdates(intervals, preferFused = false) { 0f }
 
     /**
      * Fixes from the GPS provider at the intervals [intervals] holds, each through [minDistance]'s filter
@@ -137,9 +143,18 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
      * replaces the request in place, with no moment in between without it. Every registration and removal
      * is counted ([GpsRequests]), and so is each fix that reaches Orbit.
      */
-    private fun gpsUpdates(intervals: Flow<Long>, minDistance: (Long) -> Float): Flow<Location> {
+    private fun gpsUpdates(intervals: Flow<Long>, preferFused: Boolean = false, minDistance: (Long) -> Float): Flow<Location> {
         val lm = manager ?: return emptyFlow()
         if (!hasPermission()) return emptyFlow()
+        // Chosen once for the life of the stream. The navigation stream prefers the device's fused provider
+        // where it exists ([navProvider]); the browse stream always stays on raw GPS, unchanged. Everything
+        // below (seed, request, provider-on/off checks) follows this one choice.
+        val chosenProvider = if (preferFused) {
+            val providers = runCatching { lm.allProviders.toSet() }.getOrDefault(emptySet())
+            navProvider(Build.VERSION.SDK_INT, providers)
+        } else {
+            LocationManager.GPS_PROVIDER
+        }
         return callbackFlow {
             // All four methods are implemented: on API < 30 they are abstract on the platform interface.
             val listener = object : LocationListener {
@@ -150,12 +165,12 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
                 }
 
                 override fun onProviderEnabled(provider: String) {
-                    if (provider == LocationManager.GPS_PROVIDER) enabledFlow.value = true
+                    if (provider == chosenProvider) enabledFlow.value = true
                 }
 
                 // Location switched off in quick settings: no fix will come until it is back on.
                 override fun onProviderDisabled(provider: String) {
-                    if (provider == LocationManager.GPS_PROVIDER) enabledFlow.value = false
+                    if (provider == chosenProvider) enabledFlow.value = false
                 }
 
                 @Deprecated("Platform callback, unused")
@@ -164,8 +179,10 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
             var registered = false
             try {
                 // A cached fix only when it is recent: an old one would start a trip (or the map) from where the phone was hours ago.
-                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?.takeIf { seedIsFresh(it.elapsedRealtimeNanos, SystemClock.elapsedRealtimeNanos()) }
+                // Seed from the chosen provider's cache; if the fused one has nothing yet, fall back to the GPS cache.
+                val seed = lm.getLastKnownLocation(chosenProvider)
+                    ?: if (chosenProvider != LocationManager.GPS_PROVIDER) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+                seed?.takeIf { seedIsFresh(it.elapsedRealtimeNanos, SystemClock.elapsedRealtimeNanos()) }
                     ?.let { trySend(it) }
             } catch (e: SecurityException) {
                 Log.w(TAG, "GPS cache unavailable: ${e.message}")
@@ -173,7 +190,7 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
             val requests = launch {
                 intervals.map { it.coerceAtLeast(MIN_INTERVAL_MS) }.distinctUntilChanged().collect { interval ->
                     try {
-                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDistance(interval), listener, Looper.getMainLooper())
+                        lm.requestLocationUpdates(chosenProvider, interval, minDistance(interval), listener, Looper.getMainLooper())
                         GpsRequests.requested(listener, SystemClock.elapsedRealtime())
                         registered = true
                     } catch (e: SecurityException) {
@@ -253,6 +270,25 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
 
         /** Whether a fix the passive provider heard from [provider] is one [passiveUpdates] passes on: not the GPS's own. */
         fun passiveWanted(provider: String?): Boolean = provider != LocationManager.GPS_PROVIDER
+
+        /**
+         * The provider the navigation stream requests, given the phone's API level [sdkInt] and the set of
+         * [providers] it offers. On API 31+ where the device offers the fused provider, that one: it blends the
+         * GNSS chip with the phone's own motion sensors on the device itself, so it carries navigation through
+         * brief GPS dropouts on weaker phones instead of leaving the dash blank. Everywhere else (API < 31, or no
+         * fused provider) the raw GPS provider, exactly as before. The fused provider is a platform provider that
+         * uses the same fine-location permission already held — no Play Services, nothing sent off the phone.
+         *
+         * [LocationManager.FUSED_PROVIDER] is a compile-time string constant from API 31; the module's compileSdk
+         * is well past that, so naming it compiles cleanly, and this function only ever returns it when [sdkInt]
+         * shows the running phone is API 31+.
+         */
+        fun navProvider(sdkInt: Int, providers: Set<String>): String =
+            if (sdkInt >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers) {
+                LocationManager.FUSED_PROVIDER
+            } else {
+                LocationManager.GPS_PROVIDER
+            }
 
         /** How old the GPS provider's cached fix may be and still open a live stream (30 s). */
         const val STREAM_SEED_MAX_AGE_MS = 30_000L
