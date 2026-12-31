@@ -2031,7 +2031,7 @@
     "fill-extrusion-rounded-corner-distance": 1
    },
    "paint": {
-    "fill-extrusion-color": "#3a4668",
+    "fill-extrusion-color": "#2a3450",
     "fill-extrusion-height": [
      "interpolate",
      [
@@ -2185,8 +2185,8 @@
       "motorway",
       "trunk"
      ],
-     "#6b7aa1",
-     "#5d6b8d"
+     "#7686b0",
+     "#66759b"
     ],
     "fill-extrusion-height": [
      "interpolate",
@@ -5125,9 +5125,9 @@
    "bridgeHighwayCase": "#4b5d86",
    "bridgeShadow": "#000000",
    "bridgeShadowOpacity": 0.55,
-   "deckHighway": "#6b7aa1",
-   "deckMajor": "#5d6b8d",
-   "deckPillar": "#3a4668",
+   "deckHighway": "#7686b0",
+   "deckMajor": "#66759b",
+   "deckPillar": "#2a3450",
    "deckShadow": "#121826",
    "deckShadowOpacity": 0.45,
    "label": "#98a4ba",

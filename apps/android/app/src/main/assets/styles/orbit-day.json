@@ -2185,8 +2185,8 @@
       "motorway",
       "trunk"
      ],
-     "#c08d34",
-     "#bca35f"
+     "#d29a3c",
+     "#cdb36a"
     ],
     "fill-extrusion-height": [
      "interpolate",
@@ -5125,8 +5125,8 @@
    "bridgeHighwayCase": "#e6b558",
    "bridgeShadow": "#4b5263",
    "bridgeShadowOpacity": 0.3,
-   "deckHighway": "#c08d34",
-   "deckMajor": "#bca35f",
+   "deckHighway": "#d29a3c",
+   "deckMajor": "#cdb36a",
    "deckPillar": "#d4cfc3",
    "deckShadow": "#c8cdd6",
    "deckShadowOpacity": 0.45,
