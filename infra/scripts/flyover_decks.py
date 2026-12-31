@@ -99,7 +99,9 @@ PILLAR_LAYER = "flyover_pillar"
 #    step only in a short end zone, and fewer, longer treads read as a clean transition, not corrugation —
 #    at a third to a quarter of the ramp geometry (lighter pack). Height resolution (RAMP_UNITS) is
 #    unchanged, so the route ribbon and lifted car still sit on the deck top (DeckHeight stays in sync).
-VERSION = 7
+# 8: fewer, chunkier support piers (PILLAR_M 4.5 m, PILLAR_SPACING_M 60 m) so they read as real viaduct
+#    columns, not a row of thin posts — changes pillar output, so rebuilt packs must republish.
+VERSION = 8
 # OSM highway → OpenMapTiles class (the style colours decks by it).
 CLASSES = {
     "motorway": "motorway", "motorway_link": "motorway",
