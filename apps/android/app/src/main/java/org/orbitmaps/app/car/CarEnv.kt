@@ -22,6 +22,8 @@ import org.orbitmaps.app.OrbitApp
 import org.orbitmaps.app.geo.LngLat
 import org.orbitmaps.app.location.GpsLocationProvider
 import org.orbitmaps.app.map.MapPuck
+import org.orbitmaps.app.map.TurnArrowRoute
+import org.orbitmaps.app.map.TurnArrows
 import org.orbitmaps.app.nav.NavigationServiceManager
 import org.orbitmaps.app.nav.RouteInfo
 import org.orbitmaps.app.nav.RoutePrep
@@ -29,7 +31,13 @@ import uniffi.ferrostar.Route
 import uniffi.ferrostar.TripState
 
 /** Where the car is, as the car map and screens need it. */
-data class CarFix(val position: LngLat, val heading: Double?, val speedMps: Double)
+data class CarFix(
+    val position: LngLat,
+    val heading: Double?,
+    val speedMps: Double,
+    /** While a trip runs: the distance left along the route, in Ferrostar's metres (where the turn arrow is). */
+    val remainingM: Double? = null,
+)
 
 /** What the car map is for right now. */
 sealed interface CarMapMode {
@@ -99,6 +107,7 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
                         LngLat(loc.coordinates.lng, loc.coordinates.lat),
                         loc.courseOverGround?.degrees?.toDouble(),
                         loc.speed?.value ?: 0.0,
+                        trip.progress.distanceRemaining,
                     )
                     if (CarTrips.arrived(trip.progress.distanceRemaining, trip.remainingSteps)) arrive()
                 } else if (s.tripState is TripState.Complete && CarTrips.owned) {
@@ -246,7 +255,13 @@ class CarEnv(val car: CarContext, val app: OrbitApp, val scope: CoroutineScope) 
                     null
                 }
                 val routes = if (m is CarMapMode.Navigate) listOfNotNull(route) else emptyList()
-                CarScene(routes, 0, routes.firstOrNull()?.line?.lastOrNull(), puck, pose) to true
+                // The turn arrow at the next turn, as on the phone (map/TurnArrows).
+                val arrowPlan = routes.firstOrNull()?.let(TurnArrowRoute::of)
+                val left = f?.remainingM
+                val at = if (route != null && arrowPlan != null && left != null) route.toLineMetres((route.length - left).coerceIn(0.0, route.length)) else null
+                val arrowAt = if (at != null && arrowPlan != null) arrowPlan.target(at) else -1
+                val arrowFrom = if (at != null && arrowPlan != null) TurnArrows.cut(arrowPlan, arrowAt, at) else -1.0
+                CarScene(routes, 0, routes.firstOrNull()?.line?.lastOrNull(), puck, pose, arrowPlan = arrowPlan, arrowAt = arrowAt, arrowFrom = arrowFrom) to true
             }
             else -> CarScene(puck = puck, pose = if (follow && f != null) CarCamera.pose(f.position, null, f.speedMps, navigating = false, lastBearing = lastBearing) else null) to false
         }
