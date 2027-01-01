@@ -233,10 +233,40 @@ Checked in December 2026 on real data:
   Natural Earth is public domain, so the lines can be redistributed with the
   ODbL tiles without conditions.
 
+### Routing (Valhalla admin database)
+
+Valhalla's admin database gives every road its country's driving side,
+intersection-naming habit, default access rules and country code, matched by
+the country polygon the road lies in (`infra/scripts/prepare-admins.sh`). That
+attribution should agree with the worldview the map draws, instead of the map
+and the routing engine disagreeing at a disputed border.
+
+`WORLDVIEW` (`infra/scripts/config.sh`) names which worldview the admin
+database represents, using the same `local` / `india` / `neutral` values as the
+map (`BORDER_VIEWS` in `apps/web/src/map/style.ts`). `infra/scripts/worldview.py`
+is the one place that resolves, per worldview and how the admin extract is
+sourced, which boundary set to use and whether the pipeline can produce it
+(unit-tested in `test_worldview.py`):
+
+- **`local`** (the default) uses OpenStreetMap's admin polygons, which are the
+  on-the-ground boundaries — the admin build as it was before worldviews, so a
+  build that sets no `WORLDVIEW` is unchanged.
+- A **single-country stand-in** (`ADMIN_COUNTRY`, the shipped region packs)
+  makes the whole pack one country, so its attribution is the same for every
+  worldview within the pack; any worldview is accepted.
+- **`india` / `neutral` over real, multi-country polygons** need country
+  polygons derived from the world base (the same Natural Earth depiction the
+  map's india/neutral views use). The admin build does not produce those yet,
+  so `prepare-admins.sh` stops with a clear message rather than baking the
+  on-the-ground boundaries under an india/neutral label.
+
 ### Still to do
 
-- Make Valhalla's admin database consistent with the same depiction. It uses
-  admins for driving side and country rules, not for display.
-- Region packs built before this change hold no country lines, so the Local
-  view shows them only from the online map until the packs are rebuilt.
+- Derive `india` / `neutral` country polygons for Valhalla from the world base
+  (Natural Earth, `FCLASS_IN` etc.), so the admin database matches the map for
+  those worldviews on multi-country builds, not only on single-country packs.
+- Record the admin database's worldview in the packs manifest, so the app can
+  tell whether the routing attribution matches the worldview the map is drawing.
+- Region packs built before country lines existed hold none, so the Local view
+  shows them only from the online map until the packs are rebuilt.
 - A CI check that renders low-zoom views and compares them with a reference image.
