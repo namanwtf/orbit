@@ -38,4 +38,14 @@ object GpsSignal {
 
     /** The speed on screen (and the over-speed warning) is a measured, current one. */
     fun speedLive(simulating: Boolean, locationOff: Boolean, lost: Boolean): Boolean = simulating || (!locationOff && !lost)
+
+    /**
+     * Whether the speed meter shows a number at all. A live measured fix ([speedLive]) shows it as the
+     * driven speed; while the position is being dead-reckoned through an outage ([estimating]) it shows
+     * the coasting estimate instead, dimmed and never judged for over-speed, so the meter does not read
+     * as broken while the car is plainly moving. Only a true loss — no fix, not even an estimated one —
+     * leaves the dash.
+     */
+    fun speedShown(simulating: Boolean, locationOff: Boolean, lost: Boolean, estimating: Boolean): Boolean =
+        speedLive(simulating, locationOff, lost) || (!locationOff && estimating)
 }

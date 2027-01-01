@@ -12,6 +12,7 @@ Dates are UTC.
 - Navigation: an arrow on the route at the next turn shows which way to go, following the road through the turn, round a roundabout or back through a U-turn. It is a lit-up piece of the route: wider than the route so it covers it, with a near-white core tinted with the route's colour, a thin edge and a soft glow in the route's colour (stronger at night, subtle by day, off in battery saver) over a faint shadow, rounded everywhere, with a big rounded head like the turn card's and a tail that fades in from nothing. It starts before the corner even where the junction is mapped a little past it, and shows through a building in front of the turn. It sits on a flyover or under it as the route does, grows in once when a new turn comes up, a soft light runs along it once then and once more about 60 m before the turn, and otherwise it stays still (no motion with animations off or battery saver). The part you have driven over goes grey with the route. Also on the car screen, drawn still. (2026-12-12)
 
 ### Fixed
+- The speed meter now shows the coasting speed (dimmed) while the position is being estimated through a GPS dropout, instead of blanking to "—" as if the speed were unknown while you are plainly moving. (2026-12-31)
 - When the GPS signal weakens or drops out on the road, the car on the map now stays a car, pointing along the route and dimmed, instead of collapsing to a plain dot. (2026-12-31)
 
 ### In progress
