@@ -16,11 +16,14 @@ enum class Puck {
  * phone over the region pack's tiles, or the online server) with its own
  * costing, and changes what navigation shows:
  *
- *  - [DRIVE] (`auto`) and [TWO_WHEELER] (`motor_scooter`: scooters and light
- *    motorbikes, common in Asia, Africa and Latin America; never on motorways)
- *    are motorised: speed-limit sign, speed-camera alerts, tolls and cameras
- *    on the option cards, the route coloured by expected speed, the
- *    speed-zoomed heading-up camera;
+ *  - [DRIVE] (`auto`), [EV] (`auto` too: Valhalla has no EV-specific costing,
+ *    so the electric car rides the same car roads, with its own EV route
+ *    options and, on top, the charge-on-arrival estimate and charging stops
+ *    ahead) and [TWO_WHEELER] (`motor_scooter`: scooters and light motorbikes,
+ *    common in Asia, Africa and Latin America; never on motorways) are
+ *    motorised: speed-limit sign, speed-camera alerts, tolls and cameras on the
+ *    option cards, the route coloured by expected speed, the speed-zoomed
+ *    heading-up camera;
  *  - [BIKE] (`bicycle`) and [WALK] (`pedestrian`) have none of that: one plain
  *    route colour, the arrow puck, a near-constant zoom (heading-up and
  *    slightly tilted on a bike, flat and north-up on foot) and a lower frame
@@ -31,6 +34,15 @@ enum class Puck {
  */
 enum class TravelMode(val label: String, val costing: String) {
     DRIVE("Drive", "auto"),
+
+    /**
+     * Electric car: Valhalla has no energy/battery model, so EV is routed by the
+     * same `auto` costing as [DRIVE] (its EV route options are the `auto` knobs that
+     * matter to an electric car — keeping off motorways to hold range, tolls, ferries).
+     * What makes the mode electric is the charging layer on top: the charge-on-arrival
+     * estimate (ev/ChargingPlan) and charging stops ahead from the pack (ev/EvChargingAhead).
+     */
+    EV("EV", "auto"),
     TWO_WHEELER("Two-wheeler", "motor_scooter"),
 
     /** A pedal bicycle. Never "Bike" on screen: in much of the world (India among them) a bike is a motorbike. */
@@ -40,6 +52,7 @@ enum class TravelMode(val label: String, val costing: String) {
     /** The short name under the mode's icon in the route sheet's mode selector (every tab is named). */
     val tabLabel: String get() = when (this) {
         DRIVE -> "Car"
+        EV -> "EV"
         TWO_WHEELER -> "2-wheeler"
         BIKE -> "Bicycle"
         WALK -> "Walk"
@@ -48,13 +61,17 @@ enum class TravelMode(val label: String, val costing: String) {
     /** What a screen reader says for the mode's tab. */
     val spokenLabel: String get() = when (this) {
         DRIVE -> "Car"
+        EV -> "Electric car"
         TWO_WHEELER -> "Two-wheeler: scooter or motorbike"
         BIKE -> "Bicycle"
         WALK -> "Walk"
     }
 
     /** Motor traffic rules apply: posted and estimated speed limits, speed cameras, tolls. */
-    val motorised: Boolean get() = this == DRIVE || this == TWO_WHEELER
+    val motorised: Boolean get() = this == DRIVE || this == EV || this == TWO_WHEELER
+
+    /** An electric car: the charge-on-arrival estimate and charging stops ahead apply (ev/). */
+    val electric: Boolean get() = this == EV
 
     /** Speed-limit sign (posted or estimated) on the HUD. */
     val showsSpeedLimit: Boolean get() = motorised
@@ -66,12 +83,12 @@ enum class TravelMode(val label: String, val costing: String) {
     val countsRoadFeatures: Boolean get() = motorised
 
     /** Car parks near the destination on the final approach (the pack lists car parks only). */
-    val suggestsParking: Boolean get() = this == DRIVE
+    val suggestsParking: Boolean get() = this == DRIVE || this == EV
 
     /** The route line and trip rail coloured by expected speed (a plain colour otherwise). */
     val colorsBySpeed: Boolean get() = motorised
 
-    val puck: Puck get() = if (this == DRIVE) Puck.CAR else Puck.ARROW
+    val puck: Puck get() = if (this == DRIVE || this == EV) Puck.CAR else Puck.ARROW
 
     /** Heading-up follow camera; false = north-up (on foot: the arrow turns, the map does not). */
     val headingUp: Boolean get() = this != WALK
@@ -82,7 +99,7 @@ enum class TravelMode(val label: String, val costing: String) {
      * comes at [endOfRouteAdvanceM], never farther out than this radius.
      */
     val arrivalRadiusM: Double get() = when (this) {
-        DRIVE -> 40.0 // the car stops at the kerb or a car park, not on the address point
+        DRIVE, EV -> 40.0 // the car stops at the kerb or a car park, not on the address point
         TWO_WHEELER -> 30.0
         BIKE -> 20.0
         WALK -> 12.0
@@ -101,7 +118,7 @@ enum class TravelMode(val label: String, val costing: String) {
      * lead elsewhere run much closer together than roads do.
      */
     val offRouteThresholdM: Double get() = when (this) {
-        DRIVE, TWO_WHEELER -> 50.0
+        DRIVE, EV, TWO_WHEELER -> 50.0
         BIKE -> 30.0
         WALK -> 25.0
     }
@@ -112,7 +129,7 @@ enum class TravelMode(val label: String, val costing: String) {
      * the next corner, not one 300 m away.
      */
     val thenWindowM: Double get() = when (this) {
-        DRIVE, TWO_WHEELER -> 300.0
+        DRIVE, EV, TWO_WHEELER -> 300.0
         BIKE -> 80.0
         WALK -> 30.0
     }
@@ -128,7 +145,7 @@ enum class TravelMode(val label: String, val costing: String) {
 
     /** Frame cap while navigating (MapLibre renders only when something moves). */
     fun navigationMaxFps(batterySaver: Boolean): Int = when (this) {
-        DRIVE, TWO_WHEELER -> if (batterySaver) 20 else 30
+        DRIVE, EV, TWO_WHEELER -> if (batterySaver) 20 else 30
         BIKE -> if (batterySaver) 15 else 20
         WALK -> if (batterySaver) 10 else 15
     }
@@ -143,7 +160,7 @@ enum class TravelMode(val label: String, val costing: String) {
     fun camera(drive: CameraPose, distanceToManeuver: Double): CameraPose {
         val k = 1 - (distanceToManeuver.coerceAtLeast(0.0) / SLOW_MANEUVER_ZONE_M).coerceAtMost(1.0)
         return when (this) {
-            DRIVE, TWO_WHEELER -> drive
+            DRIVE, EV, TWO_WHEELER -> drive
             BIKE -> drive.copy(zoom = BIKE_ZOOM + 0.4 * k, pitch = BIKE_PITCH)
             WALK -> drive.copy(bearing = 0.0, zoom = WALK_ZOOM + 0.3 * k, pitch = 0.0)
         }

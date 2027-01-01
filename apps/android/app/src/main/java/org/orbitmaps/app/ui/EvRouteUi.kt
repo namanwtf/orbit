@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import org.orbitmaps.app.Place
 import org.orbitmaps.app.RoutingUi
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.ev.ChargingPlan
+import org.orbitmaps.app.ev.ChargingStopAhead
 import org.orbitmaps.app.ev.EvRange
 import org.orbitmaps.app.ev.EvText
 import org.orbitmaps.app.ev.ReachableCharger
@@ -55,7 +57,10 @@ import org.orbitmaps.app.ui.theme.LocalOrbitColors
 fun EvRoutePanel(vm: AppViewModel, routing: RoutingUi, units: Units) {
     val c = LocalOrbitColors.current
     val ev by vm.evCar.collectAsStateWithLifecycle()
-    if (!ev.enabled || routing.choice.mode != TravelMode.DRIVE) return
+    // Drive mode shows the estimate only when the electric-car setting is on; the EV travel mode always does.
+    val mode = routing.choice.mode
+    if (mode != TravelMode.DRIVE && mode != TravelMode.EV) return
+    if (mode == TravelMode.DRIVE && !ev.enabled) return
     val info = routing.routes.getOrNull(routing.selected) ?: return
     val box = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.inset)
     if (!ev.ready) {
@@ -157,6 +162,71 @@ private fun ChargerRow(s: ReachableCharger, units: Units, onAdd: () -> Unit) {
                 Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Text(EvText.along(s, units), color = c.muted, fontSize = 12.sp, maxLines = 1)
+        }
+        Spacer(Modifier.width(8.dp))
+        GlyphIcon(Glyph.PLUS, c.accentInk, 20.dp)
+    }
+}
+
+/**
+ * The EV travel mode's charging stops ahead, from the "EV charging" category along
+ * the selected preview route (ev/EvChargingAhead over the pack's places; nothing is
+ * fetched online). Shown only in EV mode and only until a range is set up — once it
+ * is, [EvRoutePanel]'s range estimate lists the reachable stations instead. Each row
+ * is a tap from becoming a stop, as in the along-route category search.
+ */
+@Composable
+fun EvChargingAheadPanel(vm: AppViewModel, routing: RoutingUi, units: Units) {
+    val c = LocalOrbitColors.current
+    if (routing.choice.mode != TravelMode.EV) return
+    val ev by vm.evCar.collectAsStateWithLifecycle()
+    if (ev.ready) return
+    val info = routing.routes.getOrNull(routing.selected) ?: return
+    val stops by produceState(initialValue = emptyList<ChargingStopAhead>(), info) { value = vm.chargingAhead(info) }
+    if (stops.isEmpty()) return
+    val box = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.inset)
+    Column(box.padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AmenityIcon(Amenity.CHARGING, c.text, 18.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(EvText.CHARGING_AHEAD, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        }
+        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (s in stops) {
+                ChargingStopRow(s, units) {
+                    vm.addAlongRouteStop(Place(s.place.name, EvText.STOP_KIND, s.place.position), s.aheadM)
+                }
+            }
+        }
+    }
+}
+
+/** One charging stop ahead (EV mode): name, what the pack says of it, how far ahead. Tap: add as a stop. */
+@Composable
+private fun ChargingStopRow(s: ChargingStopAhead, units: Units, onAdd: () -> Unit) {
+    val c = LocalOrbitColors.current
+    val said = "${s.place.name}${s.place.detail?.let { ", $it" } ?: ""}, ${EvText.ahead(s, units)}"
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .minTouchHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.line)
+            .clickable(onClick = onAdd)
+            .clearAndSetSemantics {
+                contentDescription = said
+                role = Role.Button
+                onClick("Add as a stop") { onAdd(); true }
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(s.place.name, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            s.place.detail?.let {
+                Text(it, color = c.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(EvText.ahead(s, units), color = c.muted, fontSize = 12.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         GlyphIcon(Glyph.PLUS, c.accentInk, 20.dp)

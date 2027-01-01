@@ -13,7 +13,7 @@ import java.io.File
 class ModeTabsTest {
     @Test
     fun everyModeHasAPlainName() {
-        assertEquals(listOf("Car", "2-wheeler", "Bicycle", "Walk"), TravelMode.entries.map { it.tabLabel })
+        assertEquals(listOf("Car", "EV", "2-wheeler", "Bicycle", "Walk"), TravelMode.entries.map { it.tabLabel })
         assertEquals("Bicycle", TravelMode.BIKE.label)
         assertEquals("Two-wheeler: scooter or motorbike", TravelMode.TWO_WHEELER.spokenLabel)
         for (m in TravelMode.entries) {

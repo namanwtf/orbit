@@ -87,7 +87,7 @@ data class PositioningProfile(
         val BROWSE = DRIVE.copy(stillEnterMps = 0.5, stillExitMps = 0.9, stillMaxCreepM = 8.0)
 
         fun of(mode: TravelMode): PositioningProfile = when (mode) {
-            TravelMode.DRIVE, TravelMode.TWO_WHEELER -> DRIVE
+            TravelMode.DRIVE, TravelMode.EV, TravelMode.TWO_WHEELER -> DRIVE
             TravelMode.BIKE -> BIKE
             TravelMode.WALK -> WALK
         }
