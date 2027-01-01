@@ -70,11 +70,14 @@ What the builder does:
 - **Entrances**: station entrances and exits (`stops.txt` `location_type`
   2) of stations with a platform in the pack go into the optional `ENTR`
   section (position, name, station id), so the app can say which one to
-  use. Feeds without them add nothing; older apps ignore the section.
+  use; their `wheelchair_boarding` (step-free exits) goes into the optional
+  `ENTA` section alongside it. Feeds without them add nothing; older apps
+  ignore the sections.
 - **Accessibility**: `wheelchair_boarding` per stop (platforms inherit their
-  station's value) and `wheelchair_accessible` per trip (optional `TACC`
-  section, left out when no trip has the field). The router's step-free mode
-  avoids both stops and trips marked 2; unknown counts as usable.
+  station's value), per trip `wheelchair_accessible` (optional `TACC` section)
+  and per entrance (optional `ENTA` section); each left out when no row has the
+  field. The router's step-free mode avoids stops and trips marked 2 (unknown
+  counts as usable) and, given the foot graph, step-free walking paths.
 - **Attribution**: publisher and licence per feed go into the pack's metadata;
   apps must show `attribution`.
 - **Licences**: only feeds with an open licence go in, the list in

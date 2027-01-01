@@ -43,10 +43,16 @@ pack.attribution                                                                
   "bytes": N, "sha256": "..."}`, produced by `python -m orbit_transit region <id>`.
   A pack is self-describing (region, service window, feeds, licences), so the
   app can show "timetables valid until 31 Dec" and coverage honestly.
-- **Walking geometry**: walking times are straight line × `walkDetourFactor`
-  at `walkSpeedMps`. The app may replace access, transfer and egress legs with
-  a pedestrian route from the on-device street router; the timetable part does
-  not change.
+- **Walking geometry**: by default walking times are straight line ×
+  `walkDetourFactor` at `walkSpeedMps`. Pass a `WalkGraph` to `TransitRouter`
+  (the region pack's pedestrian/foot network, built by the app — transit-core
+  fetches nothing) and access, egress and transfer walks are routed over it
+  instead: real on-graph distances, and step-free paths when a query sets
+  `stepFree` (a change or first/last mile that can only be made by steps is then
+  treated as unreachable). A stop the graph does not cover keeps the
+  straight-line estimate. `WalkLeg.stepFree` reports true when a leg was
+  verified step-free on the graph. The app may still replace the geometry of
+  any walk leg with a route from the on-device street router.
 - **Live times are optional.** When the user turns live transit on, the app can
   ask a MOTIS server (self-hosted, or Transitous within its usage policy) for
   the same trip (`/api/v5/plan`) or for delays, and overlay them. Ids line up:
@@ -112,7 +118,7 @@ All integers little-endian. Container:
 | --- | --- | --- |
 | 0 | 4 bytes | magic `ORTP` |
 | 4 | u16 | major version = 1 (readers reject others) |
-| 6 | u16 | minor version = 2 (additive changes; 1 added `TACC`, 2 added `ENTR`) |
+| 6 | u16 | minor version = 3 (additive changes; 1 added `TACC`, 2 added `ENTR`, 3 added `ENTA`) |
 | 8 | u32 | section count N |
 | 12 | N × 24 bytes | directory: tag (4 ASCII), u32 offset, u32 stored length, u32 raw length, u32 CRC-32 of raw bytes, u8 codec (0 stored, 1 zlib/RFC 1950), 3 reserved |
 
@@ -133,6 +139,7 @@ are integer microdegrees.
 | `XFER` | for each stop in order: `u` count, then per footpath (targets ascending) target as `z` (target − stop) for the first and `u` (target − previous target) after, `u` metres (straight line), `u` minimum seconds (0 = walking time only) |
 | `TACC` | optional (minor 1): `u` trip count T (must equal the PATT total), then T `u8` GTFS `wheelchair_accessible` values (0 unknown, 1 yes, 2 no) in PATT trip order. Written only when some trip has the field; readers treat a missing section as all unknown |
 | `ENTR` | optional (minor 2): `u` count; per station entrance or exit (GTFS `stops.txt` `location_type` 2) of a station that has a platform in the pack: `z` Δlat, `z` Δlon (from the previous entrance), `s` name, `s` station id (the `STOP` station id of its platforms). Written only when the feeds have some; readers treat a missing section as no entrances |
+| `ENTA` | optional (minor 3): `u` count (must equal the ENTR total), then count `u8` GTFS `wheelchair_boarding` values (0 unknown, 1 yes, 2 no) for the entrances in ENTR order. Written only when some entrance has the field; readers treat a missing section as all unknown |
 
 A trip's arrival at position i is `start + Σ(dwell₀..dwellᵢ₋₁) + Σ(travel₁..travelᵢ)`,
 its departure that plus `dwellᵢ`; the reader expands profiles once into absolute
@@ -167,8 +174,9 @@ next step if real packs need it. Queries reuse their working arrays.
 ## Not in v1 (yet)
 
 - Arrive-by queries (reverse RAPTOR) and a full range-RAPTOR profile.
-- Footpaths are not transitively closed (a 300 m radius makes this rare) and
-  are straight lines; the app refines walking with the street router.
+- Footpaths are not transitively closed (a 300 m radius makes this rare).
+  Without a `WalkGraph` they are straight lines; the app refines walking with
+  the street router either way.
 - Trip shapes (legs are drawn stop to stop until a `SHAP` section exists),
   fares, block-based stay-seated transfers, trip-specific transfer rules.
 - `frequencies.txt` with `exact_times=0` is expanded like exact times (the

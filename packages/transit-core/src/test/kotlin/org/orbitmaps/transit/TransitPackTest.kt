@@ -48,11 +48,18 @@ class TransitPackTest {
         assertEquals("gtfs-mini:CEN", north.stationId)
         assertEquals(-1.2796, north.lat, 1e-9)
         assertEquals(36.8001, north.lon, 1e-9)
+        // Step-free status from the ENTA section: Central North is accessible, Kenyatta Avenue is not.
+        assertEquals(1, north.wheelchair)
+        assertEquals(2, byName.getValue("Kenyatta Avenue").wheelchair)
         // The entrances' station is the one its platforms name.
         assertEquals(pack.stop(Fixture.stop("C1")).stationId, north.stationId)
         // A pack without the section (older packs, feeds without entrances) has none.
         val older = TransitPack.read(PackBytes.container(PackBytes.sections().apply { remove("ENTR") }))
         assertTrue(older.entrances.isEmpty())
+        // A pack with entrances but no accessibility section (older minor version): status unknown (0).
+        val noAccess = TransitPack.read(PackBytes.container(PackBytes.sections().apply { remove("ENTA") }))
+        assertTrue(noAccess.entrances.isNotEmpty())
+        assertTrue(noAccess.entrances.all { it.wheelchair == 0 })
     }
 
     @Test

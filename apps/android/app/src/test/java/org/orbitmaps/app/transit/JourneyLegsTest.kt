@@ -84,6 +84,26 @@ class JourneyLegsTest {
     }
 
     @Test
+    fun stepFreeStatusShowsOnRidesAndChanges() {
+        // The feed's wheelchair_accessible becomes a short label on the ride.
+        assertEquals("Step-free", JourneyLegs.ride(ride().copy(wheelchairAccessible = 1), units, clock).access)
+        assertEquals("Not step-free", JourneyLegs.ride(ride().copy(wheelchairAccessible = 2), units, clock).access)
+        assertNull(JourneyLegs.ride(ride(), units, clock).access)
+
+        // A change routed step-free over the foot graph says so, after the timetable's change time.
+        val change = TransitLegUi.Walk(
+            1720, 1900, listOf(delta, central), 120, "Central", WalkKind.TRANSFER,
+            walkSec = 93, minChangeSec = 120, stepFree = true,
+        )
+        assertEquals(
+            listOf("Allow at least 2 min to change (timetable)", "Step-free"),
+            JourneyLegs.walk(change, units, null, null).notes,
+        )
+        // Unknown step-free status (straight-line estimate) adds no note.
+        assertTrue(JourneyLegs.walk(change.copy(stepFree = null), units, null, null).notes.none { it == "Step-free" })
+    }
+
+    @Test
     fun missingNamesAndPlacesFallBackPlainly() {
         assertEquals("1 stop · 12 min", JourneyLegs.ride(ride(stopsBetween = 0), units, clock).stops)
         assertEquals("Metro", JourneyLegs.ride(ride(line = "", headsign = ""), units, clock).title)

@@ -2,8 +2,10 @@ package org.orbitmaps.transit.internal
 
 import org.orbitmaps.transit.RouterOptions
 import org.orbitmaps.transit.TransitPack
+import org.orbitmaps.transit.WalkGraph
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 internal const val INF = Int.MAX_VALUE
 internal const val NO_PICKUP = 1
@@ -61,9 +63,15 @@ internal class Journey(
  *
  * Not thread-safe: one instance per thread (TransitRouter synchronises).
  */
-internal class Raptor(private val pack: TransitPack) {
+internal class Raptor(private val pack: TransitPack, private val graph: WalkGraph? = null) {
     private val n = pack.stopCount
     private var rounds = 0
+
+    /** On-graph transfer distances (metres, or INFINITY when unreachable), cached per [search] call. */
+    private val walkCache = HashMap<Long, Double>()
+
+    /** The walk used for a transfer between two stops: its displayed distance, time and step-free status. */
+    internal class WalkResult(val meters: Int, val sec: Int, val stepFree: Boolean?)
 
     // Per round k (0..rounds): ride arrivals and their labels, boarding times and theirs.
     private var rideArr = emptyArray<IntArray>()
@@ -158,6 +166,7 @@ internal class Raptor(private val pack: TransitPack) {
     ): List<Journey> {
         this.days = days
         this.opt = options
+        if (graph != null) walkCache.clear()
         val maxRides = options.maxTransfers + 1
         ensureRounds(maxRides)
         for (k in 0..maxRides) {
@@ -291,7 +300,8 @@ internal class Raptor(private val pack: TransitPack) {
                 }
                 for (x in pack.xferStart[s] until pack.xferStart[s + 1]) {
                     val t = pack.xferTarget[x]
-                    val walk = maxOf(pack.xferMinSec[x], options.walkSec(pack.xferMeters[x].toDouble()))
+                    val walk = footpathSec(s, t, pack.xferMinSec[x], pack.xferMeters[x])
+                    if (walk == INF) continue
                     val c = a + walk + options.transferSlackSec
                     if (c < bk[t] && c < bestBoard[t] && c < destBound) {
                         bk[t] = c
@@ -358,9 +368,60 @@ internal class Raptor(private val pack: TransitPack) {
 
     fun walkBetween(from: Int, to: Int, options: RouterOptions): Int {
         for (x in pack.xferStart[from] until pack.xferStart[from + 1]) {
-            if (pack.xferTarget[x] == to) return maxOf(pack.xferMinSec[x], options.walkSec(pack.xferMeters[x].toDouble()))
+            if (pack.xferTarget[x] == to) {
+                val sec = footpathSec(from, to, pack.xferMinSec[x], pack.xferMeters[x])
+                // A chosen transfer is always feasible; fall back to the straight line if the graph cannot
+                // re-derive it (e.g. a cap this reconstruction passes differently), never INF here.
+                return if (sec == INF) maxOf(pack.xferMinSec[x], options.walkSec(pack.xferMeters[x].toDouble())) else sec
+            }
         }
         error("no footpath $from -> $to")
+    }
+
+    /** The displayed walk for the transfer [from] -> [to]; never null for a footpath that exists. */
+    fun transferWalk(from: Int, to: Int): WalkResult {
+        for (x in pack.xferStart[from] until pack.xferStart[from + 1]) {
+            if (pack.xferTarget[x] == to) {
+                val straight = pack.xferMeters[x]
+                val minSec = pack.xferMinSec[x]
+                val estimate = WalkResult((straight * opt.walkDetourFactor).roundToInt(), maxOf(minSec, opt.walkSec(straight.toDouble())), null)
+                if (graph == null) return estimate
+                val base = graphMeters(from, to, straight, stepFree = false)
+                if (!base.isFinite()) return estimate // the graph does not cover this pair
+                if (!opt.stepFree) return WalkResult(base.roundToInt(), maxOf(minSec, opt.graphWalkSec(base)), null)
+                val sf = graphMeters(from, to, straight, stepFree = true)
+                if (sf.isFinite()) return WalkResult(sf.roundToInt(), maxOf(minSec, opt.graphWalkSec(sf)), true)
+                return estimate // chosen transfers are always feasible; this arm is not reached for one
+            }
+        }
+        return WalkResult(0, 0, null)
+    }
+
+    /**
+     * Walk seconds for the footpath [from]->[to] (its xfer min [minSec], straight
+     * [straightMeters]). Over a graph: the on-graph time where the graph covers
+     * the pair; [INF] when the pair is covered but has no step-free route under a
+     * step-free query (the only way needs steps); the estimate where the graph
+     * does not cover the pair (absence of graph is not evidence of steps).
+     */
+    private fun footpathSec(from: Int, to: Int, minSec: Int, straightMeters: Int): Int {
+        if (graph == null) return maxOf(minSec, opt.walkSec(straightMeters.toDouble()))
+        val base = graphMeters(from, to, straightMeters, stepFree = false)
+        if (!base.isFinite()) return maxOf(minSec, opt.walkSec(straightMeters.toDouble()))
+        if (!opt.stepFree) return maxOf(minSec, opt.graphWalkSec(base))
+        val sf = graphMeters(from, to, straightMeters, stepFree = true)
+        return if (sf.isFinite()) maxOf(minSec, opt.graphWalkSec(sf)) else INF
+    }
+
+    /** On-graph metres [from]->[to] for the given step-free setting (cached), or INFINITY; [straightMeters] bounds the search. */
+    private fun graphMeters(from: Int, to: Int, straightMeters: Int, stepFree: Boolean): Double {
+        val g = graph ?: return Double.POSITIVE_INFINITY
+        val key = (from.toLong() shl 22) or (to.toLong() shl 1) or (if (stepFree) 1L else 0L)
+        walkCache[key]?.let { return it }
+        val cap = maxOf(straightMeters * 3.0, straightMeters + 500.0)
+        val v = g.transferMeters(pack, from, to, cap, stepFree)
+        walkCache[key] = v
+        return v
     }
 
     /**

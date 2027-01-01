@@ -1,6 +1,5 @@
 package org.orbitmaps.transit
 
-import org.orbitmaps.transit.internal.INF
 import org.orbitmaps.transit.internal.Journey
 import org.orbitmaps.transit.internal.NO_PICKUP
 import org.orbitmaps.transit.internal.Raptor
@@ -42,8 +41,19 @@ public data class PlanResult(
  * its working arrays between queries, so steady-state queries do not allocate
  * per stop).
  */
-public class TransitRouter(public val pack: TransitPack) {
-    private val raptor = Raptor(pack)
+public class TransitRouter @JvmOverloads constructor(
+    public val pack: TransitPack,
+    /**
+     * Optional pedestrian graph (the region pack's foot network, built by the
+     * app). When given, access, egress and transfer walks are routed over it —
+     * real distances, step-free where asked — instead of straight-line
+     * estimates; a stop the graph cannot reach keeps the estimate (and, when
+     * the query is step-free, is dropped). Null: straight-line throughout, as
+     * before.
+     */
+    private val walkGraph: WalkGraph? = null,
+) {
+    private val raptor = Raptor(pack, walkGraph)
 
     /**
      * Itineraries from [from] to [to] leaving at or after [departEpochSec]:
@@ -63,12 +73,10 @@ public class TransitRouter(public val pack: TransitPack) {
      */
     @Synchronized
     public fun search(from: LatLon, to: LatLon, departEpochSec: Long, options: RouterOptions = RouterOptions()): PlanResult {
-        val accessM = nearby(from, options.maxAccessWalkMeters, options.maxAccessStops)
-        val egressM = nearby(to, options.maxEgressWalkMeters, options.maxAccessStops)
-        val access = accessM.map { it.first to options.walkSec(it.second) }
-        val egress = egressM.map { it.first to options.walkSec(it.second) }
-        val accessMeters = accessM.associate { it.first to it.second }
-        val egressMeters = egressM.associate { it.first to it.second }
+        val accessWalk = accessEgress(from, options.maxAccessWalkMeters, options)
+        val egressWalk = accessEgress(to, options.maxEgressWalkMeters, options)
+        val access = accessWalk.forRaptor
+        val egress = egressWalk.forRaptor
         val origin = Place("", from.lat, from.lon)
         val destination = Place("", to.lat, to.lon)
 
@@ -100,7 +108,7 @@ public class TransitRouter(public val pack: TransitPack) {
                     next = minOf(next, leave + 60)
                     val signature = j.rides.flatMap { listOf(it.trip, days.dates[it.day].toEpochDay().toInt(), it.boardPos, it.alightPos) }
                     if (seen.add(signature)) {
-                        out.add(toItinerary(j, days, origin, destination, accessMeters, egressMeters, options))
+                        out.add(toItinerary(j, days, origin, destination, accessWalk.info, egressWalk.info, options))
                         fresh = true
                     }
                 }
@@ -121,8 +129,8 @@ public class TransitRouter(public val pack: TransitPack) {
         val result = if (walkOnly != null) transit + walkOnly else transit
         return PlanResult(
             result.sortedWith(compareBy({ it.endEpochSec }, { it.transfers }, { -it.startEpochSec })),
-            stopNearOrigin = accessM.isNotEmpty(),
-            stopNearDestination = egressM.isNotEmpty(),
+            stopNearOrigin = accessWalk.near,
+            stopNearDestination = egressWalk.near,
         )
     }
 
@@ -169,12 +177,67 @@ public class TransitRouter(public val pack: TransitPack) {
         return if (out.size > limit) out.subList(0, limit).toList() else out
     }
 
-    private fun nearby(p: LatLon, radius: Double, limit: Int): List<Pair<Int, Double>> =
-        pack.nearbyStops(p.lat, p.lon, radius, limit)
+    /** A walk leg's displayed metres, walking seconds and (when known) step-free status. */
+    private class WalkInfo(val meters: Int, val sec: Int, val stepFree: Boolean?)
+
+    /** Access/egress stops for one end of a query, with the walk to each. */
+    private class AccessEgress(
+        /** (stop, walk seconds) for RAPTOR. */
+        val forRaptor: List<Pair<Int, Int>>,
+        /** stop -> the walk leg's displayed metres, seconds and step-free status. */
+        val info: Map<Int, WalkInfo>,
+        /** Whether any stop is physically within walking reach (before any step-free pruning). */
+        val near: Boolean,
+    )
+
+    /**
+     * Stops within [radius] of [p] and the walk to each: routed over [walkGraph]
+     * when it is given (real metres, step-free where asked, unreachable stops
+     * dropped or — off step-free — left with the straight-line estimate), else
+     * the straight-line estimate throughout.
+     */
+    private fun accessEgress(p: LatLon, radius: Double, options: RouterOptions): AccessEgress {
+        val candidates = pack.nearbyStops(p.lat, p.lon, radius, options.maxAccessStops)
+        if (candidates.isEmpty()) return AccessEgress(emptyList(), emptyMap(), false)
+        val g = walkGraph
+        val stops = IntArray(candidates.size) { candidates[it].first }
+        // Two passes over the graph: the plain foot distance says whether the graph covers a stop at
+        // all, the step-free one (only when asked) says whether it can be reached step-free.
+        val baseMeters = g?.accessMeters(pack, p.lat, p.lon, stops, radius, false)
+        val stepFreeMeters = if (g != null && options.stepFree) g.accessMeters(pack, p.lat, p.lon, stops, radius, true) else null
+        val forRaptor = ArrayList<Pair<Int, Int>>(candidates.size)
+        val info = HashMap<Int, WalkInfo>(candidates.size * 2)
+
+        fun straight(stop: Int, dist: Double) {
+            val sec = options.walkSec(dist)
+            forRaptor.add(stop to sec)
+            info[stop] = WalkInfo((dist * options.walkDetourFactor).roundToInt(), sec, null)
+        }
+
+        fun graph(stop: Int, meters: Double, stepFree: Boolean?) {
+            val sec = options.graphWalkSec(meters)
+            forRaptor.add(stop to sec)
+            info[stop] = WalkInfo(meters.roundToInt(), sec, stepFree)
+        }
+
+        for ((i, c) in candidates.withIndex()) {
+            val stop = c.first
+            val base = baseMeters?.get(i) ?: Double.POSITIVE_INFINITY
+            when {
+                g == null || !base.isFinite() -> straight(stop, c.second) // no graph, or it does not cover this stop
+                !options.stepFree -> graph(stop, base, null)
+                else -> {
+                    val sf = stepFreeMeters!![i]
+                    if (sf.isFinite()) graph(stop, sf, true) // else: covered but no step-free way — drop it
+                }
+            }
+        }
+        return AccessEgress(forRaptor, info, true)
+    }
 
     private fun stopPlace(s: Int): Place {
         val st = pack.stop(s)
-        return Place(st.name, st.lat, st.lon, s, st.gtfsId, st.platform)
+        return Place(st.name, st.lat, st.lon, s, st.gtfsId, st.platform, st.wheelchair, st.stationName, st.stationId)
     }
 
     private fun toItinerary(
@@ -182,17 +245,17 @@ public class TransitRouter(public val pack: TransitPack) {
         days: ServiceDays,
         origin: Place,
         destination: Place,
-        accessMeters: Map<Int, Double>,
-        egressMeters: Map<Int, Double>,
+        accessInfo: Map<Int, WalkInfo>,
+        egressInfo: Map<Int, WalkInfo>,
         options: RouterOptions,
     ): Itinerary {
         fun abs(t: Int): Long = days.dayStartEpoch + t
         val legs = ArrayList<Leg>()
         val firstDep = raptor.rideDeparture(j.rides.first())
-        val accessDist = accessMeters.getValue(j.accessStop)
-        if (accessDist >= 1.0) {
+        val access = accessInfo.getValue(j.accessStop)
+        if (access.meters >= 1) {
             legs.add(
-                WalkLeg(origin, stopPlace(j.accessStop), abs(firstDep - j.accessSec), abs(firstDep), (accessDist * options.walkDetourFactor).roundToInt(), WalkKind.ACCESS),
+                WalkLeg(origin, stopPlace(j.accessStop), abs(firstDep - j.accessSec), abs(firstDep), access.meters, WalkKind.ACCESS, access.stepFree),
             )
         }
         for ((i, r) in j.rides.withIndex()) {
@@ -231,23 +294,17 @@ public class TransitRouter(public val pack: TransitPack) {
                 val fromStop = pack.patternStops[base + r.alightPos]
                 val toStop = pack.patternStops[pack.patternStopStart[pack.tripPattern[next.trip]] + next.boardPos]
                 if (fromStop != toStop) {
-                    val walk = raptor.walkBetween(fromStop, toStop, options)
-                    val meters = transferMeters(fromStop, toStop)
+                    val t = raptor.transferWalk(fromStop, toStop)
                     val start = abs(raptor.rideArrival(r))
-                    legs.add(WalkLeg(calls.last().place, stopPlace(toStop), start, start + walk, (meters * options.walkDetourFactor).roundToInt(), WalkKind.TRANSFER))
+                    legs.add(WalkLeg(calls.last().place, stopPlace(toStop), start, start + t.sec, t.meters, WalkKind.TRANSFER, t.stepFree))
                 }
             }
         }
-        val egressDist = egressMeters.getValue(j.egressStop)
-        if (egressDist >= 1.0) {
+        val egress = egressInfo.getValue(j.egressStop)
+        if (egress.meters >= 1) {
             val start = abs(j.arrival - j.egressSec)
-            legs.add(WalkLeg(stopPlace(j.egressStop), destination, start, start + j.egressSec, (egressDist * options.walkDetourFactor).roundToInt(), WalkKind.EGRESS))
+            legs.add(WalkLeg(stopPlace(j.egressStop), destination, start, start + j.egressSec, egress.meters, WalkKind.EGRESS, egress.stepFree))
         }
         return Itinerary(legs)
-    }
-
-    private fun transferMeters(from: Int, to: Int): Int {
-        for (x in pack.xferStart[from] until pack.xferStart[from + 1]) if (pack.xferTarget[x] == to) return pack.xferMeters[x]
-        return INF
     }
 }

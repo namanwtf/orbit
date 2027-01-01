@@ -111,6 +111,7 @@ private fun RideRow(item: LegItem.Ride, time: String, last: Boolean) {
         Text(item.title, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(item.between, color = colors.muted, fontSize = 12.sp)
         Text(item.stops, color = colors.muted, fontSize = 12.sp)
+        item.access?.let { Text(it, color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 

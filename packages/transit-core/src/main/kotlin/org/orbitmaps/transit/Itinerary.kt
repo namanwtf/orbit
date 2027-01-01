@@ -11,6 +11,12 @@ public data class Place(
     val stop: Int = -1,
     val gtfsStopId: String = "",
     val platform: String = "",
+    /** Step-free boarding at this stop: 0 unknown, 1 accessible, 2 not (GTFS wheelchair_boarding); 0 for a free coordinate. */
+    val wheelchair: Int = 0,
+    /** Name of the parent station when the stop is a platform of one, else empty. */
+    val stationName: String = "",
+    /** Id of the parent station (matches [StationEntrance.stationId]), else empty. */
+    val stationId: String = "",
 )
 
 /** A vehicle's call at a stop; times are epoch seconds. */
@@ -27,9 +33,10 @@ public sealed interface Leg {
 public enum class WalkKind { ACCESS, TRANSFER, EGRESS, DIRECT }
 
 /**
- * Walking. Distances are the straight line times the router's detour factor;
- * the app may replace the geometry (and refine the time) with a pedestrian
- * route from the on-device street router.
+ * Walking. [distanceMeters] is the straight line times the router's detour
+ * factor, or, when the query ran over a [WalkGraph], the real distance on that
+ * pedestrian graph; the app may still replace the geometry with a route from
+ * the on-device street router.
  */
 public data class WalkLeg(
     override val from: Place,
@@ -38,6 +45,12 @@ public data class WalkLeg(
     override val endEpochSec: Long,
     val distanceMeters: Int,
     val kind: WalkKind,
+    /**
+     * Whether this walk is step-free: true when it was routed over a
+     * [WalkGraph] using only step-free edges, false when the routed path needs
+     * steps, null when it is a straight-line estimate (unknown).
+     */
+    val stepFree: Boolean? = null,
 ) : Leg
 
 public data class RideLeg(
@@ -120,6 +133,9 @@ public data class RouterOptions(
     }
 
     internal fun walkSec(meters: Double): Int = kotlin.math.ceil(meters * walkDetourFactor / walkSpeedMps).toInt()
+
+    /** Walking time for a real on-graph distance (already the walked length, so no detour factor). */
+    internal fun graphWalkSec(meters: Double): Int = kotlin.math.ceil(meters / walkSpeedMps).toInt()
 
     public companion object {
         /** The longest [maxTripDurationSec] accepted: two days. */

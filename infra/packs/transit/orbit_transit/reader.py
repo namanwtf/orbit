@@ -74,6 +74,7 @@ class Entrance:
     lon: float
     name: str
     station_id: str
+    wheelchair: int = 0  # 0 unknown, 1 accessible, 2 not accessible
 
 
 @dataclass
@@ -188,8 +189,14 @@ def read_pack(data: bytes) -> Pack:
             lat += r.z()
             lon += r.z()
             entrances.append(Entrance(lat / 1e6, lon / 1e6, S(r.u()), S(r.u())))
+        if b"ENTA" in sec:
+            r = Reader(sec[b"ENTA"])
+            if r.u() != len(entrances):
+                raise PackError("ENTA entrance count does not match ENTR")
+            for e in entrances:
+                e.wheelchair = r.byte()
 
-    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER", b"TACC", b"ENTR"}
+    known = {b"META", b"STRS", b"CAL ", b"AGCY", b"STOP", b"ROUT", b"PATT", b"XFER", b"TACC", b"ENTR", b"ENTA"}
     return Pack(
         meta, strings, base_day, num_days, services, agencies, stops, routes, patterns, transfers,
         [t for t in sec if t not in known], entrances,
