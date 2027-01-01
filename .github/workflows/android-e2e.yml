@@ -208,6 +208,11 @@ jobs:
           # A profile for this run only (not committed): Amsterdam's settings, a smaller box.
           sed -e "s/^BBOX=.*/BBOX=\"$E2E_CLIP_BBOX\"/" -e 's/^REGION_NAME=.*/REGION_NAME="Amsterdam centre"/' \
             infra/regions/amsterdam.env > "infra/regions/$REGION.env"
+          # This smoke test drives install/search/route; it does not exercise the
+          # hillshade, and the terrain toolchain (GDAL, tippecanoe) is not installed
+          # in this job. Force the optional terrain build off for the clip (a later
+          # line wins when the profile is sourced).
+          echo 'TERRAIN=0' >> "infra/regions/$REGION.env"
           # Map, search, road features and the Valhalla routing tiles, as the
           # Region packs workflow builds them.
           ./infra/scripts/package-region.sh "$REGION"
