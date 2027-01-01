@@ -186,6 +186,35 @@ class RouteRegionsTest {
     }
 
     @Test
+    fun aSmallRegionClippedBetweenSamplesIsStillOffered() {
+        // A ~4.5 km standalone pack the route only clips, sitting between two 10 km samples.
+        val route = listOf(LngLat(0.0, 0.0), LngLat(0.4, 0.0)) // ~44 km, samples near lon 0, .09, .18, .27, .36, .4
+        val tiny = region("tiny-city", "Tiny City", listOf(0.205, -0.02, 0.245, 0.02), mapMb = 5)
+        val withTiny = RegionLocator(listOf(tiny))
+        // Point sampling steps over it; the exact box geometry does not.
+        assertTrue(RouteRegions.crossed(route, withTiny).isEmpty())
+        assertTrue(org.orbitmaps.app.geo.crossesBbox(tiny.bbox, route))
+        val s = RouteRegions.missing(route, withTiny, installed = emptyList(), busy = emptySet())
+        assertEquals(listOf("tiny-city"), s.regions.map { it.id })
+        // Already on the phone, or downloading: never offered.
+        assertTrue(RouteRegions.missing(route, withTiny, installed = listOf(tiny), busy = emptySet()).isEmpty)
+        assertEquals(1, RouteRegions.missing(route, withTiny, installed = emptyList(), busy = setOf("tiny-city")).busy)
+    }
+
+    @Test
+    fun aClippedRegionInsideAChosenOneIsNotOfferedTwice() {
+        // A tiny pack clipped between samples but nested in a bigger pack the route already gets: no double offer.
+        val route = listOf(LngLat(-0.9, 0.25), LngLat(0.9, 0.25))
+        val country = region("country", "Country", listOf(-1.0, -1.0, 1.0, 1.0), mapMb = 80)
+        val tinyCity = region("tiny-city", "Tiny City", listOf(0.225, 0.24, 0.245, 0.26), mapMb = 5)
+        val locator = RegionLocator(listOf(country, tinyCity))
+        assertTrue(org.orbitmaps.app.geo.crossesBbox(tinyCity.bbox, route))
+        assertEquals(listOf("country"), RouteRegions.missing(route, locator, installed = emptyList(), busy = emptySet()).regions.map { it.id })
+        // Country on the phone covers the clipped city too: nothing offered.
+        assertTrue(RouteRegions.missing(route, locator, installed = listOf(country), busy = emptySet()).isEmpty)
+    }
+
+    @Test
     fun namesForTheConfirmation() {
         assertEquals("Kent", RouteRegions.names(listOf(kent)))
         assertEquals("Kent and Greater London", RouteRegions.names(listOf(kent, london)))

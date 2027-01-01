@@ -89,3 +89,65 @@ fun pointAlong(line: List<LngLat>, cum: DoubleArray, d: Double): Pair<LngLat, Do
 /** Is [p] inside a [west, south, east, north] box? */
 fun inBbox(bbox: List<Double>, p: LngLat): Boolean =
     bbox.size == 4 && p.lon >= bbox[0] && p.lon <= bbox[2] && p.lat >= bbox[1] && p.lat <= bbox[3]
+
+/**
+ * Does the polyline [line] touch a [west, south, east, north] box? True when a vertex is inside
+ * (edges included, as [inBbox]) or a segment crosses the box — so a long segment that passes
+ * straight through with no vertex inside still counts, which sampling the line point by point can
+ * miss. Like [inBbox], this is a plain bounds test: a box that wraps the antimeridian (west > east)
+ * is not understood (its own reader, [org.orbitmaps.app.packs.RegionLocator], handles those). An
+ * empty line, a single point outside the box, or a malformed box give false.
+ */
+fun crossesBbox(bbox: List<Double>, line: List<LngLat>): Boolean {
+    if (bbox.size != 4 || line.isEmpty()) return false
+    if (line.size == 1) return inBbox(bbox, line[0])
+    for (i in 1 until line.size) {
+        if (segmentCrossesBox(bbox, line[i - 1], line[i])) return true
+    }
+    return false
+}
+
+// Cohen–Sutherland region codes for a point against the box edges.
+private const val BOX_LEFT = 1
+private const val BOX_RIGHT = 2
+private const val BOX_BOTTOM = 4
+private const val BOX_TOP = 8
+
+private fun boxCode(bbox: List<Double>, lon: Double, lat: Double): Int {
+    var code = 0
+    if (lon < bbox[0]) code = code or BOX_LEFT else if (lon > bbox[2]) code = code or BOX_RIGHT
+    if (lat < bbox[1]) code = code or BOX_BOTTOM else if (lat > bbox[3]) code = code or BOX_TOP
+    return code
+}
+
+/** Cohen–Sutherland: does the segment [a]–[b] intersect the axis-aligned box [bbox]? Endpoints on an edge count. */
+private fun segmentCrossesBox(bbox: List<Double>, a: LngLat, b: LngLat): Boolean {
+    var x0 = a.lon
+    var y0 = a.lat
+    var x1 = b.lon
+    var y1 = b.lat
+    var c0 = boxCode(bbox, x0, y0)
+    var c1 = boxCode(bbox, x1, y1)
+    while (true) {
+        if (c0 and c1 != 0) return false // both endpoints share an outside half-plane: no crossing
+        if (c0 or c1 == 0) return true // what is left lies within the box
+        val out = if (c0 != 0) c0 else c1
+        val x: Double
+        val y: Double
+        when {
+            out and BOX_TOP != 0 -> { x = x0 + (x1 - x0) * (bbox[3] - y0) / (y1 - y0); y = bbox[3] }
+            out and BOX_BOTTOM != 0 -> { x = x0 + (x1 - x0) * (bbox[1] - y0) / (y1 - y0); y = bbox[1] }
+            out and BOX_RIGHT != 0 -> { y = y0 + (y1 - y0) * (bbox[2] - x0) / (x1 - x0); x = bbox[2] }
+            else -> { y = y0 + (y1 - y0) * (bbox[0] - x0) / (x1 - x0); x = bbox[0] }
+        }
+        if (out == c0) {
+            x0 = x
+            y0 = y
+            c0 = boxCode(bbox, x0, y0)
+        } else {
+            x1 = x
+            y1 = y
+            c1 = boxCode(bbox, x1, y1)
+        }
+    }
+}

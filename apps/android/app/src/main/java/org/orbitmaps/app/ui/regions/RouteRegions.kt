@@ -120,11 +120,20 @@ object RouteRegions {
     /**
      * The regions [line] crosses that are neither on the phone ([installed],
      * which also hide the samples they hold) nor downloading ([busy]).
+     *
+     * Sampling every [stepM] metres is enough for the common trip, but a small
+     * standalone pack the route only clips for less than a step can fall
+     * between two samples. [RoutePackBounds] catches those from the exact box
+     * geometry and they are added ([crossedWithClipped]), while a pack already
+     * covered by an installed region, or overlapping one the samples already
+     * found (its city inside a country on the list), is still left out so
+     * nothing is offered twice.
      */
     fun missing(line: List<LngLat>, locator: RegionLocator, installed: List<RegionPack>, busy: Set<String>, stepM: Double = SAMPLE_M): RouteRegionsSummary {
         if (line.isEmpty() || locator.regions.isEmpty()) return RouteRegionsSummary.NONE
         val onPhone = installed.map { it.id }.toSet()
-        val crossed = crossed(line, locator, { p -> RegionBanner.covered(p, locator, installed) }, stepM).filter { it.id !in onPhone }
+        val sampled = crossed(line, locator, { p -> RegionBanner.covered(p, locator, installed) }, stepM).filter { it.id !in onPhone }
+        val crossed = crossedWithClipped(line, locator, installed, onPhone, sampled)
         val (downloading, todo) = crossed.partition { it.id in busy }
         if (todo.isEmpty()) return RouteRegionsSummary(emptyList(), 0, 0, downloading.size)
         return RouteRegionsSummary(
@@ -133,6 +142,30 @@ object RouteRegions {
             installedBytes = todo.sumOf { it.bytesFor(PackKind.DEFAULT) },
             busy = downloading.size,
         )
+    }
+
+    /**
+     * [sampled] (the smallest region at each sample, on-phone regions already
+     * dropped) plus any pack the line's exact geometry crosses ([RoutePackBounds])
+     * that sampling stepped over: not on the phone, not covered by a region on
+     * the phone, and not overlapping a region the samples already found (so a
+     * city inside a listed country is not added on top of it). The extra packs
+     * come after the sampled ones, in route order.
+     */
+    internal fun crossedWithClipped(
+        line: List<LngLat>,
+        locator: RegionLocator,
+        installed: List<RegionPack>,
+        onPhone: Set<String>,
+        sampled: List<RegionPack>,
+    ): List<RegionPack> {
+        val sampledIds = sampled.mapTo(HashSet()) { it.id }
+        val extra = RoutePackBounds.crossed(line, locator.regions, onPhone).filter { r ->
+            r.id !in sampledIds &&
+                !RegionBanner.covered(LngLat(r.center[0], r.center[1]), locator, installed) &&
+                sampled.none { RoutePackBounds.boxesOverlap(it.bbox, r.bbox) }
+        }.sortedBy { RoutePackBounds.firstCrossing(line, it.bbox) }
+        return if (extra.isEmpty()) sampled else sampled + extra
     }
 
     /**
