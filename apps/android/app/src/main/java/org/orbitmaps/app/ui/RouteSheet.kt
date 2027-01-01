@@ -207,6 +207,12 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                // The selected route's elevation profile, when the pack's routing tiles carry elevation
+                // (none today, so usually absent): climb, drop and a small distance-vs-height chart.
+                routing.routes.getOrNull(routing.selected)?.elevation?.let { profile ->
+                    Spacer(Modifier.height(8.dp))
+                    ElevationChart(profile, units)
+                }
                 if (hintVisible) {
                     Text(
                         "Add fuel cost",

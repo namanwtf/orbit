@@ -21,6 +21,12 @@ data class PlaceDetails(
     val tags: List<String> = emptyList(),
     /** A street address as one line ("H-34, Sector 29, Gurgaon 122001"). */
     val address: String? = null,
+    /** A short offline description of the place (from the map data / a Wikipedia summary), already length-capped; never fetched. */
+    val description: String? = null,
+    /** The place's Wikidata id ("Q42"), for a "Wikipedia" credit line; never used to fetch anything. */
+    val wikidata: String? = null,
+    /** The OSM `wikipedia` tag ("en:Taj Mahal"), for the credit when there is no Wikidata id. */
+    val wikipedia: String? = null,
 ) {
     /** Trimmed, with blank strings treated as absent and duplicate chips removed. */
     fun normalized(): PlaceDetails = PlaceDetails(
@@ -29,6 +35,9 @@ data class PlaceDetails(
         openingHours = openingHours.cleaned(),
         tags = tags.mapNotNull { it.cleaned() }.distinct(),
         address = address.cleaned(),
+        description = description.cleaned(),
+        wikidata = wikidata.cleaned(),
+        wikipedia = wikipedia.cleaned(),
     )
 
     private fun String?.cleaned(): String? = this?.trim()?.ifBlank { null }
