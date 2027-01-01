@@ -253,8 +253,10 @@ data class NavUi(
     val tripTimeS: Double = 0.0,
     /**
      * Display-only ETA slowdown factor, eased across fixes ([org.orbitmaps.app.nav.EtaCorrection]):
-     * 1.0 when the car keeps the route's planned pace, higher when it is moving slower. Resets to 1.0
-     * for a new trip (carried across a "go there instead"). Only the shown arrival time uses it.
+     * 1.0 when the car keeps the route's planned pace, higher when it is moving slower. A new trip
+     * opens at the rider's learned pace for the route ([org.orbitmaps.app.nav.AdaptiveEta.initialFactor],
+     * 1.0 when nothing is learned yet) and eases toward this drive's pace; carried across a "go there
+     * instead". Only the shown arrival time uses it.
      */
     val etaFactor: Double = 1.0,
     /** How the user travels on this trip (puck, camera, which alerts apply). */
@@ -285,6 +287,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val downloads: RegionDownloads = RegionDownloads.get(orbit)
     private val gps: GpsLocationProvider = orbit.gps
     private val engine = orbit.navigation
+
+    /** The rider's learned pace for the adaptive ETA (nav/RiderSpeedProfile): read for the preview and a fresh trip, fed each fix. */
+    private val riderProfile = orbit.riderProfile
 
     /** The last reroute of the trip found no route (NavigationEngine.rerouteFailed): the turn card says so. */
     val rerouteFailed: StateFlow<Boolean> get() = engine.rerouteFailed
@@ -1939,7 +1944,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             replanning.during {
                 engine.stop()
                 _routing.update {
-                    it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0, entrance = null)
+                    it.copy(destination = place, stops = keptStops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.adaptiveDurationS(riderProfile.value), info.length)), tags = emptyList(), selected = 0, entrance = null)
                 }
                 startTrip(now.simulating, continuing = now)
             }
@@ -2140,7 +2145,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             replanning.during {
                 engine.stop()
                 _routing.update {
-                    it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.duration, info.length)), tags = emptyList(), selected = 0, entrance = entrance)
+                    it.copy(destination = destination, stops = stops, loading = false, error = null, routes = listOf(info), stats = listOf(RouteStats(info.adaptiveDurationS(riderProfile.value), info.length)), tags = emptyList(), selected = 0, entrance = entrance)
                 }
                 startTrip(now.simulating, continuing = now.copy(trip = now.trip.copy(done = now.trip.done + reachedMore)))
             }
@@ -2638,7 +2643,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // A long route has thousands of points and annotated segments: its models, the map's
                 // GeoJSON and the option cards are built here, off the main thread (nav/RoutePrep),
                 // and only the result goes into the state the sheet and the map read.
-                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode, via) }
+                val pace = riderProfile.value
+                val ready = withContext(Dispatchers.Default) { RoutePrep.prepare(found, choice.mode, via, pace) }
                 val routes = ready.routes
                 val viaServer = engine.mode == RoutingMode.ONLINE || routes.any { OnlineRouting.isOnline(it.route) }
                 _routing.update { it.copy(loading = false, routes = routes, stats = ready.stats, tags = ready.tags, selected = 0, online = viaServer, entrance = gate?.position) }
@@ -2724,7 +2730,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TravelRouting.current = r.choice
         val reached = continuing?.trip?.done ?: 0
         if (continuing == null) satelliteAutoOpen.onTripStart(sim, SystemClock.elapsedRealtime())
-        val fresh = NavUi(active = true, route = info, simulating = sim, sound = engine.soundMode, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached))
+        // The live ETA nudge opens at the rider's learned pace for this route (nav/AdaptiveEta), so the
+        // shown arrival reflects how they drive from the first second, then eases toward this drive's pace.
+        val etaSeed = org.orbitmaps.app.nav.AdaptiveEta.initialFactor(mode, info.etaSegments(), riderProfile.value)
+        val fresh = NavUi(active = true, route = info, simulating = sim, sound = engine.soundMode, mode = mode, trip = TripStops(remaining = r.stops, done = reached, legBase = reached), etaFactor = etaSeed)
         _nav.value = if (continuing != null) DestinationChange.continueTrip(continuing, fresh) else fresh
         legEndTrip = null
         _country.value = readCountry(origin())
@@ -2944,6 +2953,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val at = n.hud?.position ?: _location.value?.let { LngLat(it.longitude, it.latitude) }
         tripSafety.onTripEnd(n.mode, n.simulating, n.arrived, n.hud?.remainingM, n.drivenM, at)
         tripLogger.end(n.mode, n.simulating, n.drivenM, n.tripTimeS)
+        // Persist any pace learned this trip that the throttled writes did not catch (nav/RiderProfileStore).
+        riderProfile.flush()
     }
 
     /** "Walk back" on the parked-car card: walking directions to the remembered spot. */
@@ -3077,6 +3088,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Driven distance: forward progress only (a reroute restarts "travelled" near 0).
                 val step = if (prev != null && routeInfo === ui.route) (hud.travelled - prev).coerceIn(0.0, 500.0) else 0.0
                 val tripTime = if (ui.simulating) ui.tripTimeS + dt / 1000.0 * simWarp else (now - tripStartedAt) / 1000.0
+                // Learn this rider's pace on the fly (nav/RiderSpeedProfile): a measured fix only (not the
+                // simulator's, not one dead-reckoned through an outage), compared against the road's expected
+                // speed where the car is. Implausible samples are rejected inside; pure arithmetic, no network.
+                if (!ui.simulating && !estimatedFix && routeInfo === ui.route) {
+                    riderProfile.observe(ui.mode, routeInfo.expectedKmhAt(routeInfo.length - hud.remainingM), speed, step, dt / 1000.0)
+                }
                 // Display-only ETA correction, eased from the kept factor (EtaCorrection): compared each fix
                 // against the route's planned pace, applied next fix to the shown arrival time and the notification.
                 val etaFactor = org.orbitmaps.app.nav.EtaCorrection.smoothed(ui.etaFactor, routeInfo.length, routeInfo.duration, ui.drivenM + step, tripTime)

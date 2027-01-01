@@ -47,6 +47,9 @@ class OrbitApp : Application() {
         private set
     val navigation: NavigationEngine by lazy { NavigationEngine(this, http, gps).also(::keepSoundMode) }
 
+    /** The rider's learned pace for the adaptive ETA (nav/RiderSpeedProfile), on the phone only; never synced or sent. */
+    val riderProfile: org.orbitmaps.app.nav.RiderProfileStore by lazy { org.orbitmaps.app.nav.RiderProfileStore(this) }
+
     /** The app's own scope, on the main thread, for what outlives the phone's screen (the trip diary). */
     private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
 
