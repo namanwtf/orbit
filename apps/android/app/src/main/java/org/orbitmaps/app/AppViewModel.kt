@@ -273,6 +273,20 @@ data class NavUi(
 
 enum class Screen { MAP, PACKS, SETTINGS }
 
+/** The offline neural voice model's state for Settings (nav/NeuralVoiceStore). */
+data class NeuralVoiceUi(
+    /** The model's display name, e.g. "English (US)". */
+    val name: String,
+    /** The model is downloaded and ready. */
+    val installed: Boolean = false,
+    /** A download is running now. */
+    val downloading: Boolean = false,
+    /** Download progress 0..1 while [downloading]. */
+    val fraction: Float = 0f,
+    /** The last download error, shown until the next attempt. */
+    val error: String? = null,
+)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val orbit = app as OrbitApp
     private val store = orbit.settings
@@ -458,6 +472,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** How long the message chip shows a message about a tap on the "No GPS yet" bar (location/NetworkFix.Note); only while that message shows. */
     private val _messageNote = MutableStateFlow<org.orbitmaps.app.location.NetworkFix.Note?>(null)
     val messageNote: StateFlow<org.orbitmaps.app.location.NetworkFix.Note?> = _messageNote.asStateFlow()
+
+    /** The offline neural voice model: whether it is downloaded and, while downloading, its progress (Settings › Voice). */
+    private val _neuralVoice = MutableStateFlow(
+        NeuralVoiceUi(
+            name = engine.neuralVoiceModel.displayName,
+            installed = engine.neuralVoiceStore.isInstalled(engine.neuralVoiceModel),
+        ),
+    )
+    val neuralVoice: StateFlow<NeuralVoiceUi> = _neuralVoice.asStateFlow()
+    private var neuralVoiceJob: Job? = null
 
     private val _systemDark = MutableStateFlow(false)
     private val _now = MutableStateFlow(System.currentTimeMillis())
@@ -1430,6 +1454,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (before.batterySaver != store.value.batterySaver) updateBrowseLocation()
         if (before.breakReminder != store.value.breakReminder) tripSafety.scheduleBreak()
+    }
+
+    /**
+     * Download the offline neural voice model on demand (Settings › Voice). Like a region pack it is
+     * fetched ahead of time and never while a drive is in progress
+     * ([org.orbitmaps.app.nav.NeuralVoiceDownloadGate]); the foreground download service keeps the
+     * process alive. The bytes are verified against the published SHA-256 before the model is used
+     * (nav/NeuralVoiceStore); the platform voice keeps speaking until it is ready.
+     */
+    fun downloadNeuralVoice() {
+        if (_neuralVoice.value.downloading) return
+        val blocked = org.orbitmaps.app.nav.NeuralVoiceDownloadGate.blockedReason(
+            navigating = _nav.value.active,
+            userInitiated = true,
+        )
+        if (blocked != null) {
+            _message.value = blocked
+            return
+        }
+        val model = engine.neuralVoiceModel
+        _neuralVoice.update { it.copy(downloading = true, fraction = 0f, error = null) }
+        neuralVoiceJob = viewModelScope.launch {
+            try {
+                engine.neuralVoiceStore.install(model) { done, total ->
+                    val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+                    _neuralVoice.update { it.copy(fraction = fraction) }
+                }
+                _neuralVoice.update { it.copy(downloading = false, installed = true, fraction = 1f) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _neuralVoice.update { it.copy(downloading = false) }
+                throw e
+            } catch (e: Exception) {
+                _neuralVoice.update {
+                    it.copy(downloading = false, installed = engine.neuralVoiceStore.isInstalled(model), error = org.orbitmaps.app.packs.PackDownloads.describe(e))
+                }
+            }
+        }
+    }
+
+    /** Stop a running model download. */
+    fun cancelNeuralVoiceDownload() {
+        neuralVoiceJob?.cancel()
+        neuralVoiceJob = null
+        _neuralVoice.update { it.copy(downloading = false) }
+    }
+
+    /** Delete the downloaded neural voice model (frees its disk); guidance falls back to the device voice. */
+    fun removeNeuralVoice() {
+        val model = engine.neuralVoiceModel
+        engine.neuralVoiceStore.delete(model)
+        _neuralVoice.update { it.copy(installed = false, fraction = 0f, error = null) }
     }
 
     fun setRoutingMode(mode: RoutingMode) = routingPrefs.set(mode)

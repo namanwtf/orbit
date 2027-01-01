@@ -59,6 +59,10 @@ class OrbitApp : Application() {
         engine.soundMode = settings.value.sound
         engine.onSoundModeChange = { mode -> settings.update { it.copy(sound = mode) } }
         appScope.launch { settings.settings.map { it.sound }.distinctUntilChanged().collect { engine.soundMode = it } }
+        // The chosen speech engine (device voice or offline neural), kept the same way. It only ever
+        // changes from Settings, so the engine just follows the stored value.
+        engine.voiceEngine = settings.value.voiceEngine
+        appScope.launch { settings.settings.map { it.voiceEngine }.distinctUntilChanged().collect { engine.voiceEngine = it } }
     }
 
     /** The vehicle for trip cost and the trip diary switches (Settings, Vehicle and trips): one for the phone and the car. */

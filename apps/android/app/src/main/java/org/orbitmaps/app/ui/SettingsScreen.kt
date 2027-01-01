@@ -420,6 +420,20 @@ private fun buildGroups(
                         "The speaker button on the drive screen switches between the three and is remembered for the next trip.",
                 )
             },
+            SettingsEntry(listOf("Voice type", "engine", "neural", "natural voice", "offline voice", "download voice", "device voice", "standard voice")) {
+                Label("Voice type")
+                Segmented(
+                    org.orbitmaps.app.nav.VoiceEngineKind.entries.map { it to it.label },
+                    s.voiceEngine,
+                ) { e -> vm.updateSettings { it.copy(voiceEngine = e) } }
+                Hint(
+                    "The device voice, or a more natural voice that works fully offline.",
+                    more = "The natural voice reads a downloaded voice pack on your phone — no network, at any time. " +
+                        "Until it is downloaded, or if it cannot start, guidance uses the device voice instead, so nothing is ever missed. " +
+                        "The voice pack downloads ahead of your drive, like a region.",
+                )
+                if (s.voiceEngine == org.orbitmaps.app.nav.VoiceEngineKind.NEURAL) NeuralVoiceControls(vm)
+            },
             SettingsEntry(listOf("Landmarks in directions", "landmark", "after the bank", "temple", "metro station", "directions", "turn")) {
                 Toggle("Landmarks in directions", s.landmarks) { v -> vm.updateSettings { it.copy(landmarks = v) } }
                 Hint(
@@ -938,6 +952,31 @@ internal fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
             onCheckedChange = null,
             colors = orbitSwitchColors(),
         )
+    }
+}
+
+/**
+ * Download, progress and remove for the offline neural voice model (shown only when the natural
+ * voice is chosen). The device voice keeps speaking until the model is downloaded and loads.
+ */
+@Composable
+private fun NeuralVoiceControls(vm: AppViewModel) {
+    val colors = LocalOrbitColors.current
+    val voice by vm.neuralVoice.collectAsStateWithLifecycle()
+    voice.error?.let { Text(it, color = colors.dangerInk, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp)) }
+    when {
+        voice.downloading -> {
+            val percent = (voice.fraction * 100).toInt()
+            Text("Downloading ${voice.name}… $percent%", color = colors.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
+            SecondaryButton("Cancel download") { vm.cancelNeuralVoiceDownload() }
+        }
+        voice.installed -> {
+            Text("${voice.name} downloaded.", color = colors.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 4.dp))
+            SecondaryButton("Remove voice download") { vm.removeNeuralVoice() }
+        }
+        else -> {
+            SecondaryButton("Download ${voice.name} voice") { vm.downloadNeuralVoice() }
+        }
     }
 }
 

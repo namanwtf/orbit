@@ -272,6 +272,11 @@ dependencies {
     implementation(libs.xz)
     // On-device Valhalla (routing/): the engine runs against the region pack's tile tar.
     implementation(libs.valhalla.mobile)
+
+    // Offline neural text-to-speech for the natural voice (Apache-2.0, k2-fsa/sherpa-onnx). Its
+    // licence is picked up automatically by the generated About › Licences list (tools/licenses).
+    // No voice-model weights are bundled; they download on demand (nav/NeuralVoiceStore).
+    implementation(libs.sherpa.onnx)
     // Android Auto (car/): the phone-projected navigation app. The templates library only; the host
     // (Android Auto on the phone) draws the screens. No Play Services.
     implementation(libs.androidx.car.app)

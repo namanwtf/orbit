@@ -15,6 +15,10 @@ okhttp = "5.3.2"
 xz = "1.10"
 # On-device routing: Valhalla built for Android (MIT), github.com/Rallista/valhalla-mobile
 valhallaMobile = "0.6.6"
+# Offline neural text-to-speech (Apache-2.0), github.com/k2-fsa/sherpa-onnx. Used for the offline
+# natural voice; no model weights are bundled (fetched on demand, nav/NeuralVoiceStore).
+# TODO: confirm the exact Maven coordinates and latest version against the published AAR.
+sherpaOnnx = "1.10.34"
 androidxTestRunner = "1.7.0"
 androidxTestExtJunit = "1.3.0"
 # Android Auto (templates app for navigation), Apache-2.0, no Play Services: developer.android.com/jetpack/androidx/releases/car-app
@@ -41,6 +45,7 @@ org-json = { module = "org.json:json", version.ref = "orgJson" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 valhalla-mobile = { module = "io.github.rallista:valhalla-mobile", version.ref = "valhallaMobile" }
+sherpa-onnx = { module = "com.k2fsa.sherpa.onnx:sherpa-onnx", version.ref = "sherpaOnnx" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 androidx-car-app = { module = "androidx.car.app:app", version.ref = "carApp" }
