@@ -172,13 +172,46 @@ export const POI_RULES: readonly PoiRule[] = [
   { icon: 'worship', glyph: 'worship', category: 'worship', classes: ['place_of_worship'], minzoom: 15 },
 ];
 
-/** Categories still drawn while navigating by car: what a driver may stop for. */
-export const DRIVE_CATEGORIES: readonly PoiCategory[] = ['fuel', 'parking'];
-/** …except bicycle racks, which are no use to a driver. */
-export const DRIVE_EXCLUDED_ICONS: readonly string[] = ['bicycle-parking'];
+/**
+ * The points of interest kept on the map while navigating by car: a curated,
+ * zoom-tiered set of landmarks a driver steers by, plus the places a driver
+ * stops at. Everything else is hidden (setNavigationPois) so the follow map
+ * stays calm. The set is tiered for free by each rule's own `minzoom`, so it
+ * thins out with distance: the few most prominent landmarks (transit hubs)
+ * show from the low tiers, and more of them appear as the camera zooms in.
+ *
+ *  - stops a driver makes:        fuel, EV charging, car parking
+ *  - transit a driver steers by:  rail / metro / ferry / bus / tram stations
+ *  - prominent civic landmarks:   hospitals, places of worship, schools, colleges
+ *  - large destinations:          malls, supermarkets, parks
+ *
+ * Listed by icon id (each icon belongs to exactly one rule) so the set is
+ * explicit and can cross categories; the test pins the whole list and the
+ * zoom tier each entry draws from.
+ */
+export const DRIVE_ICONS: readonly string[] = [
+  // The driver's own stops.
+  'fuel',
+  'charging',
+  'parking',
+  // Transit hubs — the lowest tiers, so they show earliest and from far out.
+  'rail',
+  'metro',
+  'ferry',
+  'bus-station',
+  'tram',
+  // Civic landmarks people navigate by.
+  'hospital',
+  'worship',
+  'college',
+  'school',
+  // Large destinations.
+  'mall',
+  'supermarket',
+  'park',
+];
 
-export const isDriveRule = (r: PoiRule): boolean =>
-  DRIVE_CATEGORIES.includes(r.category) && !DRIVE_EXCLUDED_ICONS.includes(r.icon);
+export const isDriveRule = (r: PoiRule): boolean => DRIVE_ICONS.includes(r.icon);
 
 export const POI_IMAGE_PREFIX = 'poi-';
 export const poiImageId = (icon: string): string => `${POI_IMAGE_PREFIX}${icon}`;

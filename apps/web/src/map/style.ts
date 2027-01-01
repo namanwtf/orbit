@@ -28,8 +28,8 @@
  * colours) is in ./icons/poi.ts; scripts/export-sprites.mjs draws the badges.
  * One symbol layer per zoom tier, the most important tier on top, so it wins
  * collisions; inside a layer the tiles' `rank` decides. Minor tiers (z16+)
- * sit below the street names. While navigating by car only fuel, charging
- * and parking stay (setNavigationPois).
+ * sit below the street names. While navigating by car a curated, zoom-tiered
+ * set of landmarks stays and the rest is hidden (setNavigationPois, isDriveRule).
  *
  * Borders: state-level (admin_level 4), non-disputed boundaries are drawn.
  * Country borders only with `{ borders: view }` ([StyleOptions]; the native
@@ -57,21 +57,32 @@ export type ThemeId = 'night' | 'day';
 const NIGHT = {
   background: '#0c111b',
   land: '#121826',
-  water: '#0b2135',
-  waterLine: '#16364f',
-  park: '#112a1f',
-  wood: '#102a1e',
+  // A readable deep blue, clearly apart from the land so rivers, lakes and the sea read as water
+  // at night, while staying dark enough that HUD panels and water labels keep their contrast over it.
+  water: '#103049',
+  waterLine: '#1b4263',
+  // Parks and woods read as green at night (they were all but invisible before): park a lit garden
+  // green, wood a deeper forest green, both kept below the lightest area colour so panels stay legible.
+  park: '#163a28',
+  wood: '#143826',
   sand: '#1a1d22',
-  institutional: '#151b29',
-  cemetery: '#132a20',
+  // Institutional land (hospital, school and university grounds) and cemeteries lift off the land
+  // enough to read as their own districts: institutional a cool slate, cemetery a muted green.
+  institutional: '#1d2636',
+  cemetery: '#1a3326',
   building: '#172230',
-  buildingOutline: '#243247',
+  buildingOutline: '#2b3a52',
   /** 3D buildings: muted slate, a little lighter than the land (the light shades walls darker). */
-  building3d: '#1b2333',
-  /** Low blocks (no height in the data, a storey or so) sink towards the land; tall ones (40 m and up) lighten. */
-  building3dLow: '#171e2c',
-  building3dTall: '#2e3a52',
-  residential: '#121a27',
+  building3d: '#232d44',
+  /**
+   * Low blocks (a storey or so) sink towards the land; tall ones (40 m and up) lighten well clear of it,
+   * so a skyline reads by height — a wide low→tall spread gives the 3D city its relief. The light and the
+   * vertical gradient then darken each block's walls towards its foot, so roofs read lighter than walls.
+   */
+  building3dLow: '#151b28',
+  building3dTall: '#3f4d70',
+  // Built-up land lifts a touch off the bare land, so a city's residential fabric reads at night.
+  residential: '#161f30',
   rail: '#2a3346',
   path: '#2b3547',
   /** Cycle routes (cycleways, bicycle=designated): a bright teal, clearly apart from roads and water. */
@@ -142,11 +153,12 @@ const DAY: Palette = {
   institutional: '#ece7df',
   cemetery: '#d8e6cf',
   building: '#e7e1d6',
-  buildingOutline: '#d3ccbf',
+  buildingOutline: '#c9c1b2',
   /** 3D buildings: very light cool grey, as pale as the land, so roofs and walls read by shading alone. */
   building3d: '#eef0f3',
-  building3dLow: '#eae9e5',
-  building3dTall: '#f7f8fa',
+  /** A wider low→tall spread by day too: low blocks a warm shade off the land, tall ones to white, so massing reads. */
+  building3dLow: '#e4e2dd',
+  building3dTall: '#ffffff',
   residential: '#edeae3',
   rail: '#b8bcc6',
   path: '#c9c3b8',
@@ -1297,13 +1309,15 @@ export function applyTheme(
 }
 
 /**
- * Navigation mode: while navigating, hide every point of interest except fuel,
- * charging and parking (the camera follows the route, so what is on screen is
- * what is near it). Cheap: a visibility flip on a few layers, never a style
- * reload; layers already in the wanted state are left alone. NavController
- * turns it on when a trip starts, again after a style load, and off at the end.
- * The Android app applies the same set (metadata["orbit:navigation-hidden-layers"]
- * in the exported style).
+ * Navigation mode: while navigating, hide the minor points of interest and keep
+ * a curated, zoom-tiered set of landmarks a driver steers by (the driving set,
+ * isDriveRule: transit hubs, hospitals, places of worship, schools and colleges,
+ * malls and supermarkets, parks, and the driver's own stops — fuel, charging and
+ * parking). The camera follows the route, so what is on screen is near it. Cheap:
+ * a visibility flip on a few layers, never a style reload; layers already in the
+ * wanted state are left alone. NavController turns it on when a trip starts, again
+ * after a style load, and off at the end. The Android app applies the same set
+ * (metadata["orbit:navigation-hidden-layers"] in the exported style).
  */
 export function setNavigationPois(
   map: Pick<import('maplibre-gl').Map, 'getLayer' | 'getLayoutProperty' | 'setLayoutProperty'>,

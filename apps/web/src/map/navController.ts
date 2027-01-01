@@ -111,8 +111,9 @@ export class NavController {
     this.puck.arrow.setLngLat(route.line[0]!).addTo(map);
     this.flag = createDestinationFlag().setLngLat(route.line[route.line.length - 1]!).addTo(map);
     map.on('render', this.onRender);
-    // Navigation map mode: only fuel, charging and parking among the points of interest. A visibility
-    // flip on a few layers (themes switch paint in place and keep it); a reloaded style gets it again.
+    // Navigation map mode: keep the curated driving set of landmarks among the points of interest and
+    // hide the rest. A visibility flip on a few layers (themes switch paint in place and keep it); a
+    // reloaded style gets it again.
     setNavigationPois(map, true);
     map.on('style.load', this.onStyleLoad);
     exposeDebug(this);

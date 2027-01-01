@@ -38,7 +38,7 @@ import {
   type ThemeId,
 } from './style';
 import {
-  DRIVE_CATEGORIES,
+  DRIVE_ICONS,
   POI_CATEGORIES,
   POI_RULES,
   POI_THEMES,
@@ -399,7 +399,7 @@ describe('map style', () => {
       expect(l.minzoom).toBeGreaterThanOrEqual(MINOR_POI_TIER);
     }
     // Placement priority (top first): places, major POIs, shields, road names, minor POIs.
-    expect(ids.indexOf('place-major')).toBeGreaterThan(ids.indexOf('poi-z13'));
+    expect(ids.indexOf('place-major')).toBeGreaterThan(ids.indexOf('poi-drive-z13'));
     expect(ids.indexOf('poi-z15')).toBeGreaterThan(ids.indexOf('road-shield'));
     expect(ids.indexOf('road-shield')).toBeGreaterThan(ids.indexOf('road-label-major'));
     expect(ids.indexOf('road-label-major')).toBeGreaterThan(first);
@@ -432,8 +432,10 @@ describe('points of interest', () => {
     const seen = groups.flatMap((g) => g.rules.map((r) => r.icon));
     expect(seen.sort()).toEqual(POI_RULES.map((r) => r.icon).sort());
     const ids = style.layers.map((l) => l.id);
-    expect(ids.indexOf('poi-z13')).toBeGreaterThan(ids.indexOf('poi-z14'));
-    expect(ids.indexOf('poi-z14')).toBeGreaterThan(ids.indexOf('poi-z15'));
+    // Most important (lowest-zoom) tier on top. The z13 tier is all driving-set landmarks (transit hubs).
+    expect(ids.indexOf('poi-drive-z13')).toBeGreaterThan(ids.indexOf('poi-drive-z14'));
+    expect(ids.indexOf('poi-drive-z14')).toBeGreaterThan(ids.indexOf('poi-z15'));
+    expect(ids.indexOf('poi-z15')).toBeGreaterThan(ids.indexOf('poi-z16'));
     expect(ids.indexOf('poi-z16')).toBeGreaterThan(ids.indexOf('poi-z17'));
   });
 
@@ -441,15 +443,19 @@ describe('points of interest', () => {
     const cases: [Props, number, string, string][] = [
       [{ class: 'fuel', subclass: 'fuel', rank: 3 }, 14, 'poi-drive-z14', 'poi-fuel'],
       [{ class: 'fuel', subclass: 'charging_station' }, 16, 'poi-drive-z16', 'poi-charging'],
-      [{ class: 'grocery', subclass: 'supermarket' }, 15, 'poi-z15', 'poi-supermarket'],
+      // Supermarkets and malls are large destinations in the driving set; a greengrocer is not.
+      [{ class: 'grocery', subclass: 'supermarket' }, 15, 'poi-drive-z15', 'poi-supermarket'],
       [{ class: 'grocery', subclass: 'greengrocer' }, 16, 'poi-z16', 'poi-grocery'],
-      [{ class: 'hospital', subclass: 'hospital' }, 14, 'poi-z14', 'poi-hospital'],
+      // Hospitals are a driving-set landmark; a clinic (drawn as a doctor) is not.
+      [{ class: 'hospital', subclass: 'hospital' }, 14, 'poi-drive-z14', 'poi-hospital'],
       [{ class: 'hospital', subclass: 'clinic' }, 16, 'poi-z16', 'poi-doctor'],
-      [{ class: 'railway', subclass: 'station' }, 13, 'poi-z13', 'poi-rail'],
-      [{ class: 'railway', subclass: 'subway' }, 13, 'poi-z13', 'poi-metro'],
+      // Transit hubs lead the driving set from the lowest zoom tier.
+      [{ class: 'railway', subclass: 'station' }, 13, 'poi-drive-z13', 'poi-rail'],
+      [{ class: 'railway', subclass: 'subway' }, 13, 'poi-drive-z13', 'poi-metro'],
       [{ class: 'library', subclass: 'books' }, 16, 'poi-z16', 'poi-books'],
-      [{ class: 'place_of_worship', subclass: 'hindu' }, 15, 'poi-z15', 'poi-worship'],
+      [{ class: 'place_of_worship', subclass: 'hindu' }, 15, 'poi-drive-z15', 'poi-worship'],
       [{ class: 'parking', subclass: 'parking' }, 16, 'poi-drive-z16', 'poi-parking'],
+      // Bicycle parking stays out of the driving set (no use to a driver).
       [{ class: 'bicycle_parking', subclass: 'bicycle_parking' }, 17, 'poi-z17', 'poi-bicycle-parking'],
     ];
     for (const [props, zoom, layer, icon] of cases) {
@@ -474,13 +480,17 @@ describe('points of interest', () => {
     }
   });
 
-  it('hides everything but fuel, charging and car parking while navigating', () => {
+  it('keeps the curated landmark driving set while navigating and hides the rest', () => {
     const groups = poiLayerGroups();
     expect(NAV_HIDDEN_LAYERS).toEqual(groups.filter((g) => !g.drive).map((g) => g.id));
     const kept = groups.filter((g) => g.drive).flatMap((g) => g.rules);
-    expect(kept.map((r) => r.icon).sort()).toEqual(['charging', 'fuel', 'parking']);
-    for (const r of kept) expect(DRIVE_CATEGORIES).toContain(r.category);
+    // Exactly the curated set, no more, no less; each icon belongs to one rule, so they line up.
+    expect(kept.map((r) => r.icon).sort()).toEqual([...DRIVE_ICONS].sort());
     expect(POI_RULES.filter(isDriveRule).length).toBe(kept.length);
+    // The driver's own stops are still in the set.
+    for (const icon of ['fuel', 'charging', 'parking']) expect(kept.map((r) => r.icon)).toContain(icon);
+    // The driving set spans tiers z13–z16, so it thins out with distance (transit hubs from z13).
+    expect([...new Set(kept.map((r) => r.minzoom))].sort((a, b) => a - b)).toEqual([13, 14, 15, 16]);
   });
 
   it('switches navigation mode with layer visibility only, and back', () => {

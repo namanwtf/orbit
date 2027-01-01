@@ -4,10 +4,12 @@ import org.json.JSONObject
 
 /**
  * Navigation map mode: the point-of-interest layers hidden while navigating,
- * and the visibility each of them has otherwise. With them hidden, the map
- * the follow camera shows is roads, the route and the places a driver stops
- * at (fuel, charging, parking: the style's "poi-drive-*" layers stay), and
- * MapLibre places and draws fewer symbols on every frame.
+ * and the visibility each of them has otherwise. With them hidden, the map the
+ * follow camera shows is roads, the route and a curated, zoom-tiered set of
+ * landmarks a driver steers by — transit hubs, hospitals, places of worship,
+ * schools, large destinations and the driver's own stops (the style's
+ * "poi-drive-*" layers stay) — and MapLibre places and draws fewer symbols on
+ * every frame.
  *
  * The set comes from the style itself: apps/web/scripts/export-style.mjs
  * writes the web style's NAV_HIDDEN_LAYERS into
