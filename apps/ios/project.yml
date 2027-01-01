@@ -1,0 +1,79 @@
+# XcodeGen project definition for the Orbit iPhone app.
+#
+# The .xcodeproj is generated from this file, not committed — so the project is
+# reproducible from text and there is no binary to drift or conflict. On a Mac:
+#
+#     brew install xcodegen          # once
+#     cd apps/ios && xcodegen generate
+#     open Orbit.xcodeproj
+#
+# Before generating, build the shared guidance core so the XCFramework it
+# references exists (see ../../docs/ios.md):
+#
+#     cd ../../packages/guidance-core
+#     ./gradlew assembleGuidanceCoreReleaseXCFramework
+#
+# Versions below are pinned as a starting point and must be resolved and checked
+# on a Mac — none of this has been compiled here (no Apple toolchain).
+name: Orbit
+options:
+  bundleIdPrefix: org.orbitmaps
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+
+packages:
+  # The non-UI core: pack contract, pack store, region/tile plumbing, HUD model.
+  # A local Swift package so `swift test` guards it like the Android JVM tests.
+  OrbitKit:
+    path: OrbitKit
+  # Route following — the same engine as Android (Kotlin bindings there, Swift
+  # here). Pinned to match the Android app's Ferrostar core 0.59.
+  Ferrostar:
+    url: https://github.com/stadiamaps/ferrostar
+    exactVersion: 0.59.0
+  # MapLibre Swift: the SwiftUI DSL wrapper over MapLibre Native (iOS). It
+  # brings MapLibre Native transitively; FerrostarMapLibreUI builds on it.
+  MapLibreSwiftUI:
+    url: https://github.com/maplibre/swiftui-dsl
+    from: 0.6.0
+  # MapLibre Native (iOS) distribution — the C++ map core, same renderer family
+  # as the Android app's MapLibre Native 13.8. iOS versions number separately.
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    from: 6.5.0
+
+targets:
+  Orbit:
+    type: application
+    platform: iOS
+    info:
+      path: App/Resources/Info.plist
+    sources:
+      - path: App/Sources
+      - path: CarPlay/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.orbitmaps.app
+        PRODUCT_NAME: Orbit
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+    dependencies:
+      - package: OrbitKit
+        product: OrbitKit
+      - package: Ferrostar
+        product: FerrostarCore
+      - package: Ferrostar
+        product: FerrostarMapLibreUI
+      - package: MapLibreSwiftUI
+        product: MapLibreSwiftUI
+      - package: MapLibre
+        product: MapLibre
+      # The shared guidance logic, built from packages/guidance-core as a static
+      # XCFramework (run the gradle task above first). Static, so not embedded.
+      - framework: ../../packages/guidance-core/build/XCFrameworks/release/GuidanceCore.xcframework
+        embed: false

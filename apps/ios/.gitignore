@@ -1,0 +1,15 @@
+# Generated Xcode project — regenerate from project.yml with `xcodegen generate`.
+*.xcodeproj/
+*.xcworkspace/
+
+# Xcode / SwiftPM build output and local state
+.build/
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+Package.resolved
+.swiftpm/
+
+# macOS
+.DS_Store
