@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.orbitmaps.app.map.MapController
+import org.orbitmaps.app.map.RouteSmoothing
 import org.orbitmaps.app.ui.ModeTags
 import org.orbitmaps.app.ui.RouteStats
 
@@ -29,8 +30,10 @@ class RoutePrepTest {
             assertTrue(built(info, "colorStops"))
             assertTrue(built(info, "alternateFeatures"))
             assertTrue(built(info, "highway"))
-            assertEquals(MapController.lineFeature(info.line), info.lineGeoJson)
+            // Drawn lines are smoothed once here (map/RouteSmoothing); the plain line feature is the smoothed line.
+            assertEquals(MapController.lineFeature(info.displayLine), info.lineGeoJson)
             assertEquals(6_000, info.line.size)
+            assertTrue(info.displayLine.size in 6_000..(6_000 + RouteSmoothing.MAX_ADDED))
             assertTrue(info.runs.isNotEmpty())
             assertTrue(info.length in 120_000.0..130_000.0)
         }
@@ -50,7 +53,7 @@ class RoutePrepTest {
             assertEquals(1, fs.length())
             val p = fs.getJSONObject(0).getJSONObject("properties")
             assertEquals(org.orbitmaps.app.map.RouteLevels.WHOLE, p.getString(org.orbitmaps.app.map.RouteLevels.KIND))
-            assertEquals(info.line.size, fs.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").length())
+            assertEquals(info.displayLine.size, fs.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").length())
             assertTrue(info.colorStops.size >= 2)
             // Nothing driven before the trip: no grey over it.
             val plan = org.orbitmaps.app.map.TrailPlan(info.trail)
