@@ -27,3 +27,6 @@ valhalla_tiles.tar
 .idea/
 *.swp
 __pycache__/
+
+# Stray agent worktrees (per-session, never part of the repo)
+.claude/worktrees/
