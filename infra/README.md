@@ -239,8 +239,9 @@ checked by `packs_manifest.py validate`):
   published too. Release assets are served without `Content-Encoding`, so the
   compression has to be a separate file.
 - `xz` (optional, only on `search-index-v2`, `features`, `routing`, `map`,
-  `transit`, `terrain`, `contours`): an xz copy, `<name>.xz`, described like
-  `gzip`. One `.xz` stream (LZMA2) that decodes within 16 MiB
+  `transit`, `terrain`, `contours`, `satellite`): an xz copy, `<name>.xz`,
+  described like `gzip` (the already-compressed raster kinds `terrain`,
+  `contours` and `satellite` rarely shrink enough to publish one). One `.xz` stream (LZMA2) that decodes within 16 MiB
   (`package-region.sh` uses an 8 MiB dictionary, about 9 MiB to decode;
   `validate` refuses a copy that needs more). Apps that know the field
   download it instead of the `gzip` copy and decompress it as it streams in,
@@ -377,8 +378,63 @@ part of the default download: the app offers them per region ("Terrain", about
 `TERRAIN=0` (the default) leaves them out, and a rebuilt region without them
 no longer lists them. Tests: `python3 -I infra/scripts/test_terrain.py`.
 
-Sizes per region: see [Pack size](#pack-size). Transit files are capped at
-`TRANSIT_MAX_MB` (16 MB).
+Optional offline satellite imagery: with `SATELLITE=1`, `package-region.sh` also
+runs `build-satellite.sh`, which builds `<id>-satellite.pmtiles` (true-colour
+raster tiles up to `SATELLITE_MAXZOOM`, z13 by default, drawn by the app as a
+baselayer) from open Copernicus **Sentinel-2 L2A** surface-reflectance scenes with
+`satellite.py` and lists it in the manifest entry (`packs_manifest.py entry
+--satellite`). It is self-built so the satellite layer works with no network,
+unlike today's online source. The steps: `search` queries a STAC API
+(`SATELLITE_STAC`, default [earth-search](https://earth-search.aws.element84.com/v1),
+free and anonymous, which indexes the Sentinel-2 cloud-optimised GeoTIFFs on the
+AWS open-data mirror) for the least-cloud scenes in a season window
+(`SATELLITE_SEASON`, an inclusive `MM-MM`; `SATELLITE_YEAR`; `SATELLITE_MAX_CLOUD`);
+`tiles` cloud-masks each scene with its SCL band, mosaics them least-cloud first,
+true-colour corrects, reprojects to web mercator and tiles to JPEG (or WEBP,
+`SATELLITE_FORMAT`). It is off by default and a **heavy** step: it needs the GDAL
+python bindings (or rasterio), numpy, Pillow and the `pmtiles` package, and reads
+gigabytes of scene bands over the network per region. It is not part of the default
+download: the app offers it per region ("Satellite"). `satellite.py plan` prints a
+tile count and a byte estimate and warns over `SATELLITE_BUDGET_MB` (200 MB
+default), in line with the shrink-packs priority. Credit: "Contains modified
+Copernicus Sentinel data". Tests (tile maths, the STAC query, scene selection, the
+SCL cloud mask, true-colour correction, least-cloud compositing, size budgeting and
+the archive writer on synthetic fixtures — not a real scene download):
+`python3 -I infra/scripts/test_satellite.py`.
+
+No credential is needed for the default earth-search endpoint. A STAC that needs one
+(e.g. Microsoft's Planetary Computer, which signs asset URLs with a token) takes it
+from the environment of the tool that reads the assets; **no key is hardcoded and
+none is a secret in the repo**. A global offline satellite layer is a large data,
+storage, bandwidth, licensing and hosting undertaking, so this builds the pipeline
+and the pack/serving contract, not global tiles; see
+[Data, storage and licensing](#satellite-data-storage-and-licensing) below for the
+honest assessment and the decisions an owner must make.
+
+#### Satellite: data, storage and licensing
+
+- **Data source.** Copernicus Sentinel-2 L2A (surface reflectance, 10 m for the
+  true-colour bands), open under the
+  [Copernicus (Legal Notice on the use of Copernicus Sentinel Data)](https://sentinels.copernicus.eu/web/sentinel/terms-conditions)
+  terms: free to use and redistribute with the credit "Contains modified Copernicus
+  Sentinel data [year]". Mirrored as cloud-optimised GeoTIFFs on public open-data
+  buckets (AWS `sentinel-s2-l2a`, Google, Microsoft Planetary Computer), indexed by
+  STAC APIs such as earth-search.
+- **Per-region storage (rough, JPEG q80, z0–13).** A city box (~0.5° × 0.5°, e.g.
+  Delhi NCR) is on the order of tens of MB; a small country tens to low hundreds of
+  MB; a large country or continent is multiple GB and will exceed a GitHub release
+  asset (2 GiB) and any sane per-region budget. `satellite.py plan` prints the
+  estimate per box so a region can be split or capped at a lower `SATELLITE_MAXZOOM`.
+  Because it is optional and per-region, a user only ever downloads the regions they
+  ask for, never a global layer.
+- **Bandwidth to build.** Each region reads gigabytes of scene bands from the
+  open-data bucket during `tiles` (many scenes × three 10 m bands + SCL); budget CI
+  time and egress accordingly, or build regions on a host near the bucket.
+- **Hosting decision (for the owner).** The built `.pmtiles` are published as release
+  assets like every other pack, so per-region imagery needs no new infrastructure —
+  but deciding *which* regions ship a satellite layer, at what max zoom and refresh
+  cadence, and the total release size that implies, is a product/hosting call. A
+  global, always-fresh layer is explicitly **out of scope** for this pipeline.
 
 ### Transit timetables
 

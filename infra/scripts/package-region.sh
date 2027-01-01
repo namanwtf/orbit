@@ -15,6 +15,8 @@
 #   <id>-valhalla.tar      Valhalla tile extract for THIS region only
 #   <id>-terrain.pmtiles   optional (TERRAIN=1): elevation tiles for the hillshade, and
 #   <id>-contours.pmtiles  contour lines, from the Copernicus DEM (build-terrain.sh)
+#   <id>-satellite.pmtiles optional (SATELLITE=1): true-colour imagery tiles from open
+#                          Copernicus Sentinel-2 L2A scenes (build-satellite.sh)
 #   <id>-transit.bin       public transport timetables (only where open GTFS
 #                          feeds have service in the region; see below)
 #   <id>.region.json       this region's manifest entry (CI merges these)
@@ -327,6 +329,26 @@ case "$TERRAIN" in
   *) die "TERRAIN must be 0 or 1 (got $TERRAIN)" ;;
 esac
 
+# --- optional offline satellite imagery (Sentinel-2 true-colour tiles) -----------
+SATELLITE_OUT="$PACKS_DIR/$REGION-satellite.pmtiles"
+has_satellite=0
+case "$SATELLITE" in
+  1)
+    if [[ "$BUILD" == 1 || ! -s "$SATELLITE_OUT" ]]; then
+      log "satellite: building from open Copernicus Sentinel-2 L2A scenes (SATELLITE=1)"
+      "$here/build-satellite.sh"
+    else
+      log "have $(basename "$SATELLITE_OUT")"
+    fi
+    has_satellite=1
+    ;;
+  0)
+    log "satellite: left out (SATELLITE=0)"
+    rm -f "$SATELLITE_OUT"
+    ;;
+  *) die "SATELLITE must be 0 or 1 (got $SATELLITE)" ;;
+esac
+
 log "copying pack files → $PACKS_DIR"
 put "$PMTILES_OUT" "$PACKS_DIR/$REGION.pmtiles"
 put "$SEARCH_OUT" "$PACKS_DIR/$REGION-search.json"
@@ -437,6 +459,7 @@ if [[ "$has_transit" == 1 ]]; then optional+=(--transit); fi
 if [[ "$keep_transit" == 1 ]]; then optional+=(--keep-published transit --published "$PUBLISHED_MANIFEST"); fi
 if [[ "$has_search_bin" == 1 ]]; then optional+=(--search-index); fi
 if [[ "$has_terrain" == 1 ]]; then optional+=(--terrain); fi
+if [[ "$has_satellite" == 1 ]]; then optional+=(--satellite); fi
 # Absolute file URLs (CI), and where the region sits in the world catalog.
 if [[ -n "$PACK_URL_BASE" ]]; then optional+=(--base-url "${PACK_URL_BASE%/}/$PACK_RELEASE/"); fi
 if [[ -n "${REGION_CONTINENT:-}" ]]; then optional+=(--continent "$REGION_CONTINENT"); fi

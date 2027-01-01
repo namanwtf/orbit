@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Region-pack manifest (packs.json) for the Orbit apps. Standard library only.
 
-    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--search-index]
+    entry    --id ID --name NAME --bbox W,S,E,N --version YYYYMMDD [--country CC] [--transit] [--terrain] [--satellite] [--search-index]
              [--gzip KIND]… [--xz KIND]… [--base-url URL] [--continent C] [--parent ID] [--path "A|B"]
              [--countries "CC CC…"] [--source-url URL]… [--source-clip HOW] [--source-fallback]
              [--built-at ISO] [--keep-published KIND --published packs.json] [--delta-base MAP.pmtiles]
@@ -17,6 +17,8 @@
              know it download and open instead of <id>-search.json.
              --terrain adds the optional terrain files <id>-terrain.pmtiles (elevation tiles for
              a hillshade) and <id>-contours.pmtiles (contour lines); see terrain.py.
+             --satellite adds the optional offline satellite imagery <id>-satellite.pmtiles
+             (true-colour raster tiles from Sentinel-2); see satellite.py.
              --gzip KIND also describes <file>.gz, a gzip copy of that kind's file
              (a smaller download; apps that know it fetch it and decompress it).
              --xz KIND also describes <file>.xz, an xz copy of that kind's file
@@ -116,7 +118,10 @@ region that spans borders, and manifests written before it existed have none.
 open timetables have no such entry. "terrain" (Terrarium PNG elevation tiles) and
 "contours" (vector contour lines) are optional PMTiles archives built from the
 Copernicus DEM (terrain.py); apps offer them as an extra download per region and
-they are not counted in the default download size. "search-index-v2" (optional,
+they are not counted in the default download size. "satellite" (true-colour raster
+tiles, JPEG or WEBP) is an optional PMTiles archive built from open Copernicus
+Sentinel-2 L2A scenes (satellite.py), offered as an extra download per region in
+the same way. "search-index-v2" (optional,
 packages/search-core/FORMAT.md) is <id>-search.json's index in binary form,
 with everything else the apps take from the search file: apps that know it
 download it by default instead of "search" and open it in place; "search" stays
@@ -276,6 +281,10 @@ OPTIONAL_FILES = {
     # and contour lines with heights. Never part of the default download.
     "terrain": "{id}-terrain.pmtiles",
     "contours": "{id}-contours.pmtiles",
+    # Self-built offline satellite imagery (satellite.py): true-colour raster tiles from open
+    # Copernicus Sentinel-2 L2A scenes, so a region's satellite layer works with no network.
+    # Added by the user per region ("Download satellite"); never part of the default download.
+    "satellite": "{id}-satellite.pmtiles",
     # The search index in binary form (build-search-binary.sh): downloaded by default, instead of
     # "search", by apps that read it.
     "search-index-v2": "{id}-search-v2.bin",
@@ -299,7 +308,7 @@ GZIP_SUFFIX = ".gz"
 # Suffix of a file's xz-compressed transport copy ("xz"), and the kinds that may have one (apps store
 # features and routing in the form they make from the gzip copy, whichever copy they download).
 XZ_SUFFIX = ".xz"
-XZ_KINDS = ("search-index-v2", "features", "routing", "map", "transit", "terrain", "contours")
+XZ_KINDS = ("search-index-v2", "features", "routing", "map", "transit", "terrain", "contours", "satellite")
 # Suffix of a map's content-addressed delta ("delta" in its manifest entry): a byte-exact diff from
 # ONE previous published map (pmtiles_delta.py), so a phone that already holds that map rebuilds the
 # new map from a tiny download instead of fetching the whole map again. Only the "map" kind has one.
@@ -423,6 +432,8 @@ def cmd_entry(a):
     if a.terrain:
         kinds["terrain"] = OPTIONAL_FILES["terrain"]
         kinds["contours"] = OPTIONAL_FILES["contours"]
+    if a.satellite:
+        kinds["satellite"] = OPTIONAL_FILES["satellite"]
     for kind, pattern in kinds.items():
         name = pattern.format(id=a.id)
         path = os.path.join(a.packs_dir, name)
@@ -1444,7 +1455,7 @@ def search_row_ok(row, v):
 def check_content(kind, path, rid):
     """Format checks: what the apps rely on when they open each file."""
     errors = []
-    if kind in ("map", "terrain", "contours"):
+    if kind in ("map", "terrain", "contours", "satellite"):
         with open(path, "rb") as fh:
             head = fh.read(8)
         if head[:7] != b"PMTiles" or head[7:8] != b"\x03":
@@ -1661,6 +1672,7 @@ def main():
     e.add_argument("--transit", action="store_true", help="include <id>-transit.bin")
     e.add_argument("--search-index", action="store_true", help="include <id>-search-v2.bin (binary search index)")
     e.add_argument("--terrain", action="store_true", help="include <id>-terrain.pmtiles and <id>-contours.pmtiles")
+    e.add_argument("--satellite", action="store_true", help="include <id>-satellite.pmtiles (offline satellite imagery)")
     e.add_argument("--gzip", action="append", default=[], choices=sorted(ALL_FILES), metavar="KIND",
                    help="also describe <file>.gz, the gzip copy of this kind's file (repeatable)")
     e.add_argument("--xz", action="append", default=[], choices=XZ_KINDS, metavar="KIND",

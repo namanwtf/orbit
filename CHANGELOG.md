@@ -23,6 +23,7 @@ Dates are UTC.
 - When the GPS signal weakens or drops out on the road, the car on the map now stays a car, pointing along the route and dimmed, instead of collapsing to a plain dot. (2026-12-31)
 
 ### In progress
+- Groundwork for a self-built offline satellite imagery layer: a data pipeline and pack format that build optional per-region true-colour tiles from open Copernicus Sentinel-2 data, so a region's satellite view can work with no network; the app wiring to show it is still to come.
 - Elevated roads now show fewer, sturdier support piers and a softer ground shadow, for a cleaner, more solid 3D look.
 - A plan for a richer 3D map (sculpted buildings, smoother drive motion) that keeps battery first; the drive camera's turn lean-in was tidied into one tested place with no change to how it looks or what it costs.
 - Removed the README's older "web prototype" screenshots so every picture shows the real Android app.

@@ -338,6 +338,37 @@ class PacksManifestTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("delhi-ncr-terrain.pmtiles", err)
 
+    def test_optional_satellite_part(self):
+        write_pack(self.d, "delhi-ncr")
+        with open(self.p("delhi-ncr-satellite.pmtiles"), "wb") as f:
+            f.write(b"PMTiles\x03" + bytes(119) + b"s" * 1000)
+        out = self.p("delhi.region.json")
+        rc, err = run("entry", "--id", "delhi-ncr", "--name", "Delhi NCR", "--bbox=76.84,28.40,77.35,28.88",
+                      "--version", "20261202", "--satellite", "--packs-dir", self.d, "--out", out)
+        self.assertEqual(rc, 0, err)
+        e = read_json(out)
+        self.assertEqual(sorted(e["files"]), ["features", "map", "routing", "satellite", "search"])
+        self.assertEqual(e["files"]["satellite"]["name"], "delhi-ncr-satellite.pmtiles")
+        # Satellite is never in the default download size the apps show.
+        self.assertEqual(pm.download_bytes_default(e),
+                         sum(e["files"][k]["bytes"] for k in ("map", "search", "features", "routing")))
+        rc, err = run("merge", "--out", self.p("packs.json"), out)
+        self.assertEqual(rc, 0, err)
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # A satellite file that is not a PMTiles archive fails the content check.
+        with open(self.p("delhi-ncr-satellite.pmtiles"), "wb") as f:
+            f.write(b"not an archive")
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertNotEqual(rc, 0)
+
+    def test_satellite_flag_needs_the_file(self):
+        write_pack(self.d, "delhi-ncr")
+        rc, err = run("entry", "--id", "delhi-ncr", "--name", "Delhi", "--bbox=76.84,28.40,77.35,28.88",
+                      "--version", "20261202", "--satellite", "--packs-dir", self.d, "--out", self.p("x.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("delhi-ncr-satellite.pmtiles", err)
+
     def test_transit_flag_needs_the_file(self):
         write_pack(self.d, "amsterdam")
         rc, err = run("entry", "--id", "amsterdam", "--name", "Amsterdam", "--bbox=4.7,52.27,5.1,52.46",

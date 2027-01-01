@@ -173,6 +173,28 @@ TERRAIN="${TERRAIN:-0}"
 TERRAIN_MAXZOOM="${TERRAIN_MAXZOOM:-12}"
 CONTOUR_INTERVAL="${CONTOUR_INTERVAL:-20}"
 
+# Optional offline satellite imagery (build-satellite.sh, satellite.py):
+# SATELLITE=1 builds <id>-satellite.pmtiles (true-colour raster tiles up to
+# SATELLITE_MAXZOOM; Sentinel-2 is 10 m, about one pixel at z13-14) from open
+# Copernicus Sentinel-2 L2A scenes and lists it in the region's manifest entry;
+# the app offers it as an extra download ("Satellite"). Off by default: it needs
+# GDAL, numpy and Pillow and downloads scene bands (large; see infra/README.md).
+# SATELLITE_SEASON is an inclusive month window (MM-MM) picked for least cloud;
+# SATELLITE_YEAR the acquisition year; SATELLITE_MAX_CLOUD the per-scene cloud cap
+# (percent); SATELLITE_STAC the STAC API (default earth-search, free/anonymous);
+# SATELLITE_FORMAT the tile codec (jpeg or webp); SATELLITE_BUDGET_MB a size
+# warning. A region built without SATELLITE=1 has none.
+SATELLITE="${SATELLITE:-0}"
+SATELLITE_MAXZOOM="${SATELLITE_MAXZOOM:-13}"
+SATELLITE_SEASON="${SATELLITE_SEASON:-06-09}"
+SATELLITE_YEAR="${SATELLITE_YEAR:-2024}"
+SATELLITE_MAX_CLOUD="${SATELLITE_MAX_CLOUD:-20}"
+SATELLITE_SCENE_LIMIT="${SATELLITE_SCENE_LIMIT:-12}"
+SATELLITE_STAC="${SATELLITE_STAC:-https://earth-search.aws.element84.com/v1}"
+SATELLITE_FORMAT="${SATELLITE_FORMAT:-jpeg}"
+SATELLITE_QUALITY="${SATELLITE_QUALITY:-80}"
+SATELLITE_BUDGET_MB="${SATELLITE_BUDGET_MB:-200}"
+
 # What the map tiles keep beyond the layers (infra/README.md, "Pack size";
 # build-pmtiles.sh runs slim_tiles.py on Planetiler's output):
 #   features   (default) only what the app styles can draw: the attributes
