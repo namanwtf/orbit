@@ -115,11 +115,11 @@ const NIGHT = {
   deckPillar: '#2a3450',
   /**
    * The ground under a deck (flyoverDeckShadowLayer), at deckShadowOpacity: the ground's own
-   * colour by night, dimming the roads and lines under the deck; never darker than the ground,
-   * so a panel over it reads as well as over the ground.
+   * colour by night, softly dimming the roads and lines under the deck so the deck reads as
+   * grounded; never darker than the ground, so a panel over it reads as well as over the ground.
    */
   deckShadow: '#121826',
-  deckShadowOpacity: 0.68,
+  deckShadowOpacity: 0.45,
   label: '#98a4ba',
   labelStrong: '#d3dcec',
   halo: '#0a0e17',
@@ -174,7 +174,7 @@ const DAY: Palette = {
   deckPillar: '#d4cfc3',
   /** By day a soft grey band, no darker than the water (a panel over it reads as well). */
   deckShadow: '#c8cdd6',
-  deckShadowOpacity: 0.75,
+  deckShadowOpacity: 0.45,
   label: '#4b5563',
   labelStrong: '#111827',
   halo: '#ffffff',

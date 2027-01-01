@@ -164,6 +164,8 @@ fun DriveSpeedPill(
     over: Boolean,
     /** False without a live fix: the disc shows a dash, never a stale speed. */
     live: Boolean,
+    /** Dead-reckoned through an outage: show the coasting estimate dimmed instead of a dash. */
+    estimated: Boolean = false,
     secondary: SpeedPill.Secondary?,
     modifier: Modifier = Modifier,
     /** The limit just changed: the sign shows it large for a few seconds (a ring instead with reduced motion). */
@@ -176,7 +178,7 @@ fun DriveSpeedPill(
     val still = LocalReduceMotion.current
     val cueScale by animateFloatAsState(if (limitCue && !still) 1.08f else 1f, tween(ReduceMotion.tweenMs(260, still)), label = "limit-cue")
     val shownLimit = limit?.takeIf { SpeedSign.shouldShow(it) }
-    val speed = if (live) units.speed(speedMps) else null
+    val speed = if (live || estimated) units.speed(speedMps) else null
     // An upright capsule: the speed on top, the limit sign under it, then the small text, so the
     // corner is narrow and leaves the map beside it free. Over the limit the rows grow at the bottom.
     Frosted(modifier, RoundedCornerShape(percent = 50)) {
@@ -197,7 +199,8 @@ fun DriveSpeedPill(
                 // The driver's most-read number: large, tabular so 99 to 100 does not jump about.
                 Text(
                     speed?.toString() ?: "—",
-                    color = if (over) Color.White else if (speed == null) c.muted else c.text,
+                    // Dimmed while estimated (a coasting guess), full strength for a live measured speed.
+                    color = if (over) Color.White else if (speed == null || estimated) c.muted else c.text,
                     style = tabularFigures(),
                     fontSize = cappedSp(SPEED_SP, FontScaleCap.SIGNS),
                     lineHeight = cappedSp(SPEED_SP, FontScaleCap.SIGNS),
