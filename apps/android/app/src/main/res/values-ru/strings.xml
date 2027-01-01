@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian (ru). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">Пошаговые подсказки</string>
+    <string name="channel_guidance_description">Показывает следующий манёвр во время навигации с выключенным экраном.</string>
+    <string name="navigating">Навигация</string>
+    <string name="end_navigation">Завершить</string>
+    <string name="stop_drive">Стоп</string>
+    <string name="voice_mute">Без звука</string>
+    <string name="voice_unmute">Включить звук</string>
+    <string name="voice_alerts_only">Только оповещения</string>
+    <string name="widget_description">Кнопки «Дом», «Работа» и «Поездка»</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">Поехали</string>
+    <string name="shortcut_drive_long">Ехать без пункта назначения</string>
+    <string name="shortcut_home">Маршрут домой</string>
+    <string name="shortcut_home_long">Маршрут домой</string>
+    <string name="shortcut_work">Маршрут на работу</string>
+    <string name="shortcut_work_long">Маршрут на работу</string>
+    <string name="shortcut_search">Поиск</string>
+    <string name="shortcut_search_long">Поиск мест</string>
+    <string name="transit_feed_adapted">Адаптировано: ограничено регионом и датами</string>
+    <string name="settings_language">Язык</string>
+    <string name="settings_language_follow_system">Как в системе</string>
+    <string name="settings_language_hint">По умолчанию английский. Меню и голосовые подсказки следуют этой настройке. Непереведённый текст остаётся на английском.</string>
+</resources>

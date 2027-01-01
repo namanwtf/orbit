@@ -176,7 +176,13 @@ class CarServices(private val app: OrbitApp, private val scope: CoroutineScope) 
             // The same phrasing the phone speaks; until it is built Valhalla's own text is spoken.
             val units = RouteGuidance.unitsFor(Units.systemFor(s.units, Locale.getDefault().country) == org.orbitmaps.app.format.UnitSystem.IMPERIAL, Locale.getDefault().country)
             val built = withContext(Dispatchers.Default) {
-                runCatching { RouteGuidance.build(info.route, units, regions = regions.map { it.pack }, thenWindowM = info.mode.thenWindowM) }.getOrNull()
+                runCatching {
+                    RouteGuidance.build(
+                        info.route, units, regions = regions.map { it.pack }, thenWindowM = info.mode.thenWindowM,
+                        // Same language as the phone (ui/AppLocale sets Locale.getDefault); English fallback.
+                        phrasebook = org.orbitmaps.guidance.phrasing.Phrasebooks.of(Locale.getDefault().language),
+                    )
+                }.getOrNull()
             }
             if (built != null && engine.route.value === info.route) engine.voiceGuidance = built
         }

@@ -213,7 +213,9 @@ class NavigationEngine(
             // Called on the main thread, right after "Directions" (prepareVoice). Choosing the
             // language is a blocking call into the speech engine's process that loads the voice
             // (seconds with some engines), so it runs on the voice set-up thread, never here.
-            VoiceLanguage.choose(Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }
+            // The app language (Locale.getDefault, set from the language setting via ui/AppLocale):
+            // the voice matches the phrasebook the prompts are built with.
+            VoiceLanguage.choose(Locale.getDefault().language, Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }
             // Ready once the voice is chosen (queued behind it); a prompt held meanwhile is said then.
             binding.onInitialized(isCurrent = { this@NavigationEngine.tts.tts === tts })
         }
@@ -1192,7 +1194,13 @@ class VoiceText(
         val f = features()
         val u = units()
         if (route !== builtFor || f !== builtFeatures || u != builtUnits) {
-            guidance = runCatching { RouteGuidance.build(route, u, features = f.map { it.feature }) }.getOrNull()
+            guidance = runCatching {
+                RouteGuidance.build(
+                    route, u, features = f.map { it.feature },
+                    // Spoken prompts in the app's language (ui/AppLocale sets Locale.getDefault); English fallback.
+                    phrasebook = org.orbitmaps.guidance.phrasing.Phrasebooks.of(Locale.getDefault().language),
+                )
+            }.getOrNull()
             builtFor = route
             builtFeatures = f
             builtUnits = u

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic (ar), right-to-left. First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">إرشادات منعطفًا بمنعطف</string>
+    <string name="channel_guidance_description">يعرض المناورة التالية أثناء التنقل والشاشة مطفأة.</string>
+    <string name="navigating">جارٍ التنقل</string>
+    <string name="end_navigation">إنهاء</string>
+    <string name="stop_drive">إيقاف</string>
+    <string name="voice_mute">كتم</string>
+    <string name="voice_unmute">إلغاء الكتم</string>
+    <string name="voice_alerts_only">التنبيهات فقط</string>
+    <string name="widget_description">أزرار المنزل والعمل والقيادة</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">القيادة</string>
+    <string name="shortcut_drive_long">القيادة بدون وجهة</string>
+    <string name="shortcut_home">التنقل إلى المنزل</string>
+    <string name="shortcut_home_long">التنقل إلى المنزل</string>
+    <string name="shortcut_work">التنقل إلى العمل</string>
+    <string name="shortcut_work_long">التنقل إلى العمل</string>
+    <string name="shortcut_search">بحث</string>
+    <string name="shortcut_search_long">البحث عن أماكن</string>
+    <string name="transit_feed_adapted">مُعدّل: مقتصر على المنطقة والتواريخ</string>
+    <string name="settings_language">اللغة</string>
+    <string name="settings_language_follow_system">اتّباع لغة النظام</string>
+    <string name="settings_language_hint">الإنجليزية افتراضيًا. تتبع القوائم والإرشادات الصوتية هذا الإعداد. يبقى أي نص لم يُترجم بعد بالإنجليزية.</string>
+</resources>

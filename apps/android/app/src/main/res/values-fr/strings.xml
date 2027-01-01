@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- French (fr). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">Guidage virage par virage</string>
+    <string name="channel_guidance_description">Affiche la prochaine manœuvre pendant la navigation, écran éteint.</string>
+    <string name="navigating">Navigation en cours</string>
+    <string name="end_navigation">Terminer</string>
+    <string name="stop_drive">Arrêter</string>
+    <string name="voice_mute">Couper le son</string>
+    <string name="voice_unmute">Activer le son</string>
+    <string name="voice_alerts_only">Alertes uniquement</string>
+    <string name="widget_description">Boutons Maison, Travail et Conduite</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">Conduire</string>
+    <string name="shortcut_drive_long">Conduire sans destination</string>
+    <string name="shortcut_home">Naviguer vers la maison</string>
+    <string name="shortcut_home_long">Naviguer vers la maison</string>
+    <string name="shortcut_work">Naviguer vers le travail</string>
+    <string name="shortcut_work_long">Naviguer vers le travail</string>
+    <string name="shortcut_search">Rechercher</string>
+    <string name="shortcut_search_long">Rechercher des lieux</string>
+    <string name="transit_feed_adapted">Adapté : limité à la région et aux dates</string>
+    <string name="settings_language">Langue</string>
+    <string name="settings_language_follow_system">Suivre la langue du système</string>
+    <string name="settings_language_hint">Anglais par défaut. Les menus et le guidage vocal le suivent. Tout texte non encore traduit reste en anglais.</string>
+</resources>

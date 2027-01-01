@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.orbitmaps.app.AppViewModel
 import org.orbitmaps.app.BuildConfig
+import org.orbitmaps.app.R
 import org.orbitmaps.app.Screen
 import org.orbitmaps.app.format.UnitsMode
 import org.orbitmaps.app.map.MapCache
@@ -301,6 +303,14 @@ private fun buildGroups(
                     vm.updateSettings { it.copy(units = u) }
                 }
                 Hint("Auto: miles in the US, UK, Liberia and Myanmar.", more = "Kilometres everywhere else.")
+            },
+            SettingsEntry(
+                listOf(
+                    "Language", "language", "locale", "translation", "translate",
+                    "idioma", "langue", "Sprache", "语言", "言語", "язык", "bahasa", "भाषा", "لغة",
+                ),
+            ) {
+                LanguagePicker(s.uiLanguage, vm)
             },
             bordersSettingsEntry(),
             SettingsEntry(listOf("3D car while navigating", "car", "sprite", "vehicle", "puck")) {
@@ -962,6 +972,49 @@ internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect
                 contentAlignment = Alignment.Center,
             ) { Text(label, color = if (on) Color.White else colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
         }
+    }
+}
+
+/**
+ * The app-language picker: "Follow system" (the default, English-backed) plus
+ * every shipped language, shown in its own script. Choosing one stores it,
+ * applies it to the voice and guidance phrasing (ui/AppLocale) and recreates the
+ * activity so the UI redraws in the new language. Languages with no translation
+ * yet fall back to English string by string, so nothing is ever blank.
+ */
+@Composable
+private fun LanguagePicker(current: String, vm: AppViewModel) {
+    val context = LocalContext.current
+    val onSelect: (String) -> Unit = { tag ->
+        vm.updateSettings { it.copy(uiLanguage = tag) }
+        AppLocale.applyDefault(tag)
+        (context as? android.app.Activity)?.recreate()
+    }
+    Label(stringResource(R.string.settings_language))
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        LanguageRow(stringResource(R.string.settings_language_follow_system), current.isBlank()) { onSelect(AppLocale.SYSTEM) }
+        for (tag in AppLocale.supported) {
+            LanguageRow(AppLocale.autonym(tag), current == tag) { onSelect(tag) }
+        }
+    }
+    Hint(stringResource(R.string.settings_language_hint))
+}
+
+@Composable
+private fun LanguageRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalOrbitColors.current
+    Row(
+        Modifier.fillMaxWidth().minTouchHeight().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = colors.text,
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) Text("✓", color = colors.accentFill, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 

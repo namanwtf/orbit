@@ -2906,6 +2906,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     regions = regions, laneClosures = closures,
                     streetLandmarks = streetLandmarks, landmarksOn = store.value.landmarks,
                     thenWindowM = info.mode.thenWindowM,
+                    // Turn card and spoken prompts in the app's language (ui/AppLocale sets Locale.getDefault); English fallback.
+                    phrasebook = org.orbitmaps.guidance.phrasing.Phrasebooks.of(java.util.Locale.getDefault().language),
                 )
             }.getOrNull()
         }

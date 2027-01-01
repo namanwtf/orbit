@@ -21,4 +21,9 @@
     <string name="shortcut_search_long">Search places</string>
     <!-- Next to a transit feed's credit when its licence (CC BY family) asks for changes to be noted. -->
     <string name="transit_feed_adapted">Adapted: trimmed to the region and dates</string>
+
+    <!-- Settings: the in-app language picker. -->
+    <string name="settings_language">Language</string>
+    <string name="settings_language_follow_system">Follow system language</string>
+    <string name="settings_language_hint">English by default. The menus and the spoken guidance follow this. Any text not yet translated stays in English.</string>
 </resources>

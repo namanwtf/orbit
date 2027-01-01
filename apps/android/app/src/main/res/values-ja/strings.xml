@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Japanese (ja). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">ターンバイターン案内</string>
+    <string name="channel_guidance_description">画面を消したままナビ中でも次の操作を表示します。</string>
+    <string name="navigating">案内中</string>
+    <string name="end_navigation">終了</string>
+    <string name="stop_drive">停止</string>
+    <string name="voice_mute">ミュート</string>
+    <string name="voice_unmute">ミュート解除</string>
+    <string name="voice_alerts_only">通知のみ</string>
+    <string name="widget_description">自宅・職場・運転ボタン</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">運転</string>
+    <string name="shortcut_drive_long">目的地なしで運転</string>
+    <string name="shortcut_home">自宅へ案内</string>
+    <string name="shortcut_home_long">自宅へ案内</string>
+    <string name="shortcut_work">職場へ案内</string>
+    <string name="shortcut_work_long">職場へ案内</string>
+    <string name="shortcut_search">検索</string>
+    <string name="shortcut_search_long">場所を検索</string>
+    <string name="transit_feed_adapted">調整済み：地域と日付に合わせて縮小</string>
+    <string name="settings_language">言語</string>
+    <string name="settings_language_follow_system">システムの言語に従う</string>
+    <string name="settings_language_hint">デフォルトは英語です。メニューと音声案内はこの設定に従います。未翻訳のテキストは英語のまま表示されます。</string>
+</resources>

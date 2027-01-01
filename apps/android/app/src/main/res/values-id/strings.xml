@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Indonesian (id). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">Panduan belok demi belok</string>
+    <string name="channel_guidance_description">Menampilkan manuver berikutnya saat Anda bernavigasi dengan layar mati.</string>
+    <string name="navigating">Menavigasi</string>
+    <string name="end_navigation">Akhiri</string>
+    <string name="stop_drive">Berhenti</string>
+    <string name="voice_mute">Bisukan</string>
+    <string name="voice_unmute">Bunyikan</string>
+    <string name="voice_alerts_only">Hanya peringatan</string>
+    <string name="widget_description">Tombol Rumah, Kantor, dan Berkendara</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">Berkendara</string>
+    <string name="shortcut_drive_long">Berkendara tanpa tujuan</string>
+    <string name="shortcut_home">Navigasi ke rumah</string>
+    <string name="shortcut_home_long">Navigasi ke rumah</string>
+    <string name="shortcut_work">Navigasi ke kantor</string>
+    <string name="shortcut_work_long">Navigasi ke kantor</string>
+    <string name="shortcut_search">Cari</string>
+    <string name="shortcut_search_long">Cari tempat</string>
+    <string name="transit_feed_adapted">Disesuaikan: dibatasi pada wilayah dan tanggal</string>
+    <string name="settings_language">Bahasa</string>
+    <string name="settings_language_follow_system">Ikuti bahasa sistem</string>
+    <string name="settings_language_hint">Bahasa Inggris secara default. Menu dan panduan suara mengikuti ini. Teks yang belum diterjemahkan tetap dalam bahasa Inggris.</string>
+</resources>

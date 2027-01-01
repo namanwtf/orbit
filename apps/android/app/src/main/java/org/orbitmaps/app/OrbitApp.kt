@@ -1,6 +1,7 @@
 package org.orbitmaps.app
 
 import android.app.Application
+import android.content.Context
 import android.os.SystemClock
 import android.text.format.DateFormat
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +82,19 @@ class OrbitApp : Application() {
             vehicle = { vehiclePrefs.vehicle.value },
             elapsedMs = SystemClock::elapsedRealtime,
         )
+    }
+
+    /**
+     * Apply the in-app language before anything reads resources: wrap the base
+     * context so app-wide `getString` follows it, and set the process default so
+     * the navigation voice and guidance phrasing do too (ui/AppLocale). A blank
+     * stored language keeps the system language, as before.
+     */
+    override fun attachBaseContext(base: Context) {
+        org.orbitmaps.app.ui.AppLocale.rememberSystemDefault(base)
+        val tag = org.orbitmaps.app.ui.AppLocale.stored(base)
+        org.orbitmaps.app.ui.AppLocale.applyDefault(tag)
+        super.attachBaseContext(org.orbitmaps.app.ui.AppLocale.wrap(base, tag))
     }
 
     override fun onCreate() {

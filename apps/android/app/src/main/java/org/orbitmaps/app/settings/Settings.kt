@@ -113,6 +113,13 @@ data class OrbitSettings(
      * default: the "No GPS yet" bar's Always turns it on.
      */
     val networkWhenNoGps: Boolean = false,
+    /**
+     * The app's language as a BCP 47 tag ("es", "pt-BR", "hi"), or blank to follow the
+     * system language. English is the default and the fallback for any UI string or
+     * spoken phrase not yet translated. Applied process-wide by ui/AppLocale, which also
+     * makes the navigation voice and guidance phrasing follow it.
+     */
+    val uiLanguage: String = "",
 ) {
     companion object {
         const val DEFAULT_PACKS_URL = "https://github.com/namanwtf/orbit/releases/download/packs-latest/"
@@ -216,6 +223,7 @@ class SettingsStore(context: Context) {
             .putString(K_UPDATES, next.updatesUrl)
             .putBoolean(K_SHORT_LINKS, next.alwaysOpenShortLinks)
             .putBoolean(K_NETWORK_NO_GPS, next.networkWhenNoGps)
+            .putString(K_UI_LANGUAGE, next.uiLanguage)
             .apply()
         state.value = next
     }
@@ -260,6 +268,7 @@ class SettingsStore(context: Context) {
             updatesUrl = OrbitSettings.effectiveUpdatesUrl(savedFeed, channel),
             alwaysOpenShortLinks = prefs.getBoolean(K_SHORT_LINKS, d.alwaysOpenShortLinks),
             networkWhenNoGps = prefs.getBoolean(K_NETWORK_NO_GPS, d.networkWhenNoGps),
+            uiLanguage = prefs.getString(K_UI_LANGUAGE, null) ?: d.uiLanguage,
         )
     }
 
@@ -325,5 +334,12 @@ class SettingsStore(context: Context) {
         const val K_UPDATES = "updates_url"
         const val K_SHORT_LINKS = "always_open_short_links"
         const val K_NETWORK_NO_GPS = "network_when_no_gps"
+
+        /**
+         * The app language (BCP 47, blank = follow system). Read here and also directly in
+         * attachBaseContext (OrbitApp, MainActivity, ui/AppLocale) before this store exists,
+         * so the literal must stay in step with [org.orbitmaps.app.ui.AppLocale.KEY].
+         */
+        const val K_UI_LANGUAGE = "ui_language"
     }
 }
