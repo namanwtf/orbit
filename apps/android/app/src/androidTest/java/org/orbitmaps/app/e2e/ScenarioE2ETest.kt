@@ -1800,7 +1800,7 @@ class ScenarioE2ETest {
     /** Template layers that draw street names, points of interest and house numbers (never in an edge source's set). */
     private val nameLayers = listOf(
         "road-label", "road-label-major", "waterway-label", "water-label", "housenumber",
-        "poi-z13", "poi-z14", "poi-drive-z14", "poi-z15", "poi-z16", "poi-drive-z16", "poi-z17",
+        "poi-drive-z13", "poi-z14", "poi-drive-z14", "poi-z15", "poi-drive-z15", "poi-z16", "poi-drive-z16", "poi-z17",
     )
 
     /** Street names, points of interest and house numbers drawn on screen now, waiting up to 15 s for the first. */
