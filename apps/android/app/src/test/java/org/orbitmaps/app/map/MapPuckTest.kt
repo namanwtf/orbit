@@ -3,6 +3,7 @@ package org.orbitmaps.app.map
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,13 +91,20 @@ class MapPuckTest {
     }
 
     @Test
-    fun dimmedWhileEstimatedAndADotWithoutAHeading() {
+    fun dimmedWhileEstimatedAndKeepsTheRouteBearingWithoutAHeading() {
         val estimated = MapPuck.navigating(info, hud(800.0, estimated = true), 12.0)
         assertTrue(estimated.dimmed)
         assertEquals(PuckLook.of(hud(800.0, estimated = true)).dimmed, estimated.dimmed)
-        val noHeading = MapPuck.navigating(info, hud(800.0, heading = null), 12.0)
-        assertNull(noHeading.bearing)
+        // GPS heading gone in an outage: the puck is still snapped to the route, so it keeps the route
+        // bearing and the car — never a directionless dot — and dims only when the signal is lost.
+        val noHeading = MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true)
+        assertNotNull(noHeading.bearing)
+        assertTrue(noHeading.car)
         assertFalse(noHeading.dimmed)
+        val lost = MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true, lost = true)
+        assertTrue(lost.dimmed)
+        assertTrue(lost.car)
+        assertNotNull(lost.bearing)
     }
 
     @Test
@@ -145,8 +153,8 @@ class MapPuckTest {
         assertFalse(MapPuck.wantsCar(car3d = true, puck = Puck.ARROW))
         assertFalse(decide(false).car)
         for (mode in TravelMode.entries) assertEquals(mode == TravelMode.DRIVE, MapPuck.wantsCar(true, mode.puck))
-        // No trusted heading: the honest dot, never a car pointing nowhere.
-        assertFalse(MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true).car)
+        // No GPS heading mid-route: the car stays, oriented by the route bearing, never a dot.
+        assertTrue(MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true).car)
         // Browsing never gets the car.
         assertFalse(MapPuck.browsing(LngLat(4.9, 52.0), 90.0).car)
     }
@@ -426,9 +434,13 @@ class MapPuckTest {
         // No hold, or nothing to draw (following): unchanged.
         assertEquals(puck, MapPuck.held(puck, null, h))
         assertNull(MapPuck.held(null, hold, h))
-        // A dot (no trusted heading) stays a dot.
-        val dot = MapPuck.navigating(info, hud(500.0, heading = null), 10.0, car = true)
-        assertNull(MapPuck.held(dot, hold.copy(fix = hud(500.0, heading = null)), hud(500.0, heading = null))!!.bearing)
+        // No GPS heading mid-route: the car keeps the route bearing (not a dot), and the hold re-points
+        // it to where the following car was drawn.
+        val noHeadingFix = hud(500.0, heading = null)
+        val noHeading = MapPuck.navigating(info, noHeadingFix, 10.0, car = true)
+        val heldNoHeading = MapPuck.held(noHeading, hold.copy(fix = noHeadingFix), noHeadingFix)!!
+        assertTrue(heldNoHeading.car)
+        assertNotNull(heldNoHeading.bearing)
     }
 
     @Test
