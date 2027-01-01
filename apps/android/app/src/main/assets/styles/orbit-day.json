@@ -962,7 +962,71 @@
     "line-join": "round"
    },
    "paint": {
-    "line-color": "#c9c3b8",
+    "line-color": [
+     "case",
+     [
+      "any",
+      [
+       "==",
+       [
+        "get",
+        "subclass"
+       ],
+       "cycleway"
+      ],
+      [
+       "==",
+       [
+        "get",
+        "bicycle"
+       ],
+       "designated"
+      ]
+     ],
+     [
+      "step",
+      [
+       "to-number",
+       [
+        "get",
+        "mtb_scale"
+       ],
+       -1
+      ],
+      "#1f8a70",
+      2,
+      "#bf8a1e",
+      3,
+      "#cf6a24",
+      4,
+      "#b5341f"
+     ],
+     [
+      "has",
+      "sac_scale"
+     ],
+     [
+      "match",
+      [
+       "get",
+       "sac_scale"
+      ],
+      "hiking",
+      "#4e8a3a",
+      "mountain_hiking",
+      "#bf8a1e",
+      "demanding_mountain_hiking",
+      "#cf6a24",
+      [
+       "alpine_hiking",
+       "demanding_alpine_hiking",
+       "difficult_alpine_hiking"
+      ],
+      "#b5341f",
+      "#c9c3b8"
+     ],
+     "#c9c3b8"
+    ],
     "line-width": [
      "interpolate",
      [
@@ -5114,6 +5178,11 @@
    "residential": "#edeae3",
    "rail": "#b8bcc6",
    "path": "#c9c3b8",
+   "cycleway": "#1f8a70",
+   "trailEasy": "#4e8a3a",
+   "trailModerate": "#bf8a1e",
+   "trailHard": "#cf6a24",
+   "trailExpert": "#b5341f",
    "roadMinor": "#ffffff",
    "roadMinorCase": "#dadde3",
    "roadMajor": "#fff4d2",

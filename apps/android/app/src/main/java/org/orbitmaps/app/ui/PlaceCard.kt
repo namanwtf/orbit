@@ -176,6 +176,14 @@ fun ColumnScope.PlaceCardBody(vm: AppViewModel, card: PlaceCard, units: Units, u
             Spacer(Modifier.height(8.dp))
             AddressLine(address)
         }
+        // A short offline description the pack carries (map data or a Wikipedia/Wikimedia summary),
+        // with a credit when it comes from Wikidata/Wikipedia. Nothing is fetched.
+        details?.let { d ->
+            d.description?.let { text ->
+                Spacer(Modifier.height(8.dp))
+                PlaceDescription(text, credited = d.wikidata != null || d.wikipedia != null)
+            }
+        }
     }
     Column(pad.fillMaxWidth()) {
         // Descriptive OSM tags (cuisine, amenity…) as small chips, when present.
@@ -335,6 +343,36 @@ private fun DetailRow(glyph: PlaceGlyph, label: String, value: String) {
         PlaceGlyphIcon(glyph, c.accentInk, 18.dp)
         Spacer(Modifier.width(10.dp))
         Text(value, color = c.text, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * A short offline description of the place, with a muted "from Wikipedia"
+ * credit when it comes from a Wikidata/Wikipedia-linked summary. Read-only
+ * text; Orbit fetches nothing, so it works with no network.
+ */
+@Composable
+private fun PlaceDescription(text: String, credited: Boolean) {
+    val c = LocalOrbitColors.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(OrbitRadii.control))
+            .background(c.inset)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text,
+            color = c.text,
+            fontSize = 14.sp,
+            maxLines = 6,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = if (credited) "$text. From Wikipedia" else text },
+        )
+        if (credited) {
+            Spacer(Modifier.height(4.dp))
+            Text("from Wikipedia", color = c.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 

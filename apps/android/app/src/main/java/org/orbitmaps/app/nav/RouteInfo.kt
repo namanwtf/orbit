@@ -188,6 +188,17 @@ class RouteInfo(
     /** Where each leg (stop to stop) ends along this route, with the time to get there (stops/RouteLegs). */
     val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }
 
+    /**
+     * The route's elevation profile for the preview chart (ui/ElevationChart),
+     * from the on-device trace's elevation ([RouteExtras.elevation]); null when
+     * the routing tiles carry no elevation (every pack today, see
+     * [ElevationProfile.TODO_DEM_SOURCE]) or the route is as good as flat. Built
+     * once per route.
+     */
+    val elevation: ElevationProfile? by lazy {
+        RouteExtras.of(route)?.elevation?.let { ElevationProfile.fromInterval(RouteExtras.ELEVATION_INTERVAL_M.toDouble(), it.toList()) }
+    }
+
     /** Main roads of the route, for the options card ("via A10, S100"). */
     val via: String = route.steps
         .filter { it.distance > 800 && !it.roadName.isNullOrBlank() }

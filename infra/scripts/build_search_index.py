@@ -30,9 +30,13 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
         variants or address entries): "p" phone, "h" opening_hours, "w" website
         (without "https://"), "c" cuisine (raw OSM value, at most 3), "wc"
         wheelchair ("y", "l" limited, "n"), "a" address line ("H-34, Sector
-        29": housenumber + street or place) and "l" the index of its locality
+        29": housenumber + street or place), "l" the index of its locality
         ("Sector 29, Gurgaon 122001") in the top-level "loc" list, which holds
-        each distinct locality once. A row is [name, kind, lon, lat, rank],
+        each distinct locality once, "d" a short offline description (OSM's
+        `description` tag, or a Wikipedia/Wikimedia summary from --descriptions,
+        capped at MAX_DESCRIPTION), "wd" the Wikidata id ("Q42") and "wk" the
+        `wikipedia` tag ("en:Taj Mahal"), so the place card can show a summary
+        and a Wikipedia credit fully offline. A row is [name, kind, lon, lat, rank],
         then the Latin form (a string) when there is one, then the details
         (an object) when there are any, so a reader tells them apart by type.
   * "tags" (optional, written before "items") maps the OSM tags of the app's
@@ -120,7 +124,7 @@ Output: JSON {"v":3,"region":..,"attribution":..,"tags":{..},"loc":[..],"items":
     chain; every row costs phone memory while the pack is loaded.
 
 Usage:
-  build_search_index.py IN.geojsonseq OUT.json [REGION] [--overture PLACES.jsonl [--overture-max N]]
+  build_search_index.py IN.geojsonseq OUT.json [REGION] [--overture PLACES.jsonl [--overture-max N]] [--descriptions FILE]
   build_search_index.py --self-test CASES.tsv     # check the transliterator
 
 Data is (c) OpenStreetMap contributors, ODbL; with --overture also Overture
@@ -144,6 +148,18 @@ MAX_HOURS = 200
 MAX_WEBSITE = 100
 MAX_CUISINE = 60
 MAX_CUISINES = 3
+# A short offline place description for the card: OSM's own `description` tag, or a Wikipedia/Wikimedia
+# summary keyed by the place's Wikidata id (--descriptions). Capped so the pack grows only a little.
+MAX_DESCRIPTION = 240
+MAX_WIKIPEDIA = 120
+WIKIDATA = re.compile(r"Q[1-9]\d*")
+# TODO(POI descriptions data source): OSM's own `description` tag is carried straight through. For a
+# richer summary, pass --descriptions FILE — a JSON object {"Q42": "text", ...} or JSONL of
+# {"wikidata": "Q42", "text": "..."} extracted offline from a Wikidata/Wikimedia dump
+# (docs/data-sources.md). Wiring that extract into the region packs workflow is still to do; until
+# then only the OSM description tag fills "d". Everything else (the card, the reader, the size cap) is
+# in place, so descriptions appear as soon as a file is passed.
+DESCRIPTIONS_SOURCE = "Wikidata/Wikimedia short descriptions keyed by wikidata id (offline extract)"
 ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
 MAX_NAME = 80
 # Places at or above this rank also get their other-language names (name:xx).
@@ -979,9 +995,24 @@ def _first_of_list(v, limit):
     return first if first and len(first) <= limit else ""
 
 
-def place_details(p, loc):
+def _short(text, limit):
+    """[text] cleaned and capped to [limit] characters, cut at a word boundary with an ellipsis; "" when empty."""
+    s = _clean(text)
+    if not s or limit <= 1:
+        return ""
+    if len(s) <= limit:
+        return s
+    cut = s[: limit - 1]
+    sp = cut.rfind(" ")
+    if sp >= limit // 2:
+        cut = cut[:sp]
+    return cut.rstrip() + "…"
+
+
+def place_details(p, loc, descriptions=None):
     """The optional details object of a place's main row (see the module docs), or None.
-    [loc] interns locality strings: a dict {string: index}."""
+    [loc] interns locality strings: a dict {string: index}. [descriptions] maps a Wikidata id to a
+    short summary (load_descriptions), used for "d" when the feature has no OSM `description` tag."""
     d = {}
     phone = _first_of_list(p.get("phone") or p.get("contact:phone"), MAX_PHONE)
     if phone:
@@ -1002,6 +1033,21 @@ def place_details(p, loc):
     wc = {"yes": "y", "limited": "l", "no": "n"}.get(_tag(p, "wheelchair"))
     if wc:
         d["wc"] = wc
+    # Wikidata / Wikipedia links, carried so the card can show a "Wikipedia" credit and (with a
+    # descriptions file) a summary; the Wikidata id also keys the summary lookup.
+    wd = _tag(p, "wikidata")
+    if WIKIDATA.fullmatch(wd):
+        d["wd"] = wd
+    wk = _tag(p, "wikipedia")
+    if wk and len(wk) <= MAX_WIKIPEDIA:
+        d["wk"] = wk
+    # A short offline description: the OSM tag first, else a Wikidata-keyed summary when one was passed.
+    desc = _tag(p, "description:en", "description")
+    if not desc and descriptions and d.get("wd"):
+        desc = descriptions.get(d["wd"], "")
+    desc = _short(desc, MAX_DESCRIPTION)
+    if desc:
+        d["d"] = desc
     line = address_line(p)
     if line and len(line) <= MAX_NAME:
         d["a"] = line
@@ -1032,8 +1078,9 @@ def drop_residential_named_like_areas(items, tr):
     return dropped
 
 
-def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
-    """overture: (header, records) of an overture_places.py file (read_overture), or None."""
+def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS, descriptions=None):
+    """overture: (header, records) of an overture_places.py file (read_overture), or None.
+    descriptions: {wikidata id: short summary} for place descriptions (load_descriptions), or None."""
     langs, shared, localities = survey(src, tr)
     if langs:
         print(f"local name languages: {', '.join(langs)}", file=sys.stderr)
@@ -1091,7 +1138,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
             if key in seen:
                 continue
             seen.add(key)
-            items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
+            items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc, descriptions)), tags))
             osm.add_osm(items[-1], {key[0]}, p, tr, loose_keys(name, tr, localities))
             unnamed_added += 1
             continue
@@ -1115,7 +1162,7 @@ def build(src, region, tr, overture=None, overture_max=OVERTURE_MAX_ROWS):
         raised = well_known_rank(p, kind, rank, shared)
         well_known += raised > rank
         rank = raised
-        items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc)), tags))
+        items.append((row(name, kind, lon, lat, rank, tr, place_details(p, loc, descriptions)), tags))
         main = items[-1]
         place_keys, place_loose = {key[0]}, loose_keys(name, tr, localities)
         for v in name_variants(p, name, rank, langs):
@@ -1656,11 +1703,57 @@ def read_overture(path):
     return header, records
 
 
+def load_descriptions(path):
+    """{wikidata id: short summary} from a JSON object ({"Q42": "text", ...}) or a JSONL of
+    {"wikidata": "Q42", "text": "..."}; {} (with a warning) when the file is unusable. Only rows with
+    a valid Wikidata id and a non-empty text are kept (see DESCRIPTIONS_SOURCE)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        print(f"warning: descriptions not used ({path}: {e})", file=sys.stderr)
+        return {}
+    items = []
+    whole = None
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        whole = None
+    try:
+        if isinstance(whole, dict):
+            # a JSON object {"Q42": "text", ...}
+            items = list(whole.items())
+        else:
+            # JSONL: one {"wikidata"/"id": .., "text"/"description": ..} per line
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                o = json.loads(line)
+                items.append((o.get("wikidata") or o.get("id"), o.get("text") or o.get("description")))
+    except (ValueError, AttributeError) as e:
+        print(f"warning: descriptions not used ({path}: {e})", file=sys.stderr)
+        return {}
+    out = {}
+    for k, v in items:
+        if isinstance(k, str) and WIKIDATA.fullmatch(k) and isinstance(v, str) and v.strip():
+            out[k] = v.strip()
+    print(f"{len(out)} place descriptions loaded from {path}", file=sys.stderr)
+    return out
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "--self-test":
         return self_test(argv[2] if len(argv) > 2 else
                          str(DEFAULT_TABLE.parents[5] / "test" / "resources" / "translit-cases.tsv"))
-    args, overture_path, overture_max = list(argv[1:]), None, OVERTURE_MAX_ROWS
+    args, overture_path, overture_max, descriptions_path = list(argv[1:]), None, OVERTURE_MAX_ROWS, None
+    if "--descriptions" in args:
+        i = args.index("--descriptions")
+        descriptions_path = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if not descriptions_path:
+            print("--descriptions needs a file", file=sys.stderr)
+            return 2
     if "--overture" in args:
         i = args.index("--overture")
         overture_path = args[i + 1] if i + 1 < len(args) else ""
@@ -1682,7 +1775,8 @@ def main(argv):
     src, dst = args[0], args[1]
     region = args[2] if len(args) > 2 else ""
     overture = read_overture(overture_path) if overture_path else None
-    index = build(src, region, load_transliterator(), overture, overture_max)
+    descriptions = load_descriptions(descriptions_path) if descriptions_path else None
+    index = build(src, region, load_transliterator(), overture, overture_max, descriptions)
     with open(dst, "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(index['items'])} entries → {dst}", file=sys.stderr)

@@ -185,7 +185,6 @@ class MapLookPaintTest {
                 Triple("road-major-case", "line-color", p.casingMajor),
                 Triple("road-highway-case", "line-color", p.casingHighway),
                 Triple("rail", "line-color", p.rail),
-                Triple("path", "line-color", p.path),
                 Triple("boundary-state", "line-color", p.boundary),
                 Triple(Borders.COUNTRY, "line-color", p.country),
                 Triple(Borders.INDIA, "line-color", p.country),
@@ -202,6 +201,9 @@ class MapLookPaintTest {
             fun expr(id: String, prop: String) = byId.getValue(id).getJSONObject("paint").get(prop).toString()
             assertEquals(MapLookPaint.byHeight(p).toString(), expr("building-3d", "fill-extrusion-color"))
             assertEquals(MapLookPaint.colours("flyover-deck", p)!!["fill-extrusion-color"].toString(), expr("flyover-deck", "fill-extrusion-color"))
+            // Paths take their colour by trail/cycle grade; the fallback (last branch) is the plain path colour.
+            val pathColour = byId.getValue("path").getJSONObject("paint").getJSONArray("line-color")
+            assertEquals("${theme.id}: path default", LookPalette.hex(p.path), pathColour.getString(pathColour.length() - 1).lowercase())
         }
     }
 }
