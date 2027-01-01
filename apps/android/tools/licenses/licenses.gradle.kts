@@ -171,6 +171,8 @@ val extraNotices = mapOf(
     // MapLibre Native (the OpenGL ES build) and its gestures library are forks of Mapbox's BSD-2-Clause projects.
     "org.maplibre.gl:android-sdk-opengl" to listOf("Copyright (c) Mapbox"),
     "org.maplibre.gl:maplibre-android-gestures" to listOf("Copyright (c) Mapbox"),
+    // sherpa-onnx (offline neural text-to-speech, Apache-2.0); its AAR may not carry a notice file.
+    "com.k2fsa.sherpa.onnx:sherpa-onnx" to listOf("Copyright (c) 2022 Xiaomi Corporation (k2-fsa/sherpa-onnx)"),
 )
 
 // ---------------------------------------------------------------------------

@@ -66,6 +66,12 @@ data class OrbitSettings(
      * the notification and Settings › Voice guidance all set this one, kept across trips.
      */
     val sound: org.orbitmaps.app.nav.SoundMode = org.orbitmaps.app.nav.SoundMode.VOICE,
+    /**
+     * Which speech engine says the guidance (nav/VoiceEngineKind): the device's own voice (Standard,
+     * the default and the fallback) or the offline neural voice, which reads a downloaded model. A
+     * neural voice that is not downloaded or fails to load falls back to the device voice.
+     */
+    val voiceEngine: org.orbitmaps.app.nav.VoiceEngineKind = org.orbitmaps.app.nav.VoiceEngineKind.DEFAULT,
     /** "after the HDFC Bank" in spoken and written directions (named places from the pack's features). */
     val landmarks: Boolean = true,
     /** "Speed breaker ahead" while driving with a route: the sign and the alert (nav/SpeedBreakerWatch). */
@@ -200,6 +206,7 @@ class SettingsStore(context: Context) {
             .putString(K_MAP_LOOK, next.mapLook)
             .putString(K_UNITS, next.units.name)
             .putString(K_SOUND, next.sound.name)
+            .putString(K_VOICE_ENGINE, next.voiceEngine.id)
             .putBoolean(K_LANDMARKS, next.landmarks)
             .putBoolean(K_SPEED_BREAKERS, next.speedBreakers)
             .putBoolean(K_SIMULATE, next.simulate)
@@ -244,6 +251,7 @@ class SettingsStore(context: Context) {
             mapLook = org.orbitmaps.app.map.MapLooks.byId(prefs.getString(K_MAP_LOOK, null)).id,
             units = runCatching { UnitsMode.valueOf(prefs.getString(K_UNITS, null) ?: "") }.getOrDefault(d.units),
             sound = readSound(),
+            voiceEngine = org.orbitmaps.app.nav.VoiceEngineKind.read(prefs.getString(K_VOICE_ENGINE, null)),
             landmarks = prefs.getBoolean(K_LANDMARKS, d.landmarks),
             speedBreakers = prefs.getBoolean(K_SPEED_BREAKERS, d.speedBreakers),
             simulate = prefs.getBoolean(K_SIMULATE, d.simulate),
@@ -299,6 +307,7 @@ class SettingsStore(context: Context) {
         /** Before the sound modes: "Voice guidance" on or off (see [readSound]). */
         const val K_VOICE = "voice"
         const val K_SOUND = "sound_mode"
+        const val K_VOICE_ENGINE = "voice_engine"
         const val K_LANDMARKS = "landmarks"
         const val K_SPEED_BREAKERS = "speed_breakers"
         const val K_SIMULATE = "simulate"

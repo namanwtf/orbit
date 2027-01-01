@@ -237,15 +237,63 @@ class NavigationEngine(
     private val voiceSetup = SpeechQueue()
 
     /**
+     * Which speech engine the user chose (Settings › Voice & sound): the device's own voice
+     * ([VoiceEngineKind.PLATFORM], the default and the fallback) or the offline neural one
+     * ([VoiceEngineKind.NEURAL]). Set on the main thread; the app keeps it in its settings
+     * (OrbitApp.keepSoundMode). The choice only takes effect at the next voice binding.
+     */
+    @Volatile
+    var voiceEngine: VoiceEngineKind = VoiceEngineKind.DEFAULT
+
+    /** Downloads and keeps the neural voice model (nav/NeuralVoiceStore); the voice model is fetched ahead of time, never while navigating. */
+    val neuralVoiceStore = NeuralVoiceStore(java.io.File(context.applicationContext.filesDir, "voices"), http)
+
+    /** The neural voice model this device uses (English first, else the device's language when a model exists). */
+    val neuralVoiceModel: NeuralVoiceModel =
+        NeuralVoiceModel.forLanguage(Locale.getDefault().toLanguageTag()) ?: NeuralVoiceModel.EN_US
+
+    /**
+     * The offline neural voice engine and the routing decision around it (nav/NeuralVoice,
+     * nav/VoiceEngineChoice). It speaks only when preferred, loaded and not failed; otherwise the
+     * platform voice ([output]) does, so a missing model or a failed load is never silence.
+     */
+    private val neural = NeuralVoice(context, neuralVoiceStore, neuralVoiceModel, preference = { voiceEngine })
+
+    /** Route a prompt to whichever engine should speak now: the neural voice when active, else the platform voice. */
+    private fun speakRouted(text: String, turn: Boolean) {
+        if (neural.active()) {
+            if (turn) neural.speakTurn(text) else neural.speakNotice(text)
+        } else {
+            output.speak(text, turn = turn)
+        }
+    }
+
+    /** Stop both engines (whichever was speaking) and drop their queues. Speech thread. */
+    private fun stopOutputs() {
+        output.stop()
+        neural.stop()
+    }
+
+    /**
      * Binding and freeing the speech engine, both on [voiceSetup] in the order asked, and the turn
      * prompt that comes before the engine is ready, said once it is (nav/VoiceBinding).
+     *
+     * Both engines are prepared: the platform voice always (the guaranteed fallback) and the neural
+     * one when it is preferred and its model is installed ([NeuralVoice.prepare]); [speakRouted] then
+     * sends each prompt to the one that should speak.
      */
     private val binding = VoiceBinding(
         queue = voiceSetup,
-        startEngine = { tts.start() },
-        shutdownEngine = { tts.shutdown() },
-        speakTurn = { text -> if (soundModeWanted.plays(SoundSource.TURN_PROMPT)) output.speak(text, turn = true) },
-        speakNotice = { text -> output.speak(text, turn = false) },
+        startEngine = {
+            tts.start()
+            neural.prepare()
+        },
+        shutdownEngine = {
+            tts.shutdown()
+            neural.shutdown()
+        },
+        speakTurn = { text -> if (soundModeWanted.plays(SoundSource.TURN_PROMPT)) speakRouted(text, turn = true) },
+        speakNotice = { text -> speakRouted(text, turn = false) },
     )
 
     /**
@@ -290,7 +338,7 @@ class NavigationEngine(
         override fun stopAndClearQueue() {
             voiceSetup.execute {
                 binding.dropHeld()
-                output.stop()
+                stopOutputs()
             }
         }
 
@@ -341,7 +389,7 @@ class NavigationEngine(
                 }
                 VoiceLifecycle.Change.FREE -> {
                     stopAlertLinger()
-                    binding.release(before = { output.stop() })
+                    binding.release(before = { stopOutputs() })
                 }
                 VoiceLifecycle.Change.NONE -> Unit
             }
@@ -368,12 +416,12 @@ class NavigationEngine(
     private val alertLinger: Runnable = object : Runnable {
         override fun run() {
             if (!boundForNotice || !binding.started) return
-            when (VoiceLifecycle.afterAlert(soundModeWanted, routeActive = currentRoute.value != null, speaking = !output.idle)) {
+            when (VoiceLifecycle.afterAlert(soundModeWanted, routeActive = currentRoute.value != null, speaking = !output.idle || !neural.idle)) {
                 VoiceLifecycle.AfterAlert.KEEP -> boundForNotice = false
                 VoiceLifecycle.AfterAlert.WAIT -> main.postDelayed(this, VoiceLifecycle.ALERT_LINGER_MS)
                 VoiceLifecycle.AfterAlert.FREE -> {
                     boundForNotice = false
-                    binding.release(before = { output.stop() })
+                    binding.release(before = { stopOutputs() })
                 }
             }
         }
@@ -899,7 +947,7 @@ class NavigationEngine(
      */
     fun releaseVoice() {
         stopAlertLinger()
-        binding.release(before = { output.stop() })
+        binding.release(before = { stopOutputs() })
     }
 
     /**
