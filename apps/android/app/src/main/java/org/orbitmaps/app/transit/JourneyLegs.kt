@@ -34,6 +34,8 @@ sealed interface LegItem {
         val between: String,
         /** Live status for this ride once the user has checked; null when live times were not checked. */
         val live: LiveStatus? = null,
+        /** "Step-free" / "Not step-free" when the feed says (GTFS wheelchair_accessible), else null. */
+        val access: String? = null,
     ) : LegItem
 
     /** A change at the same stop for which the timetable asks a minimum time. */
@@ -78,6 +80,7 @@ object JourneyLegs {
             leg.fromGate?.let(::add)
             leg.toGate?.let(::add)
             if (leg.kind == WalkKind.TRANSFER && leg.minChangeSec > 0) add("Allow at least ${TransitLegs.changeMinutes(leg.minChangeSec)} min to change (timetable)")
+            if (leg.stepFree == true) add("Step-free")
         }
         val warning = if (leg.tight) "This walk may take longer than the change allows" else null
         val end = if (toDestination) destination ?: leg.line.lastOrNull() else leg.line.lastOrNull()
@@ -97,6 +100,11 @@ object JourneyLegs {
         val ridden = leg.stopsBetween + 1
         val stops = (if (ridden == 1) "1 stop" else "$ridden stops") + " · " + units.duration((leg.endEpochSec - leg.startEpochSec).toDouble())
         val platform = leg.platform.takeIf { it.isNotBlank() }?.let { ", platform $it" }.orEmpty()
-        return LegItem.Ride(leg, title, "${clock(leg.startEpochSec)} – ${clock(leg.endEpochSec)}", stops, "${leg.fromName}$platform → ${leg.toName}", live)
+        val access = when (leg.wheelchairAccessible) {
+            1 -> "Step-free"
+            2 -> "Not step-free"
+            else -> null
+        }
+        return LegItem.Ride(leg, title, "${clock(leg.startEpochSec)} – ${clock(leg.endEpochSec)}", stops, "${leg.fromName}$platform → ${leg.toName}", live, access)
     }
 }

@@ -9,6 +9,7 @@ import org.orbitmaps.transit.RouterOptions
 import org.orbitmaps.transit.TransitMode
 import org.orbitmaps.transit.TransitPack
 import org.orbitmaps.transit.TransitRouter
+import org.orbitmaps.transit.WalkGraph
 import org.orbitmaps.transit.WalkKind
 import org.orbitmaps.transit.WalkLeg
 import java.io.File
@@ -45,6 +46,8 @@ sealed interface TransitLegUi {
         val tight: Boolean = false,
         /** The entrance the walk ends at, for the walking directions' destination ("Gate 3"); null at a stop or platform. */
         val toEntrance: String? = null,
+        /** Whether the walk is step-free: true when routed step-free over the foot graph, null when not known. */
+        val stepFree: Boolean? = null,
     ) : TransitLegUi {
         val minutes: Int get() = ((walkSec + 59) / 60).coerceAtLeast(if (meters > 0) 1 else 0)
     }
@@ -67,6 +70,8 @@ sealed interface TransitLegUi {
         val agency: String,
         /** A change to the next vehicle at this very stop: the feed's minimum change time there, 0 when it gives none. */
         val changeHereSec: Int = 0,
+        /** The vehicle's step-free status: 0 unknown, 1 accessible, 2 not (GTFS wheelchair_accessible). */
+        val wheelchairAccessible: Int = 0,
     ) : TransitLegUi
 }
 
@@ -102,8 +107,10 @@ data class TransitPlan(
  * ([open], off the main thread), then [plan] per query: a few milliseconds on
  * a phone for a city pack, no network, no background work.
  */
-class TransitPlanner(val pack: TransitPack) {
-    private val router = TransitRouter(pack)
+class TransitPlanner(val pack: TransitPack, walkGraph: WalkGraph? = null) {
+    // When a foot graph is given (the region's pedestrian network), access, egress and transfer
+    // walks are routed over it — real distances and step-free paths — instead of straight lines.
+    private val router = TransitRouter(pack, walkGraph)
 
     val zone: ZoneId get() = pack.timeZone
     val name: String get() = pack.name.ifEmpty { pack.region }
@@ -167,6 +174,7 @@ class TransitPlanner(val pack: TransitPack) {
                             kind = leg.kind,
                             walkSec = TransitLegs.estimatedWalkSec(leg.distanceMeters),
                             minChangeSec = changes[i],
+                            stepFree = leg.stepFree,
                         )
                         is RideLeg -> TransitLegUi.Ride(
                             startEpochSec = leg.startEpochSec,
@@ -183,6 +191,7 @@ class TransitPlanner(val pack: TransitPack) {
                             stopsBetween = leg.intermediateStops.size,
                             agency = leg.agency,
                             changeHereSec = changes[i],
+                            wheelchairAccessible = leg.wheelchairAccessible,
                         )
                     }
                 },

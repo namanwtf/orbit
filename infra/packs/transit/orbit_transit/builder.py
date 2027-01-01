@@ -141,8 +141,8 @@ class PackBuilder:
         self.service_dates: list[frozenset[date]] = []
         self._service_index: dict[frozenset[date], int] = {}
         self.gtfs_transfers: list[tuple[int, list[tuple[int, str]], list[tuple[int, str]], int, int]] = []
-        # GTFS station entrances (stops.txt location_type 2): (station id as in STOP, name, lat, lon).
-        self.entrances: list[tuple[str, str, float, float]] = []
+        # GTFS station entrances (stops.txt location_type 2): (station id as in STOP, name, lat, lon, wheelchair).
+        self.entrances: list[tuple[str, str, float, float, int]] = []
         self.stats: Counter[str] = Counter()
         self.first_day: date | None = None  # of the last build()
         # The pack's time zone. GTFS times are local to their agency's zone (seconds
@@ -260,7 +260,10 @@ class PackBuilder:
                 continue
             lat, lon = all_coords[sid]
             if self._in_bbox(lat, lon):
-                self.entrances.append((f"{info.id}:{parent}", r.get("stop_name", "").strip(), lat, lon))
+                ewc = r.get("wheelchair_boarding", "") or "0"
+                self.entrances.append(
+                    (f"{info.id}:{parent}", r.get("stop_name", "").strip(), lat, lon, int(ewc) if ewc in ("1", "2") else 0)
+                )
 
         # routes
         for r in feed.rows("routes.txt"):
@@ -747,7 +750,7 @@ class PackBuilder:
                 w = packfile.Writer()
                 w.u(len(entrances))
                 plat = plon = 0
-                for station_id, name, lat, lon in entrances:
+                for station_id, name, lat, lon, _wheelchair in entrances:
                     lat_e6 = round(lat * 1e6)
                     lon_e6 = round(lon * 1e6)
                     w.z(lat_e6 - plat)
@@ -756,6 +759,16 @@ class PackBuilder:
                     w.u(st(name))
                     w.u(st(station_id))
                 out.append(packfile.Section(b"ENTR", w.bytes()))
+
+                # Optional (minor version 3): per-entrance step-free status (GTFS wheelchair_boarding of
+                # the location_type 2 row), in ENTR order. Left out when no entrance has the field, so
+                # packs and feeds without it cost nothing; readers treat a missing section as all unknown.
+                if any(e[4] for e in entrances):
+                    w = packfile.Writer()
+                    w.u(len(entrances))
+                    for e in entrances:
+                        w.byte(e[4])
+                    out.append(packfile.Section(b"ENTA", w.bytes()))
             return out
 
         counts: Counter[str] = Counter()

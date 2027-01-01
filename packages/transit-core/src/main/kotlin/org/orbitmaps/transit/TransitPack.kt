@@ -77,8 +77,16 @@ public data class Agency(val name: String, val url: String, val timeZone: String
  * A street entrance or exit of a station (GTFS stops.txt location_type 2), from
  * the optional `ENTR` section. [stationId] is the [Stop.stationId] of the
  * station's platforms; [name] is the feed's own name for it (may be empty).
+ * [wheelchair] is its step-free status (0 unknown, 1 accessible, 2 not; GTFS
+ * wheelchair_boarding), from the optional `ENTA` section — 0 in packs without it.
  */
-public data class StationEntrance(val name: String, val lat: Double, val lon: Double, val stationId: String)
+public data class StationEntrance(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val stationId: String,
+    val wheelchair: Int = 0,
+)
 
 /**
  * An Orbit transit pack ("ORTP" v1), decoded into flat primitive arrays.
@@ -362,13 +370,30 @@ public class TransitPack private constructor(sections: (String) -> ByteArray?) {
             emptyList()
         } else {
             r = VarintReader(entr)
+            val count = r.count(4)
+            val eLats = IntArray(count)
+            val eLons = IntArray(count)
+            val eNames = IntArray(count)
+            val eStations = IntArray(count)
             var eLat = 0
             var eLon = 0
-            List(r.count(4)) {
+            for (i in 0 until count) {
                 eLat += r.z()
                 eLon += r.z()
-                StationEntrance(str(checkStr(r.u())), eLat / 1e6, eLon / 1e6, str(checkStr(r.u())))
+                eLats[i] = eLat
+                eLons[i] = eLon
+                eNames[i] = checkStr(r.u())
+                eStations[i] = checkStr(r.u())
             }
+            // Optional since minor version 3: per-entrance step-free status, in ENTR order.
+            val wheel = ByteArray(count)
+            val enta = sections("ENTA")
+            if (enta != null) {
+                val ra = VarintReader(enta)
+                if (ra.u() != count) throw PackFormatException("ENTA entrance count does not match ENTR")
+                for (i in 0 until count) wheel[i] = ra.byte().toByte()
+            }
+            List(count) { StationEntrance(str(eNames[it]), eLats[it] / 1e6, eLons[it] / 1e6, str(eStations[it]), wheel[it].toInt()) }
         }
 
         // Stop -> (pattern, position) index, built here rather than stored.

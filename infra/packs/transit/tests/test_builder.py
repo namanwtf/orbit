@@ -122,6 +122,36 @@ class FixtureTest(unittest.TestCase):
         # The platforms' station id is the one the entrances carry, so the app can match them.
         self.assertEqual(self.pack.stops[self.stop["C1"]].station_id, "gtfs-mini:CEN")
 
+    def test_station_entrance_accessibility(self):
+        """ENTA carries each entrance's step-free status (location_type 2 wheelchair_boarding)."""
+        self.assertIn(b"ENTA", read_container(self.data))
+        by_name = {e.name: e.wheelchair for e in self.pack.entrances}
+        self.assertEqual(by_name["Central North"], 1, "step-free entrance")
+        self.assertEqual(by_name["Kenyatta Avenue"], 2, "not step-free")
+
+    def test_no_entrance_accessibility_section_without_data(self):
+        """Entrances without any wheelchair_boarding field write no ENTA; readers treat it as unknown."""
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            shutil.copytree(FIXTURE, feed)
+            lines = (feed / "stops.txt").read_text(encoding="utf-8").splitlines()
+            # Blank out the wheelchair_boarding column on the entrance (location_type 2) rows.
+            (feed / "stops.txt").write_text("\n".join(self._blank_entrance_wheelchair(lines)) + "\n", encoding="utf-8")
+            data, _ = build(feed)
+        self.assertIn(b"ENTR", read_container(data), "entrances are still carried")
+        self.assertNotIn(b"ENTA", read_container(data))
+        self.assertTrue(all(e.wheelchair == 0 for e in read_pack(data).entrances))
+
+    @staticmethod
+    def _blank_entrance_wheelchair(lines):
+        out = [lines[0]]
+        for row in lines[1:]:
+            cols = row.split(",")
+            if cols[4] == "2":  # location_type 2 = entrance/exit: drop its wheelchair_boarding
+                cols[-1] = ""
+            out.append(",".join(cols))
+        return out
+
     def test_every_pattern_is_fifo(self):
         for p in self.pack.patterns:
             for t in range(1, len(p.trips)):

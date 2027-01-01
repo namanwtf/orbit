@@ -166,9 +166,16 @@ navigating offline" check pass in CI. **Still to do for the M2 exit:**
 State: ✅ the GTFS → transit pack builder (`infra/packs/transit`) and
 `transit-core` (RAPTOR with walking transfers, step-free option) with tests;
 ✅ timetable files in the published region packs (Amsterdam, Delhi NCR);
+🟡 walking over a pedestrian (OSM foot) graph for transfers and first/last-mile
+instead of straight-line estimates, step-free paths included — built and
+unit-tested in `transit-core` (the router takes an optional `WalkGraph`), not
+yet wired to the region's foot graph or run on a device;
+🟡 station UX — platforms, interchange times and station exits carried through
+the pack and shown on journey legs, and the step-free status of stops, vehicles
+and station exits (new `ENTA` pack section) carried and shown; not yet seen on a
+device;
 🟡 the app's offline transit screen and the feed credits on its About screen
-(see milestone 2); ⬜ walking on the OSM graph, live times, station UX, feed
-contributions.
+(see milestone 2); ⬜ live times, feed contributions.
 
 Exit: offline itineraries for every city in the open feed list; live times
 where a feed exists; coverage shown honestly in the app.
