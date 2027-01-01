@@ -131,6 +131,35 @@ class TravelModeTest {
     }
 
     @Test
+    fun evIsAnElectricCarOnAutoCostingLikeTheOtherCarModes() {
+        val ev = TravelMode.EV
+        assertEquals("auto", ev.costing) // Valhalla has no EV profile
+        assertTrue(ev.motorised && ev.electric)
+        assertFalse(TravelMode.DRIVE.electric)
+        assertEquals(Puck.CAR, ev.puck)
+        assertTrue(ev.showsSpeedLimit && ev.warnsSpeedCameras && ev.countsRoadFeatures && ev.colorsBySpeed && ev.suggestsParking)
+        assertTrue(ev.headingUp)
+        assertEquals(40.0, ev.arrivalRadiusM, 0.0) // the kerb, as for the car
+        assertEquals(50.0, ev.offRouteThresholdM, 0.0)
+        assertEquals(300.0, ev.thenWindowM, 0.0)
+        assertEquals(1_000L, ev.navigationFixIntervalMs)
+        assertEquals(30, ev.navigationMaxFps(false))
+        assertEquals(20, ev.navigationMaxFps(true))
+        // The same follow camera as the car (no change by mode).
+        val drive = CameraPose(LngLat(4.87, 52.36), bearing = 215.0, zoom = 16.4, pitch = 52.0)
+        assertEquals(drive, ev.camera(drive, 80.0))
+        // The speed-limit sign stays and speed cameras are kept along the route, as for a car.
+        val posted = hud()
+        assertSame(posted, ev.hud(posted))
+        fun f(kind: String, at: Double) = RouteFeature(RoadFeature(kind, LngLat(4.88, 52.37), "", ""), at)
+        val ahead = listOf(f("camera", 300.0), f("charging", 900.0))
+        assertEquals(ahead, ev.alongRoute(ahead))
+        assertEquals("EV", ev.tabLabel)
+        assertEquals("Electric car", ev.spokenLabel)
+        assertTrue(ModeTags.note(ev).isNotBlank())
+    }
+
+    @Test
     fun parseFallsBackToDrive() {
         for (m in TravelMode.entries) assertEquals(m, TravelMode.parse(m.name))
         assertEquals(TravelMode.DRIVE, TravelMode.parse(null))

@@ -44,7 +44,14 @@ class TravelCostingTest {
     fun eachModeSendsItsValhallaCosting() {
         val costings = TravelMode.entries.associateWith { body(TravelChoice(it)).getString("costing") }
         assertEquals(
-            mapOf(TravelMode.DRIVE to "auto", TravelMode.TWO_WHEELER to "motor_scooter", TravelMode.BIKE to "bicycle", TravelMode.WALK to "pedestrian"),
+            mapOf(
+                TravelMode.DRIVE to "auto",
+                // The electric car has no Valhalla profile, so it rides the same `auto` costing as the car.
+                TravelMode.EV to "auto",
+                TravelMode.TWO_WHEELER to "motor_scooter",
+                TravelMode.BIKE to "bicycle",
+                TravelMode.WALK to "pedestrian",
+            ),
             costings,
         )
     }
@@ -84,6 +91,23 @@ class TravelCostingTest {
             val o = options(TravelChoice(mode, RouteOption.forMode(mode).toSet()))?.optJSONObject(mode.costing)
             assertFalse(mode.name, o?.has("top_speed") == true)
         }
+    }
+
+    @Test
+    fun evRidesAutoCostingWithItsEvRelevantOptions() {
+        // Default EV is exactly Ferrostar's body on `auto`, no costing options (like the car with none on).
+        assertEquals(canonical(JSONObject(ferrostar)), canonical(body(TravelChoice(TravelMode.EV))))
+        assertEquals("auto", body(TravelChoice(TravelMode.EV)).getString("costing"))
+        val on = options(TravelChoice(TravelMode.EV, setOf(RouteOption.EV_AVOID_HIGHWAYS, RouteOption.EV_AVOID_TOLLS, RouteOption.EV_AVOID_FERRIES)))!!
+            .getJSONObject("auto")
+        assertEquals(0.1, on.getDouble("use_highways"), 1e-9) // EVs lose range at motorway speed
+        assertEquals(0.0, on.getDouble("use_tolls"), 1e-9)
+        assertEquals(0.0, on.getDouble("use_ferry"), 1e-9)
+        assertEquals(3, on.length())
+        assertFalse(on.has("top_speed")) // no energy/battery model in Valhalla's auto
+        // The EV options apply to EV only; picked for another mode they are dropped (remembered, not sent).
+        assertEquals(null, options(TravelChoice(TravelMode.DRIVE, setOf(RouteOption.EV_AVOID_HIGHWAYS))))
+        assertEquals(listOf(RouteOption.EV_AVOID_HIGHWAYS, RouteOption.EV_AVOID_TOLLS, RouteOption.EV_AVOID_FERRIES), RouteOption.forMode(TravelMode.EV))
     }
 
     @Test

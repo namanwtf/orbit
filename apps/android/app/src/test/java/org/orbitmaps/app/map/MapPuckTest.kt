@@ -144,7 +144,9 @@ class MapPuckTest {
         assertFalse(MapPuck.wantsCar(car3d = false, puck = Puck.CAR))
         assertFalse(MapPuck.wantsCar(car3d = true, puck = Puck.ARROW))
         assertFalse(decide(false).car)
-        for (mode in TravelMode.entries) assertEquals(mode == TravelMode.DRIVE, MapPuck.wantsCar(true, mode.puck))
+        // The car sprite follows the puck: the car and EV modes, never a two-wheeler, bike or walk.
+        for (mode in TravelMode.entries) assertEquals(mode.puck == Puck.CAR, MapPuck.wantsCar(true, mode.puck))
+        assertEquals(setOf(TravelMode.DRIVE, TravelMode.EV), TravelMode.entries.filter { it.puck == Puck.CAR }.toSet())
         // No trusted heading: the honest dot, never a car pointing nowhere.
         assertFalse(MapPuck.navigating(info, hud(800.0, heading = null), 12.0, car = true).car)
         // Browsing never gets the car.

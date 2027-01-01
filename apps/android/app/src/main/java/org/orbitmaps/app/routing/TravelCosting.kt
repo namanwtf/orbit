@@ -16,6 +16,16 @@ enum class RouteOption(val mode: TravelMode, val label: String) {
     DRIVE_AVOID_TOLLS(TravelMode.DRIVE, "Avoid tolls"),
 
     /**
+     * EV on `auto` costing. Electric cars lose range fastest at motorway speeds, so keeping off
+     * motorways (`use_highways` 0.1) is a genuinely EV-relevant knob; tolls and ferries mirror the
+     * car's. Valhalla's `auto` has no battery model, so these are the `auto` options that matter
+     * for an EV — the range and charging-stop awareness sits on top (ev/).
+     */
+    EV_AVOID_HIGHWAYS(TravelMode.EV, "Avoid highways"),
+    EV_AVOID_TOLLS(TravelMode.EV, "Avoid tolls"),
+    EV_AVOID_FERRIES(TravelMode.EV, "Avoid ferries"),
+
+    /**
      * `use_primary` 0.1. motor_scooter never uses motorways (no moped access),
      * so for a two-wheeler "highways" are the trunk and primary roads, the
      * national and state highways where scooters mix with trucks.
@@ -135,6 +145,12 @@ object TravelCosting {
                 if (RouteOption.DRIVE_AVOID_TOLLS in on) o.put("use_tolls", 0.0)
                 if (RouteOption.DRIVE_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
                 if (RouteOption.DRIVE_AVOID_UNPAVED in on) unpaved(o)
+            }
+            TravelMode.EV -> {
+                // `auto` costing (Valhalla has no EV profile): only the EV-relevant knobs it supports.
+                if (RouteOption.EV_AVOID_HIGHWAYS in on) o.put("use_highways", 0.1)
+                if (RouteOption.EV_AVOID_TOLLS in on) o.put("use_tolls", 0.0)
+                if (RouteOption.EV_AVOID_FERRIES in on) o.put("use_ferry", 0.0)
             }
             TravelMode.TWO_WHEELER -> {
                 o.put("top_speed", TWO_WHEELER_TOP_SPEED_KMH)

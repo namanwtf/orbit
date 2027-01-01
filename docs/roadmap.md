@@ -195,8 +195,11 @@ exits from the lane counts of the on-device trace (`edge.lane_count` and
 `node.intersecting_edge.lane_count`), only where they add up, drawn as an
 estimate and never spoken (unit-tested only); 🟡 landmark phrases ("after the fuel station") from
 the pack's road features, in the same phrasing; 🟡 two-wheeler profile
-(Valhalla `motor_scooter`, see milestone 2); ⬜ neural voice, EV profile,
-cruise mode, contribution loop.
+(Valhalla `motor_scooter`, see milestone 2); 🟡 EV profile (an electric-car
+travel mode on Valhalla `auto` — no EV costing exists — with EV route options,
+the charge-on-arrival estimate and charging stops ahead from the pack; built
+and unit-tested, not yet run on a device or against a desktop Valhalla); ⬜
+neural voice, cruise mode, contribution loop.
 
 Exit: lane prompts ≥ 300 m ahead where lanes are known/inferred; speed limit on
 ≥ 95 % of driven km in test regions; search ≥ 90 % top-3 on the public set.

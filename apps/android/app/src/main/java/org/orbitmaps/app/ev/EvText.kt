@@ -59,6 +59,13 @@ object EvText {
 
     fun name(info: ChargerInfo): String = info.name ?: info.operator ?: "Charging station"
 
+    /** The EV mode's charging-stops-ahead heading (no range set up: no charge estimate, just what is on the route). */
+    const val CHARGING_AHEAD = "Charging stations ahead"
+
+    /** The line under one charging stop ahead: "2.4 km ahead" (with the estimated charge there when a range is set up). */
+    fun ahead(s: org.orbitmaps.app.ev.ChargingStopAhead, units: Units): String =
+        "${units.distance(s.aheadM)} ahead" + (s.chargeTherePct?.let { " · about $it% left" } ?: "")
+
     /** "at 120 km · about 18% left". */
     fun along(c: ReachableCharger, units: Units): String = "at ${units.distance(c.at)} · about ${c.chargeTherePct}% left"
 
