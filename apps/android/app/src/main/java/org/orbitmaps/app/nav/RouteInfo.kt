@@ -101,6 +101,31 @@ class RouteInfo(
     }
 
     /**
+     * The route cut into stretches of one expected speed, for the adaptive ETA ([AdaptiveEta]): the
+     * finely annotated pieces for a motor mode, one whole-route stretch at the average pace otherwise.
+     * Each stretch's length is in Ferrostar's metres (as [length]); only the proportion matters to the
+     * ETA scale.
+     */
+    fun etaSegments(): List<AdaptiveEta.Segment> {
+        val source = pieces.ifEmpty { runs }
+        return source.map { AdaptiveEta.Segment(it.end - it.start, it.kmh) }
+    }
+
+    /**
+     * The route's duration bent toward how [profile]'s rider drives these road classes
+     * ([AdaptiveEta.scaledDurationS]); exactly [duration] for a cold profile, so the preview is the
+     * router's own time until the rider's pace is known.
+     */
+    fun adaptiveDurationS(profile: RiderSpeedProfile): Double = AdaptiveEta.scaledDurationS(duration, mode, etaSegments(), profile)
+
+    /** The expected speed (km/h) of the road [routeM] metres along the route (Ferrostar's metres); the route's average where nothing covers it. */
+    fun expectedKmhAt(routeM: Double): Double {
+        val source = pieces.ifEmpty { runs }
+        val hit = source.firstOrNull { routeM >= it.start && routeM < it.end } ?: source.lastOrNull()
+        return hit?.kmh ?: if (length > 0 && duration > 0) length / duration * 3.6 else 0.0
+    }
+
+    /**
      * Where the route runs on a motorway or expressway (highway panel), in
      * [line]'s metres. Built on first use, once per route; empty on foot and
      * by bike.

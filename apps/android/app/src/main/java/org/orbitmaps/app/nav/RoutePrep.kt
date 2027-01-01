@@ -26,11 +26,15 @@ object RoutePrep {
     /** At most this many options are shown. */
     const val MAX_OPTIONS = 3
 
-    /** Builds the first [MAX_OPTIONS] of [routes] for [mode]. Blocking CPU work: call off the main thread. */
-    fun prepare(routes: List<Route>, mode: TravelMode, stops: List<LngLat> = emptyList()): Prepared {
+    /**
+     * Builds the first [MAX_OPTIONS] of [routes] for [mode]. Blocking CPU work: call off the main
+     * thread. Each option's shown time is the router's duration bent toward how [profile]'s rider
+     * drives ([RouteInfo.adaptiveDurationS]); the default cold profile leaves it as the router's own.
+     */
+    fun prepare(routes: List<Route>, mode: TravelMode, stops: List<LngLat> = emptyList(), profile: RiderSpeedProfile = RiderSpeedProfile.EMPTY): Prepared {
         val infos = routes.take(MAX_OPTIONS).mapIndexed { i, r -> RouteInfo(r, i, mode, stops) }
         for (info in infos) warm(info)
-        val stats = infos.map { RouteStats(it.duration, it.length) }
+        val stats = infos.map { RouteStats(it.adaptiveDurationS(profile), it.length) }
         return Prepared(infos, stats, ModeTags.tags(mode, stats))
     }
 

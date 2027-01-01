@@ -24,8 +24,9 @@ package org.orbitmaps.app.nav
  *    planned speeds, so the nudge should ease off near the destination rather than dominate.
  *
  * The factor is a plain [Double] (1.0 = no change); the caller keeps it next to the trip's other
- * per-trip progress state ([org.orbitmaps.app.NavUi.etaFactor]) and resets it to 1.0 for each new
- * trip. All of the math here is pure so it can be unit-tested.
+ * per-trip progress state ([org.orbitmaps.app.NavUi.etaFactor]) and opens each trip at the rider's
+ * learned pace ([AdaptiveEta.initialFactor], 1.0 when nothing is learned yet), easing from there.
+ * All of the math here is pure so it can be unit-tested.
  */
 object EtaCorrection {
     /** Until the car has driven at least this far AND this long, there is too little to read: factor 1.0. */
@@ -47,7 +48,7 @@ object EtaCorrection {
     const val DECAY_FROM_FRACTION = 0.25
 
     /**
-     * The kept slowdown factor after one fix, eased from [previous] (a trip starts at 1.0).
+     * The kept slowdown factor after one fix, eased from [previous] (a trip opens at the rider's learned pace, 1.0 when none is known).
      * [routeLengthM] / [routeDurationS] is the route's planned average speed; [drivenM] / [elapsedS] is
      * the car's average so far (the same signal the speed pill shows as "avg … this trip"). During
      * warm-up, or when an input is unusable, the factor is held where it was, so the shown time stays
