@@ -11,6 +11,7 @@ import org.orbitmaps.app.lanes.RouteExtras
 import org.orbitmaps.app.map.GeoJsonText
 import org.orbitmaps.app.map.LevelRun
 import org.orbitmaps.app.map.RouteLevels
+import org.orbitmaps.app.map.RouteSmoothing
 import org.orbitmaps.app.map.RouteTrail
 import org.orbitmaps.app.stops.RouteLegs
 import uniffi.ferrostar.DrivingSide
@@ -126,8 +127,27 @@ class RouteInfo(
         return out
     }
 
+    /**
+     * The route line with its corners rounded for drawing (map/RouteSmoothing):
+     * every route-derived line the map draws — the ribbon ([levelsGeoJson]), the
+     * see-through line ([xrayGeoJson]), the alternatives ([alternateFeatures]),
+     * the driven part ([trailGeoJson]) and the turn arrows
+     * (map/TurnArrowRoute) — is built from this, so a gentle road curve reads as
+     * a smooth curve instead of straight segments joined at visible kinks.
+     * Built once per route, with the rest of its GeoJSON, off the main thread
+     * ([org.orbitmaps.app.nav.RoutePrep]); nothing here runs per frame.
+     *
+     * Navigation keeps [line] and [cum] for snapping, progress and the camera;
+     * only the drawn geometry is smoothed. [displayCum] carries [line]'s metre
+     * at every original vertex and the same total length, so the level runs,
+     * speed colours and clipped stretches land in the same places as on [line].
+     */
+    private val display: RouteSmoothing.Result by lazy { RouteSmoothing.smooth(line, cum) }
+    val displayLine: List<LngLat> get() = display.line
+    val displayCum: DoubleArray get() = display.cum
+
     /** The route line as one plain GeoJSON feature (the map draws [levelsGeoJson] instead). */
-    val lineGeoJson: String by lazy { GeoJsonText.lineFeature(line) }
+    val lineGeoJson: String by lazy { GeoJsonText.lineFeature(displayLine) }
 
     /**
      * Where the route runs on the ground, over bridges and in tunnels, in
@@ -168,13 +188,13 @@ class RouteInfo(
      * coloured pieces (map/RouteLevels.routeGeoJson). Built once per route,
      * with it, off the main thread ([RoutePrep]).
      */
-    val levelsGeoJson: String by lazy { RouteLevels.routeGeoJson(line, cum, levels, ::colorAtLine) }
+    val levelsGeoJson: String by lazy { RouteLevels.routeGeoJson(displayLine, displayCum, levels, ::colorAtLine) }
 
     /** The see-through line's source (map/RouteLevels.xrayGeoJson); built once, like [levelsGeoJson]. */
-    val xrayGeoJson: String by lazy { RouteLevels.xrayGeoJson(line, cum, levels, ::colorAtLine) }
+    val xrayGeoJson: String by lazy { RouteLevels.xrayGeoJson(displayLine, displayCum, levels, ::colorAtLine) }
 
     /** This route drawn as an alternative (a grey line per level), as GeoJSON features; built once, like [levelsGeoJson]. */
-    val alternateFeatures: String by lazy { RouteLevels.alternateFeatures(line, cum, levels) }
+    val alternateFeatures: String by lazy { RouteLevels.alternateFeatures(displayLine, displayCum, levels) }
 
     /**
      * The route cut into cells for the driven part and the see-through line (map/RouteTrail), so
@@ -183,7 +203,7 @@ class RouteInfo(
     val trail: RouteTrail by lazy { RouteTrail.of(cum, levels, ::colorAtLine) }
 
     /** The driven part's source: every cell, drawn grey as the car passes it (map/TrailLayers); built once. */
-    val trailGeoJson: String by lazy { RouteTrail.geoJson(line, cum, trail) }
+    val trailGeoJson: String by lazy { RouteTrail.geoJson(displayLine, displayCum, trail) }
 
     /** Where each leg (stop to stop) ends along this route, with the time to get there (stops/RouteLegs). */
     val legs: RouteLegs by lazy { RouteLegs.of(route, line, cum, length, stops, ::toRouteMetres) }

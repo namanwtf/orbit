@@ -43,6 +43,9 @@ object TurnArrowRoute {
                 kmh = kmh,
             )
         }
-        return TurnArrowPlan(route.line, route.cum, maneuvers, route.levels)
+        // Draw the arrow on the smoothed display line (map/RouteSmoothing), so it rides the same
+        // rounded curve as the ribbon; the maneuver metres ([alongs]) and [target] stay on the raw
+        // line's metres, which [displayCum] preserves vertex for vertex.
+        return TurnArrowPlan(route.displayLine, route.displayCum, maneuvers, route.levels)
     }
 }
