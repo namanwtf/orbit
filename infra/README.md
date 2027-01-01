@@ -297,6 +297,12 @@ checked by `packs_manifest.py validate`):
   is the region; `polygon`: along the region's boundary polygon). The id,
   file names and URLs never depend on it. Packs built before the field
   existed have none.
+- `origin`, `mirrors` (optional, **top-level**, not per-region; apps that do
+  not know them ignore them and download from GitHub as before): `origin` is
+  the release download base every file `url` sits under, and `mirrors` is a
+  list of `{name, base_url}` self-hostable copies of that base. See
+  [Self-hostable mirrors](#self-hostable-mirrors) and
+  [Self-hosting a pack mirror](../docs/self-hosting-mirrors.md).
 
 A world-catalog entry, as `package-region.sh` writes it in CI:
 
@@ -653,6 +659,20 @@ fetch the manifest again and retry.
 
 To serve packs locally the way the release does, `docker compose` exposes
 `infra/data/packs/` at `http://localhost:8080/packs/`.
+
+### Self-hostable mirrors
+
+`packs.json` can name alternative, self-hostable copies of the release tree so
+the apps (and operators) can download packs from a CDN or a host you control
+instead of GitHub. The manifest gains two optional, backward-compatible
+top-level fields: `origin` (the release download base every file URL sits
+under) and `mirrors` (a list of `{name, base_url}`, each a byte-for-byte copy
+of everything under `origin`). The publish job writes `origin` always and
+`mirrors` from the `PACKS_MIRRORS` repository variable (one `Name=https://base/`
+per line). Because every file has an immutable, content-addressed name, a
+mirror is a plain static file tree and is safe to cache forever behind a CDN.
+`packs_manifest.py mirrors --manifest packs.json` lists exactly what a mirror
+must serve. Full how-to: [Self-hosting a pack mirror](../docs/self-hosting-mirrors.md).
 
 ### Pack size
 

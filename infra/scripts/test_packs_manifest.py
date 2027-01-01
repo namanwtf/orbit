@@ -1778,6 +1778,148 @@ class PacksManifestTest(unittest.TestCase):
         regions = {r["id"]: r for r in self.load()["regions"]}
         self.assertEqual(regions["delhi-ncr"]["files"]["map"]["delta"], delta)
 
+    # --- self-hostable mirrors ("origin" + "mirrors", merge --origin/--mirror) -------
+
+    MIRROR_A = "https://packs.example.org/orbit/"
+    MIRROR_B = "https://mirror.example.net/orbit-packs/"
+
+    def run_out(self, *args):
+        """Like run(), but returns (returncode, stdout, stderr) — the mirrors subcommand prints to stdout."""
+        p = subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def manifest_errors(self, manifest):
+        """The validate errors of a whole hand-crafted manifest dict (asserts it is rejected)."""
+        path = self.p("m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
+        rc, err = run("validate", path)
+        self.assertNotEqual(rc, 0)
+        return err
+
+    def test_merge_writes_origin_and_mirrors(self):
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE",
+                                 "--continent", "africa")
+        bay = self.catalog_entry("germany-bayern-oberbayern", "10.71,47.38,13.12,49.11", "packs-europe-germany",
+                                 "--continent", "europe", "--parent", "germany-bayern", "--path", "Germany|Bayern")
+        rc, err = run("merge", "--out", self.p("packs.json"), "--origin", self.BASE,
+                      "--mirror", f"Example CDN={self.MIRROR_A}", "--mirror", f"Backup={self.MIRROR_B}", ken, bay)
+        self.assertEqual(rc, 0, err)
+        m = self.load()
+        self.assertEqual(m["v"], 2)  # still v2: "origin"/"mirrors" are additive, older apps ignore them
+        self.assertEqual(m["origin"], self.BASE)
+        self.assertEqual(m["mirrors"], [{"name": "Example CDN", "base_url": self.MIRROR_A},
+                                        {"name": "Backup", "base_url": self.MIRROR_B}])
+        rc, err = run("validate", self.p("packs.json"), "--files-dir", self.d)
+        self.assertEqual(rc, 0, err)
+        # Every file url is under origin, and mirror_url rebases it onto a mirror, preserving the path.
+        seen = 0
+        for r in m["regions"]:
+            for u in pm.region_urls(r):
+                seen += 1
+                self.assertTrue(u.startswith(self.BASE))
+                self.assertEqual(pm.mirror_url(u, m["origin"], self.MIRROR_A), self.MIRROR_A + u[len(self.BASE):])
+        self.assertGreater(seen, 0)
+        # A url that is not under origin cannot be served from a mirror.
+        self.assertIsNone(pm.mirror_url("https://other.example/x.pmtiles", self.BASE, self.MIRROR_A))
+
+    def test_manifest_without_origin_or_mirrors_stays_valid(self):
+        # A plain merge writes neither field; the manifest is exactly what older apps already read.
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE")
+        rc, err = run("merge", "--out", self.p("packs.json"), ken)
+        self.assertEqual(rc, 0, err)
+        m = self.load()
+        self.assertNotIn("origin", m)
+        self.assertNotIn("mirrors", m)
+        self.assertEqual(run("validate", self.p("packs.json"), "--files-dir", self.d)[0], 0)
+
+    def test_merge_drops_origin_when_a_file_url_is_outside_it(self):
+        # An origin the region's urls (under self.BASE) are not beneath: merge warns and writes
+        # neither field rather than fail the publish — the manifest works as it did before.
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE")
+        rc, err = run("merge", "--out", self.p("packs.json"), "--origin", "https://cdn.example.org/packs/",
+                      "--mirror", f"M={self.MIRROR_A}", ken)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dropped", err)
+        m = self.load()
+        self.assertNotIn("origin", m)
+        self.assertNotIn("mirrors", m)
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)
+
+    def test_mirror_without_origin_and_bad_mirror_specs_fail(self):
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE")
+        rc, err = run("merge", "--out", self.p("packs.json"), "--mirror", f"M={self.MIRROR_A}", ken)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--mirror needs --origin", err)
+        for spec, msg in ((f"={self.MIRROR_A}", "NAME=BASE_URL"), ("NoEquals", "NAME=BASE_URL"),
+                          ("Bad=ftp://x/", "base URL must be absolute"),
+                          ("Bad=https://x.example.org/packs", "ending in '/'")):
+            with self.subTest(spec=spec):
+                rc, err = run("merge", "--out", self.p("packs.json"), "--origin", self.BASE, "--mirror", spec, ken)
+                self.assertNotEqual(rc, 0)
+                self.assertIn(msg, err)
+        rc, err = run("merge", "--out", self.p("packs.json"), "--origin", self.BASE,
+                      "--mirror", f"Dup={self.MIRROR_A}", "--mirror", f"Dup={self.MIRROR_B}", ken)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("duplicate mirror name", err)
+
+    def test_origin_and_mirror_contract_violations(self):
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE")
+        rc, err = run("merge", "--out", self.p("packs.json"), "--origin", self.BASE,
+                      "--mirror", f"CDN={self.MIRROR_A}", ken)
+        self.assertEqual(rc, 0, err)
+        good = self.load()
+        self.assertEqual(run("validate", self.p("packs.json"))[0], 0)  # the well-formed manifest is accepted
+        cases = [
+            ("bad origin scheme", lambda m: m.update(origin="ftp://x/"), "origin must be an absolute"),
+            ("origin without slash", lambda m: m.update(origin="https://x.example.org/packs"),
+             "origin must be an absolute"),
+            ("mirrors not a list", lambda m: m.update(mirrors={"name": "x"}), "mirrors must be a list"),
+            ("mirror missing base_url", lambda m: m.update(mirrors=[{"name": "X"}]), "base_url must be an absolute"),
+            ("mirror empty name", lambda m: m.update(mirrors=[{"name": "  ", "base_url": self.MIRROR_A}]),
+             "name must be a non-empty"),
+            ("duplicate mirror names", lambda m: m.update(mirrors=[{"name": "A", "base_url": self.MIRROR_A},
+                                                                   {"name": "A", "base_url": self.MIRROR_B}]),
+             "unique"),
+            ("mirrors without origin", lambda m: (m.pop("origin"),
+                                                  m.update(mirrors=[{"name": "A", "base_url": self.MIRROR_A}])),
+             'need a valid top-level "origin"'),
+            ("file url outside origin",
+             lambda m: m["regions"][0]["files"]["map"].update(url="https://other.example/packs-africa/kenya.pmtiles"),
+             "not under it"),
+        ]
+        for label, mutate, msg in cases:
+            with self.subTest(label):
+                m = json.loads(json.dumps(good))
+                mutate(m)
+                self.assertIn(msg, self.manifest_errors(m))
+
+    def test_mirrors_subcommand_lists_what_a_mirror_serves(self):
+        ken = self.catalog_entry("kenya", "33.9,-4.7,41.9,5.0", "packs-africa", "--country", "KE",
+                                 gzip_kinds=("routing",))
+        rc, err = run("merge", "--out", self.p("packs.json"), "--origin", self.BASE,
+                      "--mirror", f"CDN={self.MIRROR_A}", ken)
+        self.assertEqual(rc, 0, err)
+        rc, out, err = self.run_out("mirrors", "--manifest", self.p("packs.json"))
+        self.assertEqual(rc, 0, err)
+        paths = out.split()
+        self.assertIn("packs-africa/kenya.pmtiles", paths)
+        self.assertIn("packs-africa/kenya-valhalla.tar", paths)
+        self.assertIn("packs-africa/kenya-valhalla.tar.gz", paths)  # the routing gzip copy is mirrored too
+        m = self.load()
+        self.assertEqual(sorted(paths), sorted(u[len(self.BASE):] for r in m["regions"] for u in pm.region_urls(r)))
+        self.assertIn("GB", err)   # a storage estimate on stderr
+        self.assertIn("CDN", err)  # the configured mirror is listed
+        # With --base-url, each line is the full URL on that mirror.
+        rc, out, err = self.run_out("mirrors", "--manifest", self.p("packs.json"), "--base-url", self.MIRROR_A)
+        self.assertEqual(rc, 0, err)
+        self.assertIn(self.MIRROR_A + "packs-africa/kenya.pmtiles", out.split())
+        # A manifest with no "origin" cannot be mirrored.
+        self.assertEqual(run("merge", "--out", self.p("plain.json"), ken)[0], 0)
+        rc, out, err = self.run_out("mirrors", "--manifest", self.p("plain.json"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no usable top-level", err)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
