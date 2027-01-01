@@ -1375,7 +1375,7 @@ the ground, so a road on a flyover cannot itself be raised; only a
    set of attributes and tile. Nothing else changes; the metadata gets the
    layer in `vector_layers` and `orbit_flyover_decks` (counts, settings).
 4. Since version 2, pillars: under the decks of a bridge 100 m or longer, a
-   2 m square post every 30 m where the deck is at full height (not on a
+   4.5 m square post every 60 m where the deck is at full height (not on a
    ramp, not within 6 m of a piece's end), in a layer of their own,
    `flyover_pillar` (attributes `class` and `level` of the deck they
    carry), so an older app, whose style extrudes every `flyover_deck`

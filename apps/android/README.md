@@ -235,7 +235,7 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   through. Under it a soft shadow on the ground (`flyover-deck-shadow`, a
   fill offset a little down and right on the screen like the buildings'
   light) and, in packs built with pillars (`flyover_pillar`, version 2 of
-  the deck layer), posts every 30 m under bridges of 100 m or more
+  the deck layer), posts every 60 m under bridges of 100 m or more
   (`flyover-pillar`, from zoom 15). The heights come from one formula
   (`style.ts`), mirrored for the app in `map/DeckHeight` and tested
   against the exported styles. MapLibre draws lines on the ground plane
