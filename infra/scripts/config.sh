@@ -120,6 +120,20 @@ DRIVING_SIDE="${DRIVING_SIDE:-}"
 # stand-in country for Valhalla. Defaults to COUNTRY / COUNTRY_NAME.
 ADMIN_COUNTRY="${ADMIN_COUNTRY:-$COUNTRY}"
 ADMIN_COUNTRY_NAME="${ADMIN_COUNTRY_NAME:-$COUNTRY_NAME}"
+# Which worldview the routing admin database represents, so Valhalla's country
+# attribution agrees with the borders the map draws for the same worldview
+# (prepare-admins.sh, worldview.py; same values as the map's Settings > Map >
+# Borders, apps/web/src/map/style.ts BORDER_VIEWS):
+#   local   (default) OpenStreetMap's boundaries on the ground; leaves the
+#           admin build unchanged from before worldviews existed.
+#   india   India's officially depicted external boundaries (Survey of India).
+#   neutral only the boundaries every point of view agrees on.
+# A single-country stand-in (ADMIN_COUNTRY, above) makes the pack one country,
+# so its attribution is the same for every worldview. The india/neutral views
+# over real multi-country polygons need country polygons derived from the world
+# base, which the admin build does not produce yet (docs/data-sources.md,
+# "Still to do"); prepare-admins.sh stops with a clear message in that case.
+WORLDVIEW="${WORLDVIEW:-local}"
 # 0: the source extract already is the region (world-catalog profiles), so it
 # is used as is instead of being clipped to BBOX.
 CLIP="${CLIP:-1}"

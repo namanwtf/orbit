@@ -47,5 +47,6 @@ jobs:
           python3 -I infra/scripts/test_publish_packs.py
           python3 -I infra/scripts/test_packs_manifest.py
           python3 -I infra/scripts/test_gh_release_ensure.py
+          python3 -I infra/scripts/test_worldview.py
       - name: docker compose config
         run: docker compose -f infra/docker-compose.yml config -q

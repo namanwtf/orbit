@@ -22,9 +22,27 @@
 # default; clip-region.sh completes boundary relations), "source" = the full
 # source extract, or a URL of a wider extract.
 #
+# WORLDVIEW (config.sh) picks which worldview's boundaries the admin database
+# represents, so the country attribution Valhalla bakes in agrees with the
+# borders the map draws for the same worldview (worldview.py, which shares its
+# vocabulary with apps/web/src/map/style.ts). The default, `local`, is the
+# boundaries OpenStreetMap records on the ground and leaves this step unchanged.
+# A single-country stand-in (ADMIN_COUNTRY) makes a pack one country, so its
+# attribution is the same for every worldview. The india/neutral views over
+# real, multi-country polygons need country polygons derived from the world
+# base, which this step does not build yet (docs/data-sources.md, "Still to do").
+#
 # With REUSE_ADMINS=1 an existing admin extract is kept as is (handy with a
 # multi-GB ADMIN_SOURCE_URL).
 source "$(dirname "$0")/config.sh"
+wv_py="$(dirname "$0")/worldview.py"
+WORLDVIEW="$(python3 -I "$wv_py" normalize "${WORLDVIEW:-}")" || die "set WORLDVIEW to local, india or neutral"
+wv_standin=0
+[[ -n "$ADMIN_COUNTRY" ]] && wv_standin=1
+if [[ "$(python3 -I "$wv_py" plan --worldview "$WORLDVIEW" --standin "$wv_standin" --get supported)" != 1 ]]; then
+  die "WORLDVIEW=$WORLDVIEW admin build: $(python3 -I "$wv_py" plan --worldview "$WORLDVIEW" --standin "$wv_standin" --get reason)"
+fi
+log "worldview: $WORLDVIEW (admin boundary source: $(python3 -I "$wv_py" plan --worldview "$WORLDVIEW" --standin "$wv_standin" --get boundary_source))"
 if [[ "${REUSE_ADMINS:-0}" == 1 && -s "$ADMIN_PBF" ]]; then
   log "reusing $(basename "$ADMIN_PBF") (REUSE_ADMINS=1)"
   exit 0
