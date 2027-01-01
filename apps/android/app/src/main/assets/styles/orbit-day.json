@@ -1975,7 +1975,7 @@
    "minzoom": 14,
    "paint": {
     "fill-color": "#c8cdd6",
-    "fill-opacity": 0.75,
+    "fill-opacity": 0.45,
     "fill-antialias": true,
     "fill-translate": [
      "interpolate",
@@ -5129,7 +5129,7 @@
    "deckMajor": "#cdb36a",
    "deckPillar": "#d4cfc3",
    "deckShadow": "#c8cdd6",
-   "deckShadowOpacity": 0.75,
+   "deckShadowOpacity": 0.45,
    "label": "#4b5563",
    "labelStrong": "#111827",
    "halo": "#ffffff",

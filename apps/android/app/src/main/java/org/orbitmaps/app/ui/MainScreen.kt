@@ -297,6 +297,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
             freeDrivePosition = drive.shown?.position,
             freeDriveHeading = drive.puckHeading,
             freeDriveLost = drive.gpsLost,
+            // Panned away while the GPS signal is lost: keep the car dimmed (map/MapPuck.navigating), as
+            // the follow overlay does, rather than letting it read full-strength.
+            navLost = !nav.simulating && (nav.gpsLost || nav.locationOff),
             browseStale = positionStale,
         )
         return MapPuck.held(puck, freeLookHold, if (nav.active) nav.hud else drive.shown)
@@ -819,10 +822,14 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         derivedStateOf { CarScale.spriteDp(camZoom.floatValue.toDouble(), latBucket.toDouble()) }
                     }
                     val spritePx = with(density) { carSizeDp.dp.roundToPx() }
-                    // Honest states: dimmed while estimated (GPS lost), a dot without direction when no
-                    // heading can be trusted. Off the route line the camera, and so the puck at its
-                    // focal point, is on the raw position.
+                    // Honest states: dimmed while estimated or the signal is lost. This overlay is drawn
+                    // only while navigating, where the car is snapped to the route and the camera points
+                    // along it, so carRotation (the route bearing) is a real direction even when the GPS
+                    // heading blinks out in an outage — the car keeps pointing along the road (dimmed),
+                    // never collapsing to a dot. A dot shows only before any bearing exists at all.
+                    // Off the route line the camera, and so the puck at its focal point, is on the raw position.
                     val look = PuckLook.of(nav.hud, lost = !nav.simulating && (nav.gpsLost || nav.locationOff))
+                    val haveDirection = !carRotation.value.isNaN()
                     // Under an overhead deck the car does not drive on (map/CarUnderDeck): the overlay draws
                     // over the 3D map, so it is faded to read as beneath the bridge instead of on top of it.
                     // Combined with the lost/estimated dim so neither state is lost — the car stays dimmed
@@ -851,9 +858,9 @@ fun MainScreen(vm: AppViewModel, onRequestLocation: () -> Unit, onStartNavigatio
                         Modifier
                             .offset { IntOffset(w / 2 - ringPx / 2, focalPx - ringPx / 2) }
                             .graphicsLayer { this.alpha = ringAlpha },
-                        carRotation.takeIf { look.directional },
+                        carRotation.takeIf { haveDirection },
                     )
-                    if (!look.directional) {
+                    if (!haveDirection) {
                         PositionDot(camPitch, Modifier.offset { IntOffset(w / 2 - carPx / 2, focalPx - carPx / 2) }, alpha)
                     } else {
                         // The car sprite only for a car; walking, cycling and two-wheelers get the arrow.

@@ -468,12 +468,15 @@ fun NavigationOverlay(
         speed = {
             val limit = hud?.shownSpeedLimit
             Box(Modifier.hudOrder(HudOrder.SPEED).slideToPlace(still)) {
-                // No measured fix lately (GPS signal lost, location off): "—", never a stale speed as if live.
+                // A live measured fix shows the driven speed. While the position is dead-reckoned through
+                // an outage the coasting estimate shows instead, dimmed ([estimated]); only a true loss
+                // (no fix at all, location off) leaves the "—". Over-speed is judged on [live] only.
                 val live = GpsSignal.speedLive(nav.simulating, nav.locationOff, nav.gpsLost)
+                val estimated = !live && GpsSignal.speedShown(nav.simulating, nav.locationOff, nav.gpsLost, nav.estimating)
                 val red = SpeedPill.redFill(alerts, live)
                 DriveSpeedPill(
                     nav.speed, units, limit, RoadSigns.speedSign(country),
-                    over = red, live = live,
+                    over = red, live = live, estimated = estimated,
                     // The trip's average speed (SpeedCluster) when no limit change or zone is pending.
                     secondary = SpeedPill.secondary(alerts.zone, alerts.callout, units, SpeedCluster.averageMps(nav.drivenM, nav.tripTimeS), red),
                     limitCue = limitCue,
