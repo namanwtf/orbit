@@ -227,8 +227,12 @@ in the normal case:
 
 - Guidance with the screen off runs in a **location foreground service** with
   one silent ongoing notification (next maneuver, distance, ETA, End). It is
-  re-posted only when its text changes, at most every 4 s for the countdown.
-  The map is not rendered while the screen is off.
+  re-posted only when its text changes, on a gap that follows how near the next
+  turn is: about 1 s on the final approach (≤ 150 m) so the countdown is not
+  stale where it matters, 4 s on the run-up, and 8 s on a straight stretch far
+  (≥ 2 km) from any turn, where nothing the driver must act on is changing. A
+  new maneuver always posts at once. The map is not rendered while the screen
+  is off.
 - **Track recording** with the screen off runs in its own **location
   foreground service** (`service/RecordingService`) with one silent ongoing
   notification ("Recording a track", Stop). It is started from the screen

@@ -41,8 +41,9 @@ import org.orbitmaps.app.ui.NotificationTile
  * distance left and the arrival time); in free drive it shows the road and the
  * speed limit. Voice keeps speaking through TextToSpeech.
  *
- * The notification is posted again only when what it shows changes, and then
- * at most every few seconds for the distance countdown ([NotificationThrottle]).
+ * The notification is posted again only when what it shows changes, and then no
+ * sooner than a gap that follows how near the next turn is ([NotificationThrottle]):
+ * quick on the final approach to a turn, lazy on a long straight far from one.
  * On Android 16 and later it asks to be a promoted ongoing notification (a
  * live update: progress along the route, the distance in the status-bar chip);
  * older versions get the same card as a normal ongoing notification.

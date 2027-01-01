@@ -15,6 +15,7 @@ Dates are UTC.
 ### Fixed
 - The speed meter now shows the coasting speed (dimmed) while the position is being estimated through a GPS dropout, instead of blanking to "—" as if the speed were unknown while you are plainly moving. (2026-12-31)
 - When the GPS signal weakens or drops out on the road, the car on the map now stays a car, pointing along the route and dimmed, instead of collapsing to a plain dot. (2026-12-31)
+- With the screen locked, the distance to the next turn on the navigation notification now counts down promptly on the final approach to the turn, where timing matters most, and refreshes less often on long stretches between turns to save battery. (2027-01-01)
 
 ### In progress
 - Elevated roads now show fewer, sturdier support piers and a softer ground shadow, for a cleaner, more solid 3D look.

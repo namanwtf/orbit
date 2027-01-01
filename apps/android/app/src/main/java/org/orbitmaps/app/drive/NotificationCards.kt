@@ -19,6 +19,13 @@ data class NotificationCard(
     /** What the large icon shows: a change always posts at once, a text change only after the throttle gap. */
     val iconKey: String = "",
     /**
+     * Metres to the next maneuver, for the throttle's cadence only ([NotificationThrottle]): the
+     * countdown refreshes quickly on the final approach to a turn and rarely on a long straight run
+     * between turns. Not part of [display], so it never by itself triggers a new post. Null off a turn
+     * card (free drive, rerouting, the starting card), which use the middle cadence.
+     */
+    val approachM: Double? = null,
+    /**
      * What a locked phone shows instead when the user hides sensitive notification content: the card
      * without road names or the destination. Null when the card names neither (it is shown as it is).
      */
@@ -71,6 +78,7 @@ object NotificationCards {
             shortCritical = if (arriving) null else next.toString(),
             progress = progress,
             iconKey = iconKey,
+            approachM = distanceToNextM,
         )
         // The second line names a road ("onto Main Street") or, at the arrival, the destination: not on a locked screen.
         return if (card.text.isEmpty()) card else card.copy(locked = card.copy(text = ""))
@@ -120,10 +128,22 @@ object NotificationCards {
 
 /**
  * Decides when the notification is posted again: only when what it shows
- * changed, and at most every [minGapMs] unless the large icon changed (a new
- * maneuver). The first card always posts. Not thread-safe: one collector.
+ * changed, and no sooner than a gap that follows how near the next turn is,
+ * unless the large icon changed (a new maneuver), which always posts at once.
+ * The first card always posts. Not thread-safe: one collector.
+ *
+ * The gap is short on the final approach to a turn ([NEAR_M] or less, [nearGapMs])
+ * so the lock-screen countdown stays accurate just where the driver needs it, the
+ * middle [minGapMs] on the run-up to a turn, and long on a straight stretch far
+ * from the next turn ([FAR_M] or more, [farGapMs]) to spare the battery when no
+ * turn is near. A card off a turn ([NotificationCard.approachM] null: free drive,
+ * rerouting, the starting card) uses the middle gap (docs/battery.md).
  */
-class NotificationThrottle(private val minGapMs: Long = MIN_GAP_MS) {
+class NotificationThrottle(
+    private val minGapMs: Long = MIN_GAP_MS,
+    private val nearGapMs: Long = NEAR_GAP_MS,
+    private val farGapMs: Long = FAR_GAP_MS,
+) {
     private var shown: String? = null
     private var iconKey: String? = null
     private var postedAt = 0L
@@ -134,11 +154,21 @@ class NotificationThrottle(private val minGapMs: Long = MIN_GAP_MS) {
         postedAt = 0L
     }
 
+    /** The smallest gap before [card] may post again, by how near its next turn is. */
+    fun gapFor(card: NotificationCard): Long {
+        val m = card.approachM ?: return minGapMs
+        return when {
+            m <= NEAR_M -> nearGapMs
+            m >= FAR_M -> farGapMs
+            else -> minGapMs
+        }
+    }
+
     /** True when [card] should be posted at [nowMs]; remembers it then. */
     fun shouldPost(card: NotificationCard, nowMs: Long): Boolean {
         val changedIcon = card.iconKey != iconKey
         val changedText = card.display != shown
-        if (shown == null || (changedIcon && changedText) || (changedText && nowMs - postedAt >= minGapMs)) {
+        if (shown == null || (changedIcon && changedText) || (changedText && nowMs - postedAt >= gapFor(card))) {
             shown = card.display
             iconKey = card.iconKey
             postedAt = nowMs
@@ -148,7 +178,19 @@ class NotificationThrottle(private val minGapMs: Long = MIN_GAP_MS) {
     }
 
     companion object {
-        /** The distance countdown posts at most this often (docs/battery.md). */
+        /** The distance countdown posts at most this often on the run-up to a turn (docs/battery.md). */
         const val MIN_GAP_MS = 4_000L
+
+        /** Within this many metres of the next turn the countdown posts at most every [NEAR_GAP_MS]. */
+        const val NEAR_M = 150.0
+
+        /** The quick final-approach gap: about the GPS fix rate, so the close countdown is not stale. */
+        const val NEAR_GAP_MS = 1_000L
+
+        /** From this many metres out the countdown posts at most every [FAR_GAP_MS] to spare the battery. */
+        const val FAR_M = 2_000.0
+
+        /** The lazy gap used far from any turn, where nothing the driver must act on is changing. */
+        const val FAR_GAP_MS = 8_000L
     }
 }
