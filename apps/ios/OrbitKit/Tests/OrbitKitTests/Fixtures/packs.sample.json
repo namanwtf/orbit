@@ -1,0 +1,51 @@
+{
+  "v": 2,
+  "generated": "2026-12-06T09:14:00Z",
+  "regions": [
+    {
+      "id": "amsterdam",
+      "name": "Amsterdam",
+      "bbox": [4.72, 52.28, 5.07, 52.43],
+      "center": [4.9, 52.37],
+      "version": "2026-12-01",
+      "country": "NL",
+      "files": {
+        "map": {
+          "name": "amsterdam.pmtiles",
+          "bytes": 27984000,
+          "sha256": "3fa2b1c4d5e6f708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+        },
+        "search-index-v2": {
+          "name": "amsterdam-search-index.bin",
+          "bytes": 1300000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "xz": {
+            "name": "amsterdam-search-index.bin.xz",
+            "bytes": 400000,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        "features": {
+          "name": "amsterdam-features.json",
+          "bytes": 300000,
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "gzip": {
+            "name": "amsterdam-features.json.gz",
+            "bytes": 100000,
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        },
+        "routing": {
+          "name": "amsterdam-valhalla.tar",
+          "bytes": 49180000,
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "xz": {
+            "name": "amsterdam-valhalla.tar.xz",
+            "bytes": 12060000,
+            "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        }
+      }
+    }
+  ]
+}
