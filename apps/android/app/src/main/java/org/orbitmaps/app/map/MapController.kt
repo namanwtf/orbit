@@ -675,14 +675,11 @@ class MapController(
             .withImage(OrbitStyle.PUCK_CAR, puckCar(context))
         // The keep-out boxes' transparent images (map/LabelKeepOut): a few kilobytes in all.
         for ((wide, tall) in LabelKeepOut.IMAGES) builder.withImage(LabelKeepOut.imageName(wide, tall), keepOutImage(wide, tall))
-        // The 3D chase-car sprites for the map puck's chase layer (map/OrbitStyle PUCK_CAR_CHASE_LAYER,
-        // nav/CarPuckLook): the pitch×relative-yaw grid, so the car's facing is baked into the chosen
-        // frame and it reads as a real vehicle at every map rotation. Pre-rendered, scaled to the puck
-        // size; all are registered up front so the chosen frame is always present as the camera turns.
-        for (p in org.orbitmaps.app.nav.CarSprite.chasePitches()) for (y in org.orbitmaps.app.nav.CarSprite.yaws()) {
-            val sprite = org.orbitmaps.app.nav.CarSprite.chaseSprite(p, y)
-            builder.withImage(OrbitStyle.carSpriteImage(sprite), puckCarSprite(context, sprite))
-        }
+        // The map-puck car is drawn as the flat ground-plane car at every tilt and orbit (nav/CarPuckLook):
+        // it lies on the road and turns with its bearing, so it needs no per-camera frame. The old upright
+        // chase billboard — the pitch×relative-yaw grid (map/OrbitStyle PUCK_CAR_CHASE_LAYER) — is retired,
+        // so those ~192 pre-rendered frames are no longer decoded and scaled into the style at load time.
+        // The chase layer stays defined but dormant; if it is ever re-enabled, register its frames here.
         LaneLayers.addTo(builder, context)
         // A world's textures (map/MapWorld), drawn in code, come with the style like the sprites.
         PatternBitmaps.addTo(builder, context, look)
@@ -1196,9 +1193,10 @@ class MapController(
      * With [keepOut], the same source also holds the invisible boxes the map's names keep off while the
      * drive camera follows (map/LabelKeepOut): one write per change, as before.
      *
-     * A car puck is skinned for the live camera (nav/CarPuckLook): the standing 3D chase sprite when the
-     * map is tilted and the car points away from the camera, else the flat top-down car. [refreshCarLook]
-     * re-skins it as the camera turns or tilts, without the caller having to set the puck again.
+     * A car puck is the flat ground-plane car (nav/CarPuckLook): it lies on the road and turns with its
+     * bearing, so the GPU re-projects it correctly as the camera orbits or tilts with no per-move rewrite
+     * ([refreshCarLook] then has nothing to change). The look is still routed through [carLookFor] so the
+     * one selection point stays in place for the dormant chase path.
      */
     fun setPuck(puck: MapPuck?, keepOut: LabelKeepOut.At? = null) {
         lastPuck = puck
@@ -1295,9 +1293,10 @@ class MapController(
     }
 
     /**
-     * Re-skin the on-map car for the camera as it moves: the 3D chase sprite or the flat top-down car
-     * (nav/CarPuckLook). Cheap — the look is a couple of comparisons, and the source is only rewritten
-     * when the pitch bucket or the away/side state actually changes, never per frame (docs/battery.md).
+     * Re-skin the on-map car for the camera as it moves (nav/CarPuckLook). The flat ground-plane car
+     * does not depend on the camera, so the look never changes and the source is never rewritten while
+     * the map orbits or tilts — the GPU re-projects the one flat icon on its own (docs/battery.md). Kept
+     * so the dormant chase path, were it re-enabled, would re-skin here without the caller re-setting the puck.
      */
     private fun refreshCarLook() {
         val puck = lastPuck ?: return

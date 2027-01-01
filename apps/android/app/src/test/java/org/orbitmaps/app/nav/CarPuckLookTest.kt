@@ -108,60 +108,31 @@ class CarPuckLookTest {
     }
 
     @Test
-    fun aTiltedMapGetsTheChaseSpriteWhileTheCarPointsRoughlyAwayFromTheCamera() {
-        // Car heading = camera heading: relative yaw 0, the rear 3/4, at the camera's pitch bucket.
-        CarPuckLook.of(cameraPitchDeg = 50.0, cameraBearingDeg = 90.0, carBearingDeg = 90.0).let {
-            assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(50, 0), it.sprite)
-            assertEquals("car-p50-y000", it.sprite)
-        }
-        // Within the rear band either side of straight-behind the frame still reads as a 3D car.
-        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 45.0).let {
-            assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 45), it.sprite)
-        }
-        CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = 60.0).let {
-            assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 60), it.sprite)
-        }
-        // And on the other side of straight-behind (wrapping past north).
-        CarPuckLook.of(45.0, cameraBearingDeg = 60.0, carBearingDeg = 0.0).let {
-            assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(45, 300), it.sprite)
+    fun theMapPuckCarIsAlwaysTheFlatGroundPlaneCarAtEveryOrbitAndTilt() {
+        // The upright chase billboard is retired (owner ws413): a flat picture stood up to the screen
+        // cannot sit on the road as the camera orbits. The car is now always the flat, ground-plane car
+        // — [chase] false, no [sprite] — at every camera pitch, camera bearing and car heading. The
+        // style layer (map/OrbitStyle PUCK_CAR_LAYER) lays it on the road and turns it by its bearing,
+        // so it stays glued to the road and points the right way at every orbit without this choice
+        // depending on the camera at all.
+        for (pitch in listOf(0.0, 10.0, 25.0, 30.0, 45.0, 60.0, 80.0)) {
+            for (camBearing in listOf(0.0, 90.0, 200.0, 350.0)) {
+                for (carBearing in listOf(0.0, 45.0, 90.0, 180.0, 270.0, 300.0, 359.0)) {
+                    val look = CarPuckLook.of(pitch, camBearing, carBearing)
+                    assertFalse("pitch=$pitch cam=$camBearing car=$carBearing should be flat", look.chase)
+                    assertNull("pitch=$pitch cam=$camBearing car=$carBearing should have no sprite", look.sprite)
+                }
+            }
         }
     }
 
     @Test
-    fun aCarFacingAcrossOrTowardTheViewerAlsoGetsTheChaseSpriteOnATiltedMap() {
-        // The front and side frames now read as a 3D car (car3d.ts bakes the toward-camera frames in
-        // elevation), so on a tilted map every heading gets the chase sprite — no flat-top-down fallback.
-        for (rel in listOf(75.0, 90.0, 135.0, 180.0, 225.0, 270.0, 285.0)) {
-            val look = CarPuckLook.of(45.0, cameraBearingDeg = 0.0, carBearingDeg = rel)
-            assertTrue("rel $rel should be the 3D chase car", look.chase)
-            assertEquals(CarSprite.chaseSprite(45, CarSprite.yawBucket(rel)), look.sprite)
-        }
-        // Head-on is the toward-camera front frame.
-        assertEquals("car-p45-y180", CarPuckLook.of(45.0, 0.0, 180.0).sprite)
-        // Side-on both ways.
-        assertEquals("car-p45-y090", CarPuckLook.of(45.0, 0.0, 90.0).sprite)
-        assertEquals("car-p45-y270", CarPuckLook.of(45.0, 0.0, 270.0).sprite)
-    }
-
-    @Test
-    fun theRelativeBearingWrapsAcrossNorth() {
-        // Camera at 10°, car at 350°: relative bearing −20 ≡ 340 → nearest yaw bucket 345.
-        assertEquals(CarSprite.chaseSprite(45, 345), CarPuckLook.of(45.0, 10.0, 350.0).sprite)
-        // Camera at 350°, car at 10°: relative bearing +20 → yaw bucket 15.
-        assertEquals(CarSprite.chaseSprite(45, 15), CarPuckLook.of(45.0, 350.0, 10.0).sprite)
-    }
-
-    @Test
-    fun aNearFlatMapKeepsTheFlatTopDownCarWhicheverWayTheCarPoints() {
-        // Below the pitch threshold the top-down car reads better than a car standing up on flat ground.
-        for (bearing in listOf(0.0, 90.0, 180.0, 270.0)) {
-            val look = CarPuckLook.of(cameraPitchDeg = 10.0, cameraBearingDeg = 0.0, carBearingDeg = bearing)
-            assertFalse(look.chase)
-            assertNull(look.sprite)
+    fun aTiltedMapWithTheCarFacingAwayIsStillTheFlatCarNotAnUprightBillboard() {
+        // The exact case the retired billboard used to stand up (high tilt, car pointing away from the
+        // camera): now flat, so the car never detaches from the road as the camera is moved around it.
+        CarPuckLook.of(cameraPitchDeg = 60.0, cameraBearingDeg = 90.0, carBearingDeg = 90.0).let {
+            assertFalse(it.chase)
+            assertNull(it.sprite)
         }
     }
 
@@ -182,19 +153,6 @@ class CarPuckLookTest {
             }
         } finally {
             Locale.setDefault(original)
-        }
-    }
-
-    @Test
-    fun thePitchFloorIsTheEdgeOfTheChaseLook() {
-        // Exactly at the pitch floor is chase; a hair flatter is the flat car.
-        CarPuckLook.of(CarPuckLook.MIN_CHASE_PITCH_DEG, 0.0, 0.0).let {
-            assertTrue(it.chase)
-            assertEquals(CarSprite.chaseSprite(25, 0), it.sprite)
-        }
-        CarPuckLook.of(CarPuckLook.MIN_CHASE_PITCH_DEG - 0.1, 0.0, 0.0).let {
-            assertFalse(it.chase)
-            assertNull(it.sprite)
         }
     }
 }

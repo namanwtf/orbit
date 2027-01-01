@@ -17,6 +17,7 @@ Dates are UTC.
 - Offline transit journeys can now walk the real pedestrian network — the walk to your first stop, the changes between lines and the walk from your last stop — instead of a straight-line guess, so a nearby stop or a tight connection is judged the way you would actually walk there. A step-free journey keeps to step-free paths and skips a change that can only be made by steps. Journey legs show the platform, the walking time each change needs, and whether a stop, vehicle or station exit is step-free. (2027-01-01)
 
 ### Fixed
+- The car on the map now stays flat on the road and keeps pointing the right way as you rotate or tilt the camera around it, instead of standing up and looking like a detached cutout that swivels as the view moves. (2027-01-01)
 - The speed meter now shows the coasting speed (dimmed) while the position is being estimated through a GPS dropout, instead of blanking to "—" as if the speed were unknown while you are plainly moving. (2026-12-31)
 - When the GPS signal weakens or drops out on the road, the car on the map now stays a car, pointing along the route and dimmed, instead of collapsing to a plain dot. (2026-12-31)
 

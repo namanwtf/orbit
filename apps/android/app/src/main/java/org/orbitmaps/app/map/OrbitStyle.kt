@@ -723,12 +723,12 @@ object OrbitStyle {
                         .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
-            // The top-down car lies flat on the road (pitch alignment = map), like the compass ring
-            // drawn around it. Stood up to the screen it was a flat picture on a tilted map, so a car
-            // turned off the screen's up looked as if it were parked on a slope. A drawing seen from
-            // straight above only looks right when the ground plane foreshortens it with the roads.
-            // It is the default: a car feature with no [PUCK_CAR_LOOK] (flat), and the one shown
-            // when the map is near flat or the car faces across or toward the viewer (nav/CarPuckLook).
+            // The ground-plane car lies flat on the road (pitch alignment = map) and turns with its
+            // bearing (rotation alignment = map), like the compass ring drawn around it, so a tilted,
+            // orbited map foreshortens and turns it exactly as it does the road under it: it stays glued
+            // to the road and points the right way at every camera orbit and tilt, and never reads as a
+            // detached cutout. It is the one look the map-puck car takes now (nav/CarPuckLook): a car
+            // feature with no [PUCK_CAR_LOOK]. The standing chase billboard below is retired/dormant.
             JSONObject().put("id", PUCK_CAR_LAYER).put("type", "symbol").put("source", PUCK)
                 .put("filter", JSONArray(FLAT_CAR_FILTER))
                 .put(
@@ -742,11 +742,13 @@ object OrbitStyle {
                         .put("icon-ignore-placement", false),
                 )
                 .put("paint", puckPaint()),
-            // The 3D chase car: shown on any tilted map (nav/CarPuckLook). The car's facing is baked
-            // into the chosen frame of the pitch×relative-yaw grid ([PUCK_CAR_SPRITE]), so the car is a
-            // real vehicle at every map rotation. The sprite is an upright screen billboard (pitch and
-            // rotation alignment both = viewport) drawn unrotated (icon-rotate 0): the facing comes from
-            // the frame, not from turning a single sprite, so nothing is foreshortened or spun flat.
+            // The 3D chase car (retired/dormant, nav/CarPuckLook): an upright screen billboard (pitch and
+            // rotation alignment both = viewport, icon-rotate 0) whose facing was baked into the chosen
+            // pitch×relative-yaw frame ([PUCK_CAR_SPRITE]). A flat picture stood up to the screen cannot
+            // sit on the road as the camera orbits, so it read as a detached cutout that swivelled and
+            // snapped between frames (owner ws413); the ground-plane car above replaced it. The layer is
+            // kept defined (no feature selects it, and its frames are no longer bundled, map/MapController)
+            // so the rendering path stays documented and the change is self-contained.
             JSONObject().put("id", PUCK_CAR_CHASE_LAYER).put("type", "symbol").put("source", PUCK)
                 .put("filter", JSONArray(CHASE_CAR_FILTER))
                 .put(
