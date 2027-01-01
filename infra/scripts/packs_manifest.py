@@ -34,7 +34,7 @@
              copies, instead of a file built now: see "carried_over" below. Fails when
              the published manifest has no such file for the region.
     merge    --out packs.json [--base old-packs.json] [--drop ID]… [--catalog catalog.json]
-             [--applied-out FILE] ENTRY.json…
+             [--applied-out FILE] [--origin URL] [--mirror "NAME=BASE_URL"]… ENTRY.json…
              Merge region entries into a manifest. Entries replace regions with the
              same id; regions only in --base are kept (a partial rebuild keeps the rest)
              unless named with --drop. An entry older than the region in --base (by
@@ -48,6 +48,14 @@
              is the "parent" of catalog regions, not a region itself) gets
              "superseded_by", once all of its parts are in the manifest.
              An entry's "carried_over" note is dropped (it is never published).
+             --origin is the absolute base URL every file "url" is published under
+             (the release download base, "…/releases/download/"); it is written as
+             the manifest's top-level "origin" so a mirror knows the prefix to
+             replace. --mirror "NAME=BASE_URL" (repeatable) adds a self-hostable
+             mirror of that base (top-level "mirrors"); needs --origin. When
+             --origin is given but some file url is not under it (so a mirror could
+             not serve every file), a warning is printed and neither field is
+             written — the manifest publishes as before.
     validate packs.json [--files-dir DIR] [--lenient]
              Check the manifest against the contract. With --files-dir, every listed
              file found there is also checked: size, sha256 and format. --lenient: a
@@ -130,6 +138,30 @@ manifest, so their files carry one. Apps that know the field download from
 "url" when present and from <manifest base> + "/" + name otherwise; "name"
 stays the file name the app stores. Older apps ignore "url" and can only
 download regions whose files sit next to the manifest.
+
+"origin" and "mirrors" (both optional, top-level, added at v2 — older apps
+ignore top-level keys they do not know and keep downloading from "url"/the
+manifest base as today, so this is backward-compatible):
+
+    {"v": 2, "generated": "…",
+     "origin": "https://github.com/OWNER/REPO/releases/download/",
+     "mirrors": [{"name": "Example CDN", "base_url": "https://packs.example.org/orbit/"}],
+     "regions": […]}
+
+"origin" is the absolute base URL every file "url" in the manifest is published
+under (the GitHub release download base; it ends with "/"). When it is present,
+EVERY file and copy "url" starts with it — the invariant that lets a mirror
+serve the whole manifest. "mirrors" is a list of alternative, self-hostable
+bases that each carry a byte-for-byte copy of everything under "origin": an app
+(or an operator) that prefers a mirror fetches a file from
+<mirror base_url> + <the file's url with "origin" stripped> and verifies the
+same bytes and sha256 as always, falling back to "origin" (or the next mirror)
+on any failure. A mirror needs "origin" (without it a file's mirror path is
+undefined), each mirror has a non-empty "name" and an absolute "base_url"
+ending in "/", and names are unique. Since every published file already carries
+a content-addressed "url" (immutable, safe to cache forever on a static CDN),
+a mirror is a plain static file tree; docs/self-hosting-mirrors.md is the
+how-to. Ids, file names, sizes and hashes never depend on either field.
 
 Optional region fields from the world catalog (apps ignore what they do not
 know): "continent" (slug, e.g. "europe", "north-america"), "parent" (id of the
@@ -290,6 +322,8 @@ BUILT_AT_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 URL_RE = re.compile(r"^https?://[^/\s]+/\S*$")
+# A base URL a mirror serves from, and the manifest's "origin": absolute http(s), ending in "/".
+BASE_URL_RE = re.compile(r"^https?://[^/\s]+/\S*/$")
 # GitHub release assets must be smaller than 2 GiB.
 MAX_ASSET_BYTES = 2 * 1024 ** 3 - 1
 # "source": hosts of the extract providers, and how a region was cut out.
@@ -541,6 +575,31 @@ def transfer(f):
     return f.get("xz") or f.get("gzip") or f
 
 
+def region_urls(region):
+    """Every absolute "url" a region's files and their copies carry (file, gzip, xz, delta)."""
+    files = region.get("files")
+    if not isinstance(files, dict):
+        return
+    for f in files.values():
+        if isinstance(f, dict):
+            for d in file_and_copies(f):
+                if isinstance(d.get("url"), str):
+                    yield d["url"]
+
+
+def mirror_url(file_url, origin, base_url):
+    """The URL to fetch `file_url` from the mirror at `base_url` instead of from "origin".
+
+    A mirror carries a byte-for-byte copy of everything published under "origin", so the mirror URL
+    is `base_url` + the path of `file_url` below `origin`. Returns None when `file_url` is not under
+    `origin` (the file is not on the mirror; the app keeps its origin URL). `base_url` and `origin`
+    both end in "/", so paths join without a separator."""
+    if not (isinstance(file_url, str) and isinstance(origin, str) and isinstance(base_url, str)
+            and file_url.startswith(origin)):
+        return None
+    return base_url + file_url[len(origin):]
+
+
 def download_bytes(region):
     """Bytes an app that understands "gzip" and "xz" downloads for the region."""
     return sum(transfer(f)["bytes"] for f in region["files"].values())
@@ -643,8 +702,29 @@ def cmd_merge(a):
     manifest = {
         "v": MANIFEST_VERSION,
         "generated": utc_now(),
-        "regions": [regions[k] for k in sorted(regions)],
     }
+    mirrors = parse_mirrors(a.mirror)
+    origin = a.origin or None
+    if origin:
+        if not BASE_URL_RE.match(origin):
+            sys.exit(f"--origin must be an absolute http(s) URL ending in '/' (got {origin!r})")
+        # A mirror can only serve the manifest when every file url is under "origin". If a region
+        # (e.g. one carried from an older base) has a url elsewhere, drop origin/mirrors rather than
+        # fail the publish: the manifest then works as it did before either field existed.
+        outside = sorted({u for r in regions.values() for u in region_urls(r) if not u.startswith(origin)})
+        if outside:
+            print(f"warning: --origin {origin} dropped: {len(outside)} file url(s) are not under it "
+                  f"(e.g. {outside[0]}); no \"origin\"/\"mirrors\" written", file=sys.stderr)
+            origin = None
+            mirrors = []
+    elif mirrors:
+        sys.exit("--mirror needs --origin (the base URL the mirrors copy)")
+    if origin:
+        manifest["origin"] = origin
+        if mirrors:
+            manifest["mirrors"] = mirrors
+            print(f"mirrors: {', '.join(mr['name'] for mr in mirrors)}", file=sys.stderr)
+    manifest["regions"] = [regions[k] for k in sorted(regions)]
     errors = check_manifest(manifest, lenient=kept_old)
     if errors:
         sys.exit("\n".join(errors))
@@ -653,6 +733,24 @@ def cmd_merge(a):
         with open(a.applied_out, "w", encoding="utf-8") as f:
             f.write("".join(rid + "\n" for rid in applied))
     print(f"{len(regions)} regions → {a.out}: {sorted(regions)}", file=sys.stderr)
+
+
+def parse_mirrors(specs):
+    """Parse the repeatable --mirror "NAME=BASE_URL" flags into [{"name", "base_url"}], in order.
+    Exits on a malformed spec, a bad base URL or a duplicate name (check_mirrors re-checks the shape)."""
+    mirrors, names = [], set()
+    for spec in specs or []:
+        name, sep, base = spec.partition("=")
+        name = name.strip()
+        if not sep or not name:
+            sys.exit(f'--mirror must be "NAME=BASE_URL" (got {spec!r})')
+        if not BASE_URL_RE.match(base):
+            sys.exit(f"--mirror {name}: base URL must be absolute http(s) ending in '/' (got {base!r})")
+        if name in names:
+            sys.exit(f"--mirror {name}: duplicate mirror name")
+        names.add(name)
+        mirrors.append({"name": name, "base_url": base})
+    return mirrors
 
 
 def load_base(path, kept_old=None):
@@ -772,6 +870,46 @@ def cmd_index(a):
     print(f"{len(index['regions'])} regions → {a.out} ({os.path.getsize(a.out)} bytes)", file=sys.stderr)
 
 
+def cmd_mirrors(a):
+    """List what a static mirror must serve: the path of every file below the manifest's "origin",
+    one per line (deduped, sorted), with a storage estimate on stderr. With --base-url, each line is
+    the full URL on that mirror instead. Needs a manifest with a top-level "origin" (merge --origin);
+    for standing up and verifying a mirror (docs/self-hosting-mirrors.md)."""
+    manifest = load_json(a.manifest)
+    errors = check_manifest(manifest)
+    if errors:
+        sys.exit("\n".join(errors))
+    origin = manifest.get("origin")
+    if not (isinstance(origin, str) and BASE_URL_RE.match(origin)):
+        sys.exit(f"{a.manifest} has no usable top-level \"origin\"; a mirror needs one (merge --origin)")
+    if a.base_url and not BASE_URL_RE.match(a.base_url):
+        sys.exit(f"--base-url must be an absolute http(s) URL ending in '/' (got {a.base_url!r})")
+    # path below origin -> bytes. Content-addressed names make each path its own blob, so a path
+    # shared by several regions (unlikely) counts once.
+    assets = {}
+    for r in manifest["regions"]:
+        for u in region_urls(r):
+            if u.startswith(origin):
+                rel = u[len(origin):]
+                assets.setdefault(rel, file_bytes_for_url(r, u))
+    for rel in sorted(assets):
+        print(a.base_url + rel if a.base_url else rel)
+    total = sum(b for b in assets.values() if isinstance(b, int))
+    print(f"{len(assets)} files, {total / 1e9:.2f} GB, under origin {origin}", file=sys.stderr)
+    for mr in manifest.get("mirrors", []) or []:
+        print(f"mirror \"{mr['name']}\": {mr['base_url']}", file=sys.stderr)
+
+
+def file_bytes_for_url(region, url):
+    """The byte size recorded for whichever file or copy of `region` carries `url` (0 if not found)."""
+    for f in region.get("files", {}).values():
+        if isinstance(f, dict):
+            for d in file_and_copies(f):
+                if d.get("url") == url:
+                    return d.get("bytes", 0)
+    return 0
+
+
 def write_index(path, index):
     """One region per line (like the manifest): small to ship, still diffs well."""
     tmp = path + ".part"
@@ -803,9 +941,21 @@ def check_manifest(m, lenient=()):
         dt.datetime.fromisoformat(str(gen).replace("Z", "+00:00"))
     except ValueError:
         errors.append(f"generated is not ISO 8601: {gen!r}")
+    origin = m.get("origin")
+    origin_ok = isinstance(origin, str) and bool(BASE_URL_RE.match(origin))
+    if origin is not None and not origin_ok:
+        errors.append(f"origin must be an absolute http(s) URL ending in '/' (got {origin!r})")
+    if "mirrors" in m:
+        errors += check_mirrors(m["mirrors"], origin_ok)
     regions = m.get("regions")
     if not isinstance(regions, list):
         return errors + ["regions must be a list"]
+    if origin_ok:
+        outside = sorted({u for r in regions if isinstance(r, dict) for u in region_urls(r)
+                          if not u.startswith(origin)})
+        if outside:
+            errors.append(f"origin is {origin!r} but {len(outside)} file url(s) are not under it, so a "
+                          f"mirror could not serve them: {outside[:3]}")
     seen = set()
     for r in regions:
         rid = r.get("id") if isinstance(r, dict) else None
@@ -820,6 +970,32 @@ def check_manifest(m, lenient=()):
             gone = [x for x in r["superseded_by"] if x not in seen]
             if gone:
                 errors.append(f"region {r.get('id')!r}: superseded_by names regions not in the manifest: {gone}")
+    return errors
+
+
+def check_mirrors(mirrors, origin_ok):
+    """Contract errors of a manifest's top-level "mirrors": a list of self-hostable bases, each
+    {"name": non-empty string, "base_url": absolute http(s) URL ending in "/"}, names unique. A
+    non-empty list needs a valid top-level "origin" (the base the mirrors copy)."""
+    if not isinstance(mirrors, list):
+        return ["mirrors must be a list of {name, base_url}"]
+    errors = []
+    if mirrors and not origin_ok:
+        errors.append("mirrors need a valid top-level \"origin\" (the base URL they mirror)")
+    names = []
+    for i, mr in enumerate(mirrors):
+        p = f"mirrors[{i}]"
+        if not isinstance(mr, dict):
+            errors.append(p + " must be an object")
+            continue
+        if isinstance(mr.get("name"), str) and mr["name"].strip():
+            names.append(mr["name"])
+        else:
+            errors.append(p + ".name must be a non-empty string")
+        if not (isinstance(mr.get("base_url"), str) and BASE_URL_RE.match(mr["base_url"])):
+            errors.append(p + f".base_url must be an absolute http(s) URL ending in '/' (got {mr.get('base_url')!r})")
+    if len(set(names)) != len(names):
+        errors.append("mirror names must be unique")
     return errors
 
 
@@ -1512,6 +1688,10 @@ def main():
     m.add_argument("--drop", action="append", default=[], metavar="ID", help="remove this region (repeatable)")
     m.add_argument("--catalog", help="world catalog.json: mark regions it has split \"superseded_by\" their parts")
     m.add_argument("--applied-out", help="write the ids of the entries that went in (not skipped as older)")
+    m.add_argument("--origin", default="",
+                   help="absolute base URL every file url is published under (adds top-level \"origin\")")
+    m.add_argument("--mirror", action="append", default=[], metavar="NAME=BASE_URL",
+                   help="a self-hostable mirror of --origin (repeatable; adds top-level \"mirrors\")")
     m.add_argument("entries", nargs="*")
     v = sub.add_parser("validate")
     v.add_argument("manifest")
@@ -1521,6 +1701,10 @@ def main():
     i = sub.add_parser("index")
     i.add_argument("--manifest", required=True, help="a packs.json to build the compact index from")
     i.add_argument("--out", required=True, help="where to write region-index.json")
+    mi = sub.add_parser("mirrors")
+    mi.add_argument("--manifest", required=True, help="a packs.json with a top-level \"origin\"")
+    mi.add_argument("--base-url", default="",
+                    help="print each file's URL on this mirror base instead of its origin-relative path")
     s = sub.add_parser("assets")
     s.add_argument("--files-dir", required=True)
     s.add_argument("--default-release", required=True, help="release for files without a url, e.g. packs-latest")
@@ -1538,7 +1722,7 @@ def main():
     s.add_argument("entries", nargs="*")
     a = ap.parse_args()
     {"entry": cmd_entry, "merge": cmd_merge, "validate": cmd_validate, "assets": cmd_assets,
-     "index": cmd_index}[a.cmd](a)
+     "index": cmd_index, "mirrors": cmd_mirrors}[a.cmd](a)
 
 
 if __name__ == "__main__":

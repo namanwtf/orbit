@@ -621,6 +621,15 @@ jobs:
       # (publish-packs.sh). On unless a dispatch sets "deltas" to false; on for
       # the daily rotation and other events. Empty means off.
       PACK_DELTAS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.deltas) && '' || '1' }}
+      # The base URL every file is published under (the release download base):
+      # written to packs.json as "origin" so a self-hostable mirror knows the
+      # prefix it replaces (docs/self-hosting-mirrors.md, packs_manifest.py merge).
+      PACK_URL_BASE: https://github.com/${{ github.repository }}/releases/download/
+      # Optional self-hostable mirrors of PACK_URL_BASE, written to packs.json as
+      # "mirrors": the repository variable PACKS_MIRRORS, one "Name=https://base/"
+      # per line (unset: no mirror is published; deltas and the manifest are
+      # unaffected either way).
+      PACKS_MIRRORS: ${{ vars.PACKS_MIRRORS }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -796,8 +805,22 @@ jobs:
           [[ ${#entries[@]} -gt 0 ]] || { echo "::error::no region can be published"; exit 1; }
           catalog=()
           if [[ -s infra/data/catalog/catalog.json ]]; then catalog=(--catalog infra/data/catalog/catalog.json); fi
-          python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" --out packs/packs.json \
-            --applied-out applied.txt "${entries[@]}"
+          # Record the release download base as "origin" and any configured mirrors as "mirrors", so
+          # the manifest can be served from a self-hostable static mirror (merge drops both, with a
+          # warning, if any file url is not under origin, so the publish never fails for this).
+          origin_args=()
+          if [[ -n "${PACK_URL_BASE:-}" ]]; then
+            origin_args=(--origin "$PACK_URL_BASE")
+            if [[ -n "${PACKS_MIRRORS:-}" ]]; then
+              while IFS= read -r line; do
+                line="${line%$'\r'}"
+                [[ -n "${line// /}" ]] || continue
+                origin_args+=(--mirror "$line")
+              done <<< "$PACKS_MIRRORS"
+            fi
+          fi
+          python3 -I infra/scripts/packs_manifest.py merge "${base[@]}" "${catalog[@]}" "${origin_args[@]}" \
+            --out packs/packs.json --applied-out applied.txt "${entries[@]}"
           # The region files were checked against their entries before upload
           # ("Upload region files"); they are not on this disk any more.
           # --lenient: published regions kept although they fail a newer check.

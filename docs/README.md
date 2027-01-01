@@ -10,6 +10,7 @@
 | [Battery approach](battery.md) | Frame, GPS, sensor and screen-off budgets in the web and Android code, and the CI idle-frame check |
 | [Accessibility](accessibility.md) | TalkBack, touch targets, large text, contrast and reduce motion in the Android app; how to test, known gaps |
 | [Data sources](data-sources.md) | Open data and software used, licences, attribution, boundaries, what the About screen credits |
+| [Self-hosting a pack mirror](self-hosting-mirrors.md) | Stand up a static mirror/CDN of the region packs; the `origin`/`mirrors` manifest fields, the file tree to serve, cache policy |
 | [Releasing](releasing.md) | Builds and where they come from, versioning, signing, release test builds, reproducible builds, F-Droid, release checklist |
 | [F-Droid](fdroid/README.md) | Store listing, the tracker scan and reproducible build check CI runs on every build, the draft build recipe, and what still blocks inclusion |
 | [Roadmap](ROADMAP.md) | How Orbit wins: compete with the OSM apps and do better, through Amap/Google-grade UX; the three pillars (design, battery, privacy), the big workstreams and phases |
