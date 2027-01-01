@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The exported-changes folder in the app's cache (places/OsmChangeExport), for Orbit's
+     quests FileProvider (places/QuestsFileProvider). A shared osmChange file leaves the phone
+     only through the app the user picks, read by it through a granted content URI. -->
+<paths>
+    <cache-path name="quests" path="quests/" />
+</paths>

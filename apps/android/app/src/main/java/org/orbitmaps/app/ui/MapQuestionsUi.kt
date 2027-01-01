@@ -61,6 +61,8 @@ import org.orbitmaps.app.places.MapAnswer
 import org.orbitmaps.app.places.MapAnswerSender
 import org.orbitmaps.app.places.MapAnswers
 import org.orbitmaps.app.places.MapQuestions
+import org.orbitmaps.app.places.OsmChange
+import org.orbitmaps.app.places.OsmChangeExport
 import org.orbitmaps.app.places.PlaceQuestions
 import org.orbitmaps.app.places.QuestionType
 import org.orbitmaps.app.places.QueuedAnswer
@@ -384,7 +386,8 @@ internal fun HelpImproveMapRow(onOpen: () -> Unit) {
 @Composable
 fun HelpImproveMapScreen(vm: AppViewModel, onBack: () -> Unit) {
     val colors = LocalOrbitColors.current
-    val app = LocalContext.current.applicationContext as OrbitApp
+    val context = LocalContext.current
+    val app = context.applicationContext as OrbitApp
     val sender = remember { MapAnswers.get(app) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
@@ -466,6 +469,22 @@ fun HelpImproveMapScreen(vm: AppViewModel, onBack: () -> Unit) {
                         }
                     }
                     Text(MapQuestions.PUBLIC_NOTICE, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
+                }
+
+                // Export for review: a local osmChange file, no network — offered even in Private mode.
+                val exportable = OsmChange.exportableCount(queue)
+                if (exportable > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton(
+                        "Export $exportable for review (.osc file)",
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OsmChangeExport.shareIntent(context, queue)?.let { intent ->
+                            runCatching { context.startActivity(intent) }
+                                .onFailure { message = "No app to share the change file with." }
+                        }
+                    }
+                    Text(OsmChange.EXPORT_NOTICE, color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
                 }
             }
             message?.let { Text(it, color = colors.text, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) }

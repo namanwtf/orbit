@@ -212,6 +212,18 @@
                 android:resource="@xml/tracks_paths" />
         </provider>
 
+        <!-- Exported osmChange files in the cache, for the share sheet; not exported, read only by the
+             app Orbit grants the URI to (places/OsmChangeExport, places/QuestsFileProvider). -->
+        <provider
+            android:name="org.orbitmaps.app.places.QuestsFileProvider"
+            android:authorities="${applicationId}.quests"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/quests_paths" />
+        </provider>
+
         <service
             android:name=".service.NavigationService"
             android:exported="false"
