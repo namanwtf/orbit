@@ -209,12 +209,19 @@ class RouteExtras(
     val roads: RoadRuns? = null,
     /** Lane counts where the route meets other ways out (on-device only, from the same trace); null when unknown. */
     val junctions: JunctionLaneCounts? = null,
+    /**
+     * Elevation along the route, one height (m) every
+     * [ELEVATION_INTERVAL_M] metres (on-device only, from the same trace); null
+     * when the routing tiles carry no elevation (every pack today, so usually
+     * null). Drawn as the route's elevation profile (nav/ElevationProfile).
+     */
+    val elevation: DoubleArray? = null,
 ) {
-    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions)
+    fun withLaneCounts(runs: List<LaneCountRun>?): RouteExtras = RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions, elevation)
 
-    /** The lane counts, the bridges and tunnels, the roads and the junctions of one `trace_attributes` answer. */
-    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?, roads: RoadRuns? = null, junctions: JunctionLaneCounts? = null): RouteExtras =
-        RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions)
+    /** The lane counts, the bridges and tunnels, the roads, the junctions and the elevation of one `trace_attributes` answer. */
+    fun withTrace(runs: List<LaneCountRun>?, brunnels: Brunnels?, roads: RoadRuns? = null, junctions: JunctionLaneCounts? = null, elevation: DoubleArray? = null): RouteExtras =
+        RouteExtras(steps, country, geometry, runs, brunnels, roads, junctions, elevation)
 
     companion object {
         /** The routes of an OSRM-format answer (`{"routes":[…]}`), in order; tolerant of missing fields. */
@@ -283,6 +290,9 @@ class RouteExtras(
             .put("costing", costing)
             .put("shape_match", "edge_walk")
             .put("encoded_polyline", polyline6)
+            // Ask for elevation sampled along the route; Valhalla returns it only when the region's
+            // tiles were built with elevation (no pack today), so the answer usually has none.
+            .put("elevation_interval", ELEVATION_INTERVAL_M)
             .put(
                 "filters",
                 JSONObject().put("action", "include").put(
@@ -300,6 +310,29 @@ class RouteExtras(
                 ),
             )
             .toString()
+
+        /** How far apart Valhalla samples the route's elevation (m), when the tiles carry any ([parseElevation]). */
+        const val ELEVATION_INTERVAL_M = 30
+
+        /**
+         * The route's elevation from a `trace_attributes` answer: the top-level
+         * `elevation` array (one height in metres every [ELEVATION_INTERVAL_M]
+         * metres), or null when the answer has none — which is every pack today,
+         * since the routing tiles carry no elevation (see
+         * [org.orbitmaps.app.nav.ElevationProfile.TODO_DEM_SOURCE]). Non-finite
+         * or too-few values give null rather than a broken profile.
+         */
+        fun parseElevation(json: String): DoubleArray? {
+            val arr = runCatching { JSONObject(json).optJSONArray("elevation") }.getOrNull() ?: return null
+            if (arr.length() < 2) return null
+            val out = DoubleArray(arr.length())
+            for (i in 0 until arr.length()) {
+                val v = arr.optDouble(i, Double.NaN)
+                if (!v.isFinite()) return null
+                out[i] = v
+            }
+            return out
+        }
 
         /**
          * Lane counts along the route from a `trace_attributes` answer; null when

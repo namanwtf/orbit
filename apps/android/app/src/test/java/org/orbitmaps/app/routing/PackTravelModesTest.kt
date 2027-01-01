@@ -32,7 +32,7 @@ class PackTravelModesTest {
         val base = System.getenv("ORBIT_PACK_VALHALLA_URL")
         assumeTrue("ORBIT_PACK_VALHALLA_URL not set", base != null)
         val ferrostar = RoutingFixtures.ferrostarValhallaBody(CENTRAAL, vondelpark, JSONObject(NavigationEngine.routeOptions(UnitSystem.METRIC)))
-        val firstWord = mapOf(TravelMode.DRIVE to "Drive", TravelMode.TWO_WHEELER to "Drive", TravelMode.BIKE to "Bike", TravelMode.WALK to "Walk")
+        val firstWord = mapOf(TravelMode.DRIVE to "Drive", TravelMode.EV to "Drive", TravelMode.TWO_WHEELER to "Drive", TravelMode.BIKE to "Bike", TravelMode.WALK to "Walk")
         for (mode in TravelMode.entries) {
             for (options in listOf(emptySet(), RouteOption.forMode(mode).toSet())) {
                 val choice = TravelChoice(mode, options)

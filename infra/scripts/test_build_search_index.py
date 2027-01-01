@@ -254,6 +254,10 @@ ADDRESS_FEATURES = [
     point(77.0630, 28.4430, name="Chemist Plus", amenity="pharmacy", **{"contact:phone": "+91 11 2222 3333",
                                                                          "contact:website": "http://chemist.example"}),
     point(77.0640, 28.4440, name="Plain Cafe", amenity="cafe"),
+    # a landmark with an OSM description and Wikidata/Wikipedia links
+    point(77.2410, 28.6562, name="Red Fort", historic="monument", tourism="attraction",
+          wikidata="Q3659", wikipedia="en:Red Fort",
+          description="A 17th-century Mughal fort in Old Delhi."),
 ]
 
 
@@ -319,6 +323,12 @@ class AddressAndDetailsTest(unittest.TestCase):
         self.assertEqual(d, {"p": "+91 11 2222 3333", "w": "http://chemist.example"})
         plain = self.row_of("Plain Cafe")
         self.assertEqual(len(plain), 5)  # nothing to say: the row stays as it was
+
+    def test_description_and_wiki_links(self):
+        d = self.row_of("Red Fort")[-1]
+        self.assertEqual(d["d"], "A 17th-century Mughal fort in Old Delhi.")
+        self.assertEqual(d["wd"], "Q3659")
+        self.assertEqual(d["wk"], "en:Red Fort")
 
     def test_variants_carry_no_details(self):
         v = self.row_of("Spice Garden Restaurant")
@@ -846,6 +856,60 @@ class EverydayPlacesOsmiumTest(unittest.TestCase):
         self.assertEqual(sorted(r[0] for r in self.items if r[1] != "address"), [
             "201318", "AIIMS Flyover", "All India Institute of Medical Sciences", "Atta Market", "Cyber Cafe",
             "Ek Murti Chowk", "Gaur Medicos", "IFFCO Chowk", "Iron Gym", "Kingdom of Dreams", "Meena Bazaar"])
+
+
+class DescriptionsTest(unittest.TestCase):
+    """place_details, _short, and a --descriptions file (no subprocess)."""
+
+    def setUp(self):
+        self.b = load_builder()
+
+    def test_short_caps_at_a_word_boundary_with_an_ellipsis(self):
+        short = self.b._short
+        self.assertEqual(short("A short one.", 240), "A short one.")
+        self.assertEqual(short("   spaced   ", 240), "spaced")
+        self.assertEqual(short("", 240), "")
+        long = "word " * 80  # 400 chars
+        out = short(long, 60)
+        self.assertLessEqual(len(out), 60)
+        self.assertTrue(out.endswith("…"))
+        self.assertFalse(out[:-1].endswith(" "))  # cut cleanly, no dangling space before the ellipsis
+
+    def test_osm_description_fills_d_and_is_capped(self):
+        p = {"name": "Old Fort", "historic": "monument", "description": "x" * 300}
+        d = self.b.place_details(p, {})
+        self.assertEqual(len(d["d"]), self.b.MAX_DESCRIPTION)  # "x"*239 + "…"
+
+    def test_wikidata_must_look_like_a_q_id(self):
+        d = self.b.place_details({"name": "A", "amenity": "cafe", "wikidata": "Q42", "wikipedia": "en:A"}, {})
+        self.assertEqual(d["wd"], "Q42")
+        self.assertEqual(d["wk"], "en:A")
+        # a malformed id is dropped, not carried
+        d2 = self.b.place_details({"name": "B", "amenity": "cafe", "wikidata": "banana"}, {})
+        self.assertIsNone(d2)
+
+    def test_descriptions_file_fills_d_when_osm_has_none(self):
+        descriptions = {"Q9141": "A marble mausoleum commissioned in 1631."}
+        p = {"name": "Taj Mahal", "historic": "monument", "wikidata": "Q9141"}
+        d = self.b.place_details(p, {}, descriptions)
+        self.assertEqual(d["d"], "A marble mausoleum commissioned in 1631.")
+        # the OSM tag wins over the file when both are present
+        p2 = dict(p, description="The OSM one.")
+        self.assertEqual(self.b.place_details(p2, {}, descriptions)["d"], "The OSM one.")
+
+    def test_load_descriptions_reads_json_object_and_jsonl(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            obj = os.path.join(tmp, "obj.json")
+            with open(obj, "w", encoding="utf-8") as f:
+                json.dump({"Q1": "one", "bad": "x", "Q2": "  "}, f)  # bad id and blank text dropped
+            self.assertEqual(self.b.load_descriptions(obj), {"Q1": "one"})
+            jsonl = os.path.join(tmp, "d.jsonl")
+            with open(jsonl, "w", encoding="utf-8") as f:
+                f.write('{"wikidata":"Q3","text":"three"}\n\n{"id":"Q4","description":"four"}\n')
+            self.assertEqual(self.b.load_descriptions(jsonl), {"Q3": "three", "Q4": "four"})
+            # an unusable file is a warning and an empty map, never a crash
+            self.assertEqual(self.b.load_descriptions(os.path.join(tmp, "nope.json")), {})
 
 
 if __name__ == "__main__":

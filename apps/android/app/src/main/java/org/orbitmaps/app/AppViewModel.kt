@@ -1862,6 +1862,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return built
     }
 
+    /**
+     * Charging stations ahead on [route] for the EV travel mode: the "EV charging"
+     * category along the route (offline, the pack's own places — nothing is fetched),
+     * ranked for the set-up car (ev/EvChargingAhead). Empty when the region cannot
+     * answer the category. Runs off the main thread.
+     */
+    suspend fun chargingAhead(route: RouteInfo): List<org.orbitmaps.app.ev.ChargingStopAhead> {
+        val all = categoryPlaces() ?: return emptyList()
+        val category = org.orbitmaps.app.search.categories.SearchCategory.EV_CHARGING
+        if (!all.available(category)) return emptyList()
+        val along = withContext(Dispatchers.Default) {
+            all.alongRoute(category, route.line, route.cum, travelled = 0.0, corridorM = CategoryPlaces.DEFAULT_CORRIDOR_M, limit = 30)
+        }
+        return org.orbitmaps.app.ev.EvChargingAhead.stops(along, evCar.value)
+    }
+
     /** The route being navigated (from the car's position) or previewed (from its start), for "Search along route". */
     private fun routeAhead(): RouteAhead? {
         val n = _nav.value

@@ -103,6 +103,7 @@ object ModeTags {
     /** The line under the option cards: what the route colours and times mean for [mode]. */
     fun note(mode: TravelMode): String = when (mode) {
         TravelMode.DRIVE -> "Route colours show expected speed (limits and road type), not live traffic."
+        TravelMode.EV -> "Electric routes use car roads and surface charging stops ahead. Colours show expected speed, not live traffic."
         TravelMode.TWO_WHEELER -> "Two-wheeler routes keep off motorways. Colours show expected speed, not live traffic."
         TravelMode.BIKE -> "Cycling routes prefer cycle paths. Times assume a steady pace."
         TravelMode.WALK -> "Walking routes use footpaths and crossings. Times assume a steady pace."
@@ -207,6 +208,12 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                // The selected route's elevation profile, when the pack's routing tiles carry elevation
+                // (none today, so usually absent): climb, drop and a small distance-vs-height chart.
+                routing.routes.getOrNull(routing.selected)?.elevation?.let { profile ->
+                    Spacer(Modifier.height(8.dp))
+                    ElevationChart(profile, units)
+                }
                 if (hintVisible) {
                     Text(
                         "Add fuel cost",
@@ -220,6 +227,8 @@ fun ColumnScope.RouteSheetBody(vm: AppViewModel, routing: RoutingUi, units: Unit
                 BatteryHintNote(routesShown = true, otherHint = hintVisible)
                 // Electric car (Settings, Vehicle and trips): charge on arrival, chargers in range (ui/EvRouteUi).
                 EvRoutePanel(vm, routing, units)
+                // EV travel mode without a range set up: charging stops ahead from the pack (ui/EvRouteUi).
+                EvChargingAheadPanel(vm, routing, units)
             }
             !routing.loading -> {
                 if (vm.location.value == null) {
@@ -357,7 +366,7 @@ private fun ModePicker(mode: TravelMode, onPick: (TravelMode) -> Unit, modifier:
     val c = LocalOrbitColors.current
     val shape = RoundedCornerShape(OrbitRadii.control)
     // The names grow with the font size only so far, so "2-wheeler" keeps to its tab on a 360 dp phone (ModeTabs).
-    val labelSize = cappedSp(ModeTabs.LABEL_SP, FontScaleCap.SIGNS)
+    val labelSize = cappedSp(ModeTabs.LABEL_SP, ModeTabs.LABEL_SP_CAP)
     Row(
         modifier.fillMaxWidth().clip(shape).background(c.inset).padding(ModeTabs.ROW_PADDING_DP.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ModeTabs.GAP_DP.dp),
@@ -417,6 +426,14 @@ internal object RouteCardRow {
 /** The mode selector's sizes, and whether its names fit a tab (a phone 360 dp wide is the narrowest kept in view). */
 internal object ModeTabs {
     const val LABEL_SP = 11f
+
+    /**
+     * How far the tab names grow with the system font size (1 = no growth). With five tabs
+     * (Car, EV, 2-wheeler, Bicycle, Walk) the widest, "2-wheeler", fills its share of a 360 dp
+     * row at the base size, so the names hold their size rather than grow; the icon above and the
+     * full spoken label carry the larger accessibility sizes.
+     */
+    const val LABEL_SP_CAP = 1.0f
     const val ROW_PADDING_DP = 3
     const val GAP_DP = 3
     const val SIDE_PADDING_DP = 2
@@ -434,8 +451,8 @@ internal object ModeTabs {
         return row / n - 2 * SIDE_PADDING_DP
     }
 
-    /** Estimated width of [label] at the largest size it is drawn ([FontScaleCap.SIGNS]). */
-    fun labelDp(label: String): Float = label.length * EM_PER_CHAR * LABEL_SP * FontScaleCap.SIGNS
+    /** Estimated width of [label] at the largest size it is drawn ([LABEL_SP_CAP]). */
+    fun labelDp(label: String): Float = label.length * EM_PER_CHAR * LABEL_SP * LABEL_SP_CAP
 }
 
 @Composable
@@ -662,6 +679,14 @@ private fun DrawScope.drawMode(mode: TravelMode, c: Color) {
             path { moveTo(6f, 11.5f); lineTo(18.5f, 11.5f) }
             drawCircle(c, 2.2f, Offset(7.5f, 16f), style = st)
             drawCircle(c, 2.2f, Offset(16.5f, 16f), style = st)
+        }
+        TravelMode.EV -> {
+            // The same car, with a lightning bolt on the cabin: an electric car.
+            path { moveTo(3f, 15.5f); lineTo(3f, 12.5f); lineTo(6f, 11.5f); lineTo(8.5f, 7.5f); lineTo(15.5f, 7.5f); lineTo(18.5f, 11.5f); lineTo(21f, 12.5f); lineTo(21f, 15.5f) }
+            path { moveTo(6f, 11.5f); lineTo(18.5f, 11.5f) }
+            drawCircle(c, 2.2f, Offset(7.5f, 16f), style = st)
+            drawCircle(c, 2.2f, Offset(16.5f, 16f), style = st)
+            path { moveTo(12.6f, 7.8f); lineTo(10.6f, 10.4f); lineTo(12f, 10.4f); lineTo(11.2f, 12.6f); lineTo(13.4f, 9.6f); lineTo(12f, 9.6f); lineTo(12.8f, 7.8f) }
         }
         TravelMode.TWO_WHEELER -> {
             // Scooter: two small wheels, footboard, steering column and seat.

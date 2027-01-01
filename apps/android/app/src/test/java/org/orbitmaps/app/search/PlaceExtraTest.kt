@@ -28,6 +28,25 @@ class PlaceExtraTest {
     }
 
     @Test
+    fun descriptionAndWikiLinksBecomeCardDetails() {
+        val e = parse(mapOf("d" to "A 17th-century mausoleum on the Yamuna.", "wd" to "Q9141", "wk" to "en:Taj Mahal"))!!
+        assertEquals("A 17th-century mausoleum on the Yamuna.", e.description)
+        assertEquals("Q9141", e.wikidata)
+        assertEquals("en:Taj Mahal", e.wikipedia)
+        val d = e.toDetails()
+        assertEquals("A 17th-century mausoleum on the Yamuna.", d.description)
+        assertEquals("Q9141", d.wikidata)
+        assertEquals("en:Taj Mahal", d.wikipedia)
+    }
+
+    @Test
+    fun aLoneDescriptionIsStillDetails() {
+        // A place that carries only a description (no phone/website/hours) is not treated as empty.
+        val e = parse(mapOf("d" to "A quiet neighbourhood park."))!!
+        assertEquals("A quiet neighbourhood park.", e.toDetails().description)
+    }
+
+    @Test
     fun nothingUsableIsNull() {
         assertNull(parse(emptyMap()))
         assertNull(parse(mapOf("p" to "  ", "wc" to "maybe", "l" to 4.0)))

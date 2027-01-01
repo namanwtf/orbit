@@ -74,6 +74,18 @@ const NIGHT = {
   residential: '#121a27',
   rail: '#2a3346',
   path: '#2b3547',
+  /** Cycle routes (cycleways, bicycle=designated): a bright teal, clearly apart from roads and water. */
+  cycleway: '#39b89b',
+  /**
+   * Trail difficulty ramp (easy → hard), shared by hiking (`sac_scale` T1–T6) and cycling
+   * (`mtb_scale` 0–6) so the legend reads the same for both. `mtb_scale` colouring works today;
+   * `sac_scale` is not in the stock vector-tile schema yet (docs/data-sources.md), so the hiking
+   * grade stays dormant — paths keep the plain `path` colour — until the tile build exposes it.
+   */
+  trailEasy: '#6fbf55',
+  trailModerate: '#e0a93a',
+  trailHard: '#e58142',
+  trailExpert: '#e0573f',
   // Road network: minor roads stay muted and close to the land; major and highway
   // step up in lightness so the hierarchy reads at a glance, warmest/lightest on top.
   roadMinor: '#28303f',
@@ -138,6 +150,13 @@ const DAY: Palette = {
   residential: '#edeae3',
   rail: '#b8bcc6',
   path: '#c9c3b8',
+  /** Cycle routes: a deep teal that reads on the pale land without competing with the yellow roads. */
+  cycleway: '#1f8a70',
+  /** Trail difficulty ramp (easy → hard), shared by hiking (`sac_scale`) and cycling (`mtb_scale`); see the night palette. */
+  trailEasy: '#4e8a3a',
+  trailModerate: '#bf8a1e',
+  trailHard: '#cf6a24',
+  trailExpert: '#b5341f',
   roadMinor: '#ffffff',
   roadMinorCase: '#dadde3',
   roadMajor: '#fff4d2',
@@ -402,6 +421,48 @@ const wMinorBridgeCase = width([[13, 1], [15, 4.5], [18, 17]]);
 
 const cls = (list: string[]): ExpressionSpecification => ['in', ['get', 'class'], ['literal', list]];
 const isLine: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
+
+// Hiking and cycling trail rendering. The vector tiles' `transportation` layer (OpenMapTiles /
+// Planetiler) carries `subclass` (path/footway/cycleway/steps/bridleway), `bicycle` and `mtb_scale`;
+// `sac_scale` (hiking grade T1–T6) is NOT in the stock schema, so its colouring stays dormant and
+// paths keep the plain `path` colour until the tile build exposes it (docs/data-sources.md). These
+// attributes are read by the slimmer, so they are kept in the packs automatically.
+const cyclewayTest: ExpressionSpecification = [
+  'any',
+  ['==', ['get', 'subclass'], 'cycleway'],
+  ['==', ['get', 'bicycle'], 'designated'],
+];
+/** Hiking-path colour by OSM `sac_scale`; the plain path colour when it is absent (dormant today). */
+const sacColor = (p: Palette): ExpressionSpecification =>
+  [
+    'match',
+    ['get', 'sac_scale'],
+    'hiking',
+    p.trailEasy,
+    'mountain_hiking',
+    p.trailModerate,
+    'demanding_mountain_hiking',
+    p.trailHard,
+    ['alpine_hiking', 'demanding_alpine_hiking', 'difficult_alpine_hiking'],
+    p.trailExpert,
+    p.path,
+  ] as ExpressionSpecification;
+/** Cycleway colour by OSM `mtb_scale` (0–6); the plain cycle colour below grade 2 or when absent. */
+const mtbColor = (p: Palette): ExpressionSpecification =>
+  [
+    'step',
+    ['to-number', ['get', 'mtb_scale'], -1],
+    p.cycleway,
+    2,
+    p.trailModerate,
+    3,
+    p.trailHard,
+    4,
+    p.trailExpert,
+  ] as ExpressionSpecification;
+/** One path's colour: cycleways (by MTB grade), then hiking paths (by hiking grade), else the plain path colour. */
+const pathColor = (p: Palette): ExpressionSpecification =>
+  ['case', cyclewayTest, mtbColor(p), ['has', 'sac_scale'], sacColor(p), p.path] as ExpressionSpecification;
 
 function roadLayers(brunnel: 'tunnel' | 'road' | 'bridge', palette: Palette): LayerSpecification[] {
   const brunnelFilter: ExpressionSpecification =
@@ -1004,7 +1065,10 @@ export function navStyle(
         minzoom: 15,
         filter: ['all', isLine, cls(['path']), ['!=', ['get', 'brunnel'], 'tunnel']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': palette.path, 'line-width': width([[15, 0.8], [18, 2.5]]) },
+        // Foot/hiking paths keep the plain path colour; cycleways take the cycle colour, and a graded
+        // hiking or MTB trail takes its difficulty colour (pathColor) — one layer, so the driving dim
+        // and the map looks keep working unchanged.
+        paint: { 'line-color': pathColor(palette), 'line-width': width([[15, 0.8], [18, 2.5]]) },
       },
       {
         id: 'rail',

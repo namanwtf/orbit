@@ -325,7 +325,7 @@ fun NavigationOverlay(
         route?.let { r -> nav.trip.remaining.firstOrNull { it.kind == EvText.STOP_KIND }?.let { org.orbitmaps.app.geo.projectOnLine(r.line, r.cum, it.position).second } }
     }
     val lastCharger = remember(route, features, bucket, evCar, evStopAt, nav.trip.done) {
-        if (hud != null && route != null && nav.mode == TravelMode.DRIVE) ChargingPlan.whileDriving(evCar, nav.drivenM, hud.travelled, features, route.lineLength, evStopAt, nav.trip.done) else null
+        if (hud != null && route != null && (nav.mode == TravelMode.DRIVE || nav.mode == TravelMode.EV)) ChargingPlan.whileDriving(evCar, nav.drivenM, hud.travelled, features, route.lineLength, evStopAt, nav.trip.done) else null
     }
     val evNote = if (lastCharger != null && hud != null) EvText.lastInRange(lastCharger, lastCharger.at - hud.travelled, units) else null
     var highwaySheet by remember { mutableStateOf(false) }

@@ -66,6 +66,20 @@ class Units(val system: UnitSystem, private val country: String = "", private va
         return Quantity(oneDecimalBelowTen(miles), "mi")
     }
 
+    /**
+     * A height for the elevation profile: whole metres ("120 m") or whole feet
+     * ("390 ft"), never fractions — an elevation is read at a glance, not to the
+     * metre.
+     */
+    fun elevation(m: Double): Quantity {
+        val meters = if (m.isFinite()) m else 0.0
+        return if (system == UnitSystem.IMPERIAL) {
+            Quantity((meters / 0.3048).roundToLong().toString(), "ft")
+        } else {
+            Quantity(meters.roundToLong().toString(), "m")
+        }
+    }
+
     /** "9.9", then "10" (not "10.0") from 9.95 up: one decimal only while it still shows below ten. */
     private fun oneDecimalBelowTen(x: Double): String {
         val shown = oneDecimal(x)
