@@ -640,6 +640,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         country = { _country.value },
         infer = { country, road -> road.estimatedLimit(country) },
         monoMs = { SystemClock.elapsedRealtime() },
+        // Battery saver (the user's switch or the system power-save mode) throttles the cruise layer.
+        saver = { batterySaver.value },
         say = { engine.say(it, org.orbitmaps.app.nav.SoundSource.SPEED_CAMERA) },
         chime = { engine.tone(org.orbitmaps.app.nav.SoundSource.OVER_LIMIT_TONE) },
         // Parked (or no fix) for 15 minutes: the drive ends the normal way, releasing GPS and the screen.
@@ -3441,6 +3443,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateBrowseLocation()
         releaseVoiceAfterEnd()
     }
+
+    /** Enter the cruise layer (ambient awareness) on top of the current free drive. */
+    fun enterCruise() = freeDrive.enterCruise()
+
+    /** Leave the cruise layer; plain free drive carries on. */
+    fun leaveCruise() = freeDrive.leaveCruise()
 
     /** What a launcher shortcut, the home-screen widget or the quick-settings tile asked for (drive/LaunchRouting). */
     fun onLaunchAction(action: LaunchAction) {
