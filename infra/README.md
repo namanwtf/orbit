@@ -373,9 +373,14 @@ elevation model with `terrain.py` (GDAL, tippecanoe, numpy, Pillow and the
 `pmtiles` package; the DEM is downloaded once into `data/sources/dem`) and lists
 both in the manifest entry (`packs_manifest.py entry --terrain`). They are not
 part of the default download: the app offers them per region ("Terrain", about
-40 MB for a city region). Credit: "Contains modified Copernicus DEM data".
-`TERRAIN=0` (the default) leaves them out, and a rebuilt region without them
-no longer lists them. Tests: `python3 -I infra/scripts/test_terrain.py`.
+40 MB for a city region, plus a separate contours file). Credit: "Contains
+modified Copernicus DEM data". `TERRAIN=0` (the catalogue default) leaves them
+out, and a rebuilt region without them no longer lists them. The seven showcase
+regions (`delhi-ncr`, `amsterdam`, `tokyo`, `nairobi`, `sao-paulo`,
+`mexico-city`, `shenzhen`) set `TERRAIN=1` in their `.env`, so they ship the
+hillshade tiles and the contours file as an opt-in download; the CI packs job
+installs the terrain toolchain (GDAL, tippecanoe, numpy/Pillow/pmtiles) for it.
+Tests: `python3 -I infra/scripts/test_terrain.py`.
 
 Sizes per region: see [Pack size](#pack-size). Transit files are capped at
 `TRANSIT_MAX_MB` (16 MB).

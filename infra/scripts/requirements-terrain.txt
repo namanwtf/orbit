@@ -1,0 +1,7 @@
+# terrain.py's tile step (build-terrain.sh, TERRAIN=1): Terrarium encoding and
+# the PMTiles writer. GDAL and its python bindings (osgeo) and tippecanoe come
+# from the system (apt / source), not from here. packs.yml installs this into
+# the same python3 that runs terrain.py.
+numpy==1.26.4    # BSD-3-Clause; matches the GDAL python bindings' ABI
+pillow==11.3.0   # MIT-CMU; PNG encoding of the Terrarium tiles
+pmtiles==3.8.2   # BSD-3-Clause; writes the .pmtiles archive
