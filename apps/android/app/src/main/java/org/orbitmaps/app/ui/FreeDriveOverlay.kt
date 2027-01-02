@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.orbitmaps.app.AppViewModel
+import org.orbitmaps.app.drive.CruiseEssentials
+import org.orbitmaps.app.drive.CruiseText
+import org.orbitmaps.app.drive.CruiseUi
 import org.orbitmaps.app.drive.FreeAheadText
 import org.orbitmaps.app.format.Units
 import org.orbitmaps.app.geo.LngLat
@@ -229,11 +232,23 @@ fun FreeDriveHost(
             focalY = focalY.floatValue,
             panels = panels,
             chip = {
-                Frosted(Modifier, RoundedCornerShape(18.dp)) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The mode chip is also the cruise switch: tap it to enter the ambient cruise layer or leave it.
+                val cruiseOn = drive.cruise.active
+                Frosted(
+                    Modifier.clickable(
+                        onClickLabel = if (cruiseOn) "Leave cruise" else "Enter cruise",
+                        role = Role.Button,
+                    ) { if (cruiseOn) vm.leaveCruise() else vm.enterCruise() },
+                    RoundedCornerShape(18.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            .semantics(mergeDescendants = true) { contentDescription = if (cruiseOn) "Cruise on" else "Free drive" },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         GlyphIcon(Glyph.ROUTE, colors.accentInk, 18.dp)
                         Spacer(Modifier.width(6.dp))
-                        Text("Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (cruiseOn) "Cruise" else "Free drive", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             },
@@ -257,6 +272,53 @@ fun FreeDriveHost(
             road = { RoadNamePill(drive.road) },
             stop = { StopButton(onClick = vm::stopFreeDrive) },
         )
+        // The calm cruise HUD: the coming junction/exit and the nearest essentials, top-centre under the
+        // mode chip, in the drive screen's frosted dark style. Only while cruise is on; drawn over the map.
+        if (drive.cruise.active) {
+            CruisePanel(drive.cruise, units, Modifier.align(Alignment.TopCenter).padding(top = 52.dp))
+        }
+    }
+}
+
+/**
+ * The cruise layer's ambient card: the coming junction or exit with its distance, then the nearest
+ * essentials (fuel, charging, rest), each a quiet line. Nothing here duplicates free drive's own HUD —
+ * the speed, limit, over-limit cue and camera/toll callouts stay exactly where they were.
+ */
+@Composable
+private fun CruisePanel(cruise: CruiseUi, units: Units, modifier: Modifier) {
+    val c = LocalOrbitColors.current
+    val ahead = cruise.whatAhead
+    if (ahead == null && cruise.essentials.isEmpty()) return
+    Frosted(modifier.widthIn(max = 340.dp), RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (ahead != null) {
+                Row(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = CruiseText.whatAhead(ahead, units) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlyphIcon(Glyph.ROUTE, c.accentInk, 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(ahead.label, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(8.dp))
+                    Text("${units.distance(ahead.distanceM)}", color = c.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            for (e in cruise.essentials) {
+                Row(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = CruiseText.essential(e, units) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when (e.kind) {
+                        CruiseEssentials.Kind.FUEL -> CategoryIcon(SearchCategory.FUEL, c.muted, 18.dp)
+                        CruiseEssentials.Kind.CHARGING -> CategoryIcon(SearchCategory.EV_CHARGING, c.muted, 18.dp)
+                        CruiseEssentials.Kind.REST -> GlyphIcon(Glyph.SERVICES, c.muted, 18.dp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(CruiseText.essential(e, units), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }
 

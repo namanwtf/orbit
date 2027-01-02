@@ -59,6 +59,12 @@ data class FreeDriveUi(
      * off): the speed and position on screen are no longer live. Clears with the next fix.
      */
     val gpsLost: Boolean = false,
+    /**
+     * The cruise layer on top of free drive: the coming junction/exit and the nearest essentials
+     * ([CruiseLayer]). Empty and inactive until the rider enters cruise ([FreeDriveController.enterCruise]);
+     * leaving it ([FreeDriveController.leaveCruise]) empties it and plain free drive carries on.
+     */
+    val cruise: CruiseUi = CruiseUi(),
 ) {
     val heading: Double? get() = shown?.heading
 
@@ -98,6 +104,12 @@ class FreeDriveController(
     private val country: () -> String?,
     private val infer: (country: String, road: RoadHere) -> SpeedLimit?,
     private val monoMs: () -> Long,
+    /**
+     * Battery saver on (Orbit's switch or the system's): the cruise layer recomputes far less
+     * often and trims to one essential ([CruiseTuning]). It never turns the layer off. Free
+     * drive's own battery care (the flat camera) is handled by the screen.
+     */
+    private val saver: () -> Boolean = { false },
     private val say: (String) -> Unit = {},
     private val chime: () -> Unit = {},
     private val compute: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
@@ -135,6 +147,11 @@ class FreeDriveController(
     private var job: Job? = null
     private var lostTimer: Job? = null
     private var candidates: List<RoadFeature>? = null
+
+    /** The cruise layer and its own candidate rows (junctions/exits), loaded beside [candidates]. */
+    private val cruise = CruiseLayer()
+    private var cruiseCandidates: List<RoadFeature> = emptyList()
+    private var cruiseUi = CruiseUi()
 
     private var startedAt = 0L
     private var lastFixAt = 0L
@@ -174,6 +191,9 @@ class FreeDriveController(
         limits.reset()
         hold.reset()
         candidates = null
+        cruise.leave()
+        cruiseCandidates = emptyList()
+        cruiseUi = CruiseUi()
         startedAt = monoMs()
         lastFixAt = 0L
         lastMovingAt = startedAt
@@ -207,6 +227,7 @@ class FreeDriveController(
     private suspend fun loadFeatures() {
         val all = runCatching { features() }.getOrDefault(RoadFeatures.EMPTY)
         candidates = withContext(compute) { FreeAhead.relevant(all.all) }
+        cruiseCandidates = withContext(compute) { CruiseAhead.relevant(all.all) }
         // Ahead again with the new rows at the next fix.
         selectedAt = null
     }
@@ -224,7 +245,25 @@ class FreeDriveController(
         lostTimer?.cancel()
         lostTimer = null
         lookingUp = false
+        cruise.leave()
+        cruiseUi = CruiseUi()
         _ui.value = FreeDriveUi()
+    }
+
+    /**
+     * Enter cruise: the ambient layer (the coming junction/exit and the nearest essentials) comes
+     * on top of free drive at the next fix. Only while driving; a second call does nothing.
+     */
+    fun enterCruise() {
+        if (!active) return
+        cruise.enter()
+    }
+
+    /** Leave cruise: the ambient layer empties and plain free drive carries on, nothing lost. Reversible. */
+    fun leaveCruise() {
+        cruise.leave()
+        cruiseUi = CruiseUi()
+        _ui.update { if (it.active) it.copy(cruise = CruiseUi()) else it }
     }
 
     private fun onFix(fix: Fix) {
@@ -251,6 +290,9 @@ class FreeDriveController(
         if (!p.held) trail.add(fix.position)
         lookUpRoad(p, fix.accuracyM, now)
         selectAhead(p)
+        // The cruise layer reuses this fix's position, heading and the features already matched ahead;
+        // it does its own (rare, battery-aware) work only when cruise is on.
+        cruiseUi = cruise.onFix(cruiseCandidates, ahead, p.position, p.heading, p.held, now, saver())
         publish(p, fix, speed, dt.toInt(), now)
         if (FreeDriveIdle.moving(p.held, speed)) lastMovingAt = now
         if (FreeDriveIdle.ended(now, lastMovingAt)) {
@@ -440,6 +482,7 @@ class FreeDriveController(
             elapsedS = (now - startedAt) / 1000.0,
             lastHeading = p.heading ?: _ui.value.lastHeading,
             gpsLost = false,
+            cruise = cruiseUi,
         )
         _ui.update { next }
     }
