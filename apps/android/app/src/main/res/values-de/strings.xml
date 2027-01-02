@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- German (de). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">Abbiegehinweise</string>
+    <string name="channel_guidance_description">Zeigt das nächste Manöver, während Sie mit ausgeschaltetem Bildschirm navigieren.</string>
+    <string name="navigating">Navigation läuft</string>
+    <string name="end_navigation">Beenden</string>
+    <string name="stop_drive">Anhalten</string>
+    <string name="voice_mute">Stumm</string>
+    <string name="voice_unmute">Ton an</string>
+    <string name="voice_alerts_only">Nur Hinweise</string>
+    <string name="widget_description">Schaltflächen für Zuhause, Arbeit und Fahren</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">Fahren</string>
+    <string name="shortcut_drive_long">Ohne Ziel fahren</string>
+    <string name="shortcut_home">Nach Hause navigieren</string>
+    <string name="shortcut_home_long">Nach Hause navigieren</string>
+    <string name="shortcut_work">Zur Arbeit navigieren</string>
+    <string name="shortcut_work_long">Zur Arbeit navigieren</string>
+    <string name="shortcut_search">Suchen</string>
+    <string name="shortcut_search_long">Orte suchen</string>
+    <string name="transit_feed_adapted">Angepasst: auf Region und Daten zugeschnitten</string>
+    <string name="settings_language">Sprache</string>
+    <string name="settings_language_follow_system">Systemsprache verwenden</string>
+    <string name="settings_language_hint">Standardmäßig Englisch. Menüs und die Sprachführung folgen dieser Einstellung. Noch nicht übersetzter Text bleibt auf Englisch.</string>
+</resources>

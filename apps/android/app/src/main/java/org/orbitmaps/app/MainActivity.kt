@@ -66,6 +66,11 @@ class MainActivity : ComponentActivity() {
     private var pendingSimulate: Boolean? = null
     private var pendingFreeDrive = false
 
+    /** Resolve strings in the app's chosen language (ui/AppLocale); blank follows the system. */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(org.orbitmaps.app.ui.AppLocale.wrap(newBase, org.orbitmaps.app.ui.AppLocale.stored(newBase)))
+    }
+
     /**
      * The location question on screen (at most one) and the drive or trip waiting on its answer
      * (location/LocationAsk). Kept across a recreation in the saved state.

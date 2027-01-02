@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hindi (hi). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">बारी-बारी मार्गदर्शन</string>
+    <string name="channel_guidance_description">स्क्रीन बंद होने पर भी अगला मोड़ दिखाता है।</string>
+    <string name="navigating">मार्गदर्शन जारी</string>
+    <string name="end_navigation">समाप्त</string>
+    <string name="stop_drive">रोकें</string>
+    <string name="voice_mute">म्यूट</string>
+    <string name="voice_unmute">अनम्यूट</string>
+    <string name="voice_alerts_only">केवल अलर्ट</string>
+    <string name="widget_description">होम, कार्य और ड्राइव बटन</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">ड्राइव</string>
+    <string name="shortcut_drive_long">बिना गंतव्य के ड्राइव करें</string>
+    <string name="shortcut_home">घर का मार्ग</string>
+    <string name="shortcut_home_long">घर का मार्ग</string>
+    <string name="shortcut_work">कार्यस्थल का मार्ग</string>
+    <string name="shortcut_work_long">कार्यस्थल का मार्ग</string>
+    <string name="shortcut_search">खोजें</string>
+    <string name="shortcut_search_long">स्थान खोजें</string>
+    <string name="transit_feed_adapted">अनुकूलित: क्षेत्र और तिथियों के अनुसार सीमित</string>
+    <string name="settings_language">भाषा</string>
+    <string name="settings_language_follow_system">सिस्टम भाषा का अनुसरण करें</string>
+    <string name="settings_language_hint">डिफ़ॉल्ट रूप से अंग्रेज़ी। मेन्यू और बोली जाने वाली मार्गदर्शन इसका अनुसरण करते हैं। जो पाठ अभी अनुवादित नहीं है वह अंग्रेज़ी में रहेगा।</string>
+</resources>

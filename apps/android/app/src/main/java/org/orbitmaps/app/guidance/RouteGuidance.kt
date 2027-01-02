@@ -25,11 +25,13 @@ import org.orbitmaps.guidance.junction.JunctionSchematics
 import org.orbitmaps.guidance.lanes.LaneGuidance
 import org.orbitmaps.guidance.lanes.LaneQuery
 import org.orbitmaps.guidance.lanes.LaneStrip
+import org.orbitmaps.guidance.phrasing.EnglishPhrasebook
 import org.orbitmaps.guidance.phrasing.EverydayLandmarks
 import org.orbitmaps.guidance.phrasing.FeatureLandmarks
 import org.orbitmaps.guidance.phrasing.Instruction
 import org.orbitmaps.guidance.phrasing.InstructionBuilder
 import org.orbitmaps.guidance.phrasing.ManeuverKind
+import org.orbitmaps.guidance.phrasing.Phrasebook
 import org.orbitmaps.guidance.phrasing.RoadKind
 import org.orbitmaps.guidance.speed.RoadClass
 import org.orbitmaps.guidance.speed.SpeedLimits
@@ -123,8 +125,10 @@ class RouteGuidance private constructor(
     val laneClosures: LaneClosures = LaneClosures.NONE,
     /** "Then …" when the next maneuver follows within this distance (the travel mode's, `TravelMode.thenWindowM`). */
     val thenWindowM: Double = THEN_WINDOW_M,
+    /** The language of the turn card and spoken prompts; English by default (the app's fallback). */
+    private val phrasebook: Phrasebook = EnglishPhrasebook,
 ) {
-    private val phrases = InstructionBuilder(units)
+    private val phrases = InstructionBuilder(units, phrasebook)
 
     /** The banner's lanes for the maneuver ending step [i], the ones a car may not use marked closed (and not valid). */
     fun closedLanes(i: Int, banner: List<Lane>): List<Lane> = if (banner.size < 2) banner else laneClosures.applyBanner(i, banner)
@@ -310,6 +314,11 @@ class RouteGuidance private constructor(
             streetLandmarks: List<RoadFeature> = emptyList(),
             landmarksOn: Boolean = true,
             thenWindowM: Double = THEN_WINDOW_M,
+            // The turn card and spoken prompts use this language; English by default (a pure
+            // default, so tests get English without touching the device locale). The app's
+            // callers pass Phrasebooks.of(Locale.getDefault().language) so guidance follows
+            // the language setting (ui/AppLocale sets Locale.getDefault); English is the fallback.
+            phrasebook: Phrasebook = EnglishPhrasebook,
             junctionLanes: JunctionLaneCounts? = RouteExtras.of(route)?.junctions,
             roads: RoadRuns? = RouteExtras.of(route)?.roads,
             brunnels: Brunnels? = RouteExtras.of(route)?.brunnels,
@@ -373,7 +382,7 @@ class RouteGuidance private constructor(
             // A road with no name named by its kind ("onto the service road", "up the flyover"), from the same trace.
             val kinds = runCatching { RoadKinds.forRoute(route, steps.map { it.maneuver }, roads, brunnels) }.getOrNull().orEmpty()
             for (i in steps.indices) kinds.getOrNull(i)?.let { steps[i] = steps[i].copy(maneuver = steps[i].maneuver.copy(roadKind = it)) }
-            return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures, thenWindowM)
+            return RouteGuidance(route, steps, units, density, approachTags, regions, laneClosures, thenWindowM, phrasebook)
         }
 
         /**

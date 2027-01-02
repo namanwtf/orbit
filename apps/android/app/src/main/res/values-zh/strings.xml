@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simplified Chinese (zh). First-pass translation by the app; needs native-speaker review. -->
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="channel_guidance">逐向导航提示</string>
+    <string name="channel_guidance_description">在您熄屏导航时显示下一个操作。</string>
+    <string name="navigating">正在导航</string>
+    <string name="end_navigation">结束</string>
+    <string name="stop_drive">停止</string>
+    <string name="voice_mute">静音</string>
+    <string name="voice_unmute">取消静音</string>
+    <string name="voice_alerts_only">仅提醒</string>
+    <string name="widget_description">家、公司和驾车按钮</string>
+    <string name="tile_drive">Orbit Drive</string>
+    <string name="shortcut_drive">驾车</string>
+    <string name="shortcut_drive_long">无目的地驾车</string>
+    <string name="shortcut_home">导航回家</string>
+    <string name="shortcut_home_long">导航回家</string>
+    <string name="shortcut_work">导航去公司</string>
+    <string name="shortcut_work_long">导航去公司</string>
+    <string name="shortcut_search">搜索</string>
+    <string name="shortcut_search_long">搜索地点</string>
+    <string name="transit_feed_adapted">已调整：按区域和日期裁剪</string>
+    <string name="settings_language">语言</string>
+    <string name="settings_language_follow_system">跟随系统语言</string>
+    <string name="settings_language_hint">默认英语。菜单和语音导航将遵循此设置。尚未翻译的文本将保持英语。</string>
+</resources>

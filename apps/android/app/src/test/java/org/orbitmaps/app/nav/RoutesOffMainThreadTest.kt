@@ -59,7 +59,7 @@ class RoutesOffMainThreadTest {
         val engine = source("nav/NavigationEngine.kt")
         val init = body(engine, "override fun onTtsInitialized(")
         // setLanguage appears only once, inside the lambda handed to the voice thread.
-        assertTrue(init.contains("VoiceLanguage.choose(Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }"))
+        assertTrue(init.contains("VoiceLanguage.choose(Locale.getDefault().language, Locale.getDefault().country, voiceSetup) { tts.setLanguage(it) }"))
         assertEquals(1, Regex("""setLanguage\(""").findAll(init).count())
         val say = body(engine, "fun say(")
         assertTrue(say.contains("voiceSetup.execute"))
