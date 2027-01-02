@@ -173,6 +173,58 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun theTurnCardCarriesTheRawDistanceForTheThrottleCadenceButNotTheDisplay() {
+        val c = turn(toNext = 120.0)
+        assertEquals(120.0, c.approachM!!, 0.0)
+        // The raw distance is throttle-only: two cards with it differing but the same shown text
+        // read as one display (no extra post from a sub-bucket wobble).
+        assertEquals(turn(toNext = 120.0).display, turn(toNext = 124.0).display)
+        // Off a turn there is no approach distance: the middle cadence is used.
+        assertNull(NotificationCards.freeDrive("Ring Road", SpeedLimit(50, "km/h")).approachM)
+        assertNull(NotificationCards.rerouting("Rerouting…", "Home").approachM)
+        assertNull(NotificationCards.starting("Navigating", "Home").approachM)
+    }
+
+    @Test
+    fun theCountdownPostsQuicklyOnTheFinalApproachToATurn() {
+        val t = NotificationThrottle()
+        // Near the turn (<= 150 m) the gap is ~1 s, not 4 s, so the close countdown stays accurate.
+        assertTrue(t.shouldPost(turn(toNext = 140.0), 0))
+        assertFalse(t.shouldPost(turn(toNext = 120.0), 500))
+        assertTrue(t.shouldPost(turn(toNext = 120.0), 1_000))
+        assertEquals(NotificationThrottle.NEAR_GAP_MS, t.gapFor(turn(toNext = 150.0)))
+    }
+
+    @Test
+    fun theCountdownPostsLazilyFarFromAnyTurn() {
+        val t = NotificationThrottle()
+        // Far from the next turn (>= 2 km) the gap widens to ~8 s to spare the battery.
+        assertTrue(t.shouldPost(turn(toNext = 5_000.0, remaining = 20_000.0), 0))
+        assertFalse(t.shouldPost(turn(toNext = 4_500.0, remaining = 19_500.0), 4_000))
+        assertTrue(t.shouldPost(turn(toNext = 4_500.0, remaining = 19_500.0), 8_000))
+        assertEquals(NotificationThrottle.FAR_GAP_MS, t.gapFor(turn(toNext = 2_000.0)))
+    }
+
+    @Test
+    fun theMiddleCadenceHoldsBetweenTheBandsAndOffATurn() {
+        val t = NotificationThrottle()
+        assertEquals(NotificationThrottle.MIN_GAP_MS, t.gapFor(turn(toNext = 800.0)))
+        // Just inside each edge stays in the middle band.
+        assertEquals(NotificationThrottle.MIN_GAP_MS, t.gapFor(turn(toNext = 151.0)))
+        assertEquals(NotificationThrottle.MIN_GAP_MS, t.gapFor(turn(toNext = 1_999.0)))
+        // A card off a turn (no approach distance) uses the middle gap.
+        assertEquals(NotificationThrottle.MIN_GAP_MS, t.gapFor(NotificationCards.freeDrive("Lane", null)))
+    }
+
+    @Test
+    fun aNewManeuverStillPostsAtOnceEvenWithinAGap() {
+        val t = NotificationThrottle()
+        assertTrue(t.shouldPost(turn(toNext = 5_000.0), 0))
+        // A different turn (new icon and text) posts immediately, whatever the band's gap.
+        assertTrue(t.shouldPost(turn(toNext = 300.0).copy(iconKey = "other", title = "300 m · Turn left"), 100))
+    }
+
+    @Test
     fun theRerouteCardPostsAtOnceAndSoDoesTheNewRoutesFirstTurn() {
         val t = NotificationThrottle(minGapMs = 4_000)
         assertTrue(t.shouldPost(turn(), 0))

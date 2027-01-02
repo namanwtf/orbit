@@ -22,6 +22,7 @@ Dates are UTC.
 - The drawn route now reads as smooth curves instead of a chain of short straight segments joined at visible kinks: the route line, its coloured speed stretches, the see-through line, the alternatives and the turn arrow all round their corners where a road genuinely bends, while real corners and junctions stay crisp and the line keeps to the road. It is worked out once when a route is built, never per frame, so it costs no battery, caps how much it adds so a long route stays light, and needs no new map data. (2027-01-01)
 - The speed meter now shows the coasting speed (dimmed) while the position is being estimated through a GPS dropout, instead of blanking to "—" as if the speed were unknown while you are plainly moving. (2026-12-31)
 - When the GPS signal weakens or drops out on the road, the car on the map now stays a car, pointing along the route and dimmed, instead of collapsing to a plain dot. (2026-12-31)
+- With the screen locked, the distance to the next turn on the navigation notification now counts down promptly on the final approach to the turn, where timing matters most, and refreshes less often on long stretches between turns to save battery. (2027-01-01)
 
 ### In progress
 - Elevated roads now show fewer, sturdier support piers and a softer ground shadow, for a cleaner, more solid 3D look.
