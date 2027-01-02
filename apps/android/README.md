@@ -308,9 +308,13 @@ cd apps/web && npm ci && node scripts/export-car-sprites.mjs   # writes app/src/
   (the whole route is on top). Unit-tested on the JVM; not yet seen on a
   phone.
 - **Navigation map mode** (`map/NavigationPois`, `MapController.setNavigationPois`):
-  while navigating, the minor point-of-interest layers are hidden and only
-  fuel, charging and parking stay (the style's `poi-drive-*` layers); they
-  come back when the trip ends. The set is read from the style the web app
+  while navigating, the minor point-of-interest layers are hidden and a
+  curated, zoom-tiered set of landmarks a driver steers by stays — transit
+  hubs, hospitals, places of worship, schools and colleges, malls and
+  supermarkets, parks, and the driver's own stops (fuel, charging, parking);
+  the style's `poi-drive-*` layers. They come back when the trip ends. The set
+  thins out with distance, since each landmark keeps its own zoom tier. It is
+  read from the style the web app
   exports (`metadata["orbit:navigation-hidden-layers"]`, the web style's
   `NAV_HIDDEN_LAYERS`; every `poi-z<tier>` layer for an older export). It is a
   layout change on those few layers, never a style reload, and a style loaded

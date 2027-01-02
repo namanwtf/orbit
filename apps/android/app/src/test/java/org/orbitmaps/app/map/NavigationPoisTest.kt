@@ -36,7 +36,7 @@ class NavigationPoisTest {
             val pois = NavigationPois.of(style)
             assertEquals(expected.toSet(), pois.layerIds)
             assertTrue("$theme: some POI layers are hidden", pois.layerIds.isNotEmpty())
-            // Fuel, charging and parking (the driving set) stay; nothing that is not a POI layer goes.
+            // The curated driving set (the poi-drive-* layers) stays; nothing that is not a POI layer goes.
             val poiLayers = ids(style).filter { it.startsWith("poi") }
             val kept = poiLayers - pois.layerIds
             assertTrue("$theme keeps the driving set: $kept", kept.isNotEmpty() && kept.all { it.startsWith("poi-drive-") })
